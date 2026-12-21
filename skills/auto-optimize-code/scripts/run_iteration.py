@@ -417,21 +417,16 @@ def start_load(run_dir, name='load'):
 
 
 def reusable(run_dir, config, commit):
-	"""A stored run's record, if it measured this commit; otherwise None.
+	"""A stored run's record, if it completed successfully on this commit."""
 
-	Without the commit check, code committed after the measurement would take
-	over the stored numbers on the next plain re-run and be recorded as
-	measured.
-	"""
+	# The runner writes the commit marker only after the command exits
+	# successfully. A failed or interrupted run can still leave metrics.
+	if measured_commit(run_dir) != commit:
+		return None
 
 	record = load_metrics(run_dir, config)[0]
 
 	if record is None:
-		return None
-
-	stored = measured_commit(run_dir)
-
-	if stored not in (None, commit):
 		return None
 
 	record['idle'] = start_load(run_dir, 'idle')

@@ -4409,6 +4409,24 @@ def main(argv=None):
 		suite.check('and its re-run does not announce it again',
 			'NEW FRONTIER' not in out, out[-300:])
 
+		print('\nresuming after a benchmark failed after writing metrics')
+		directory = autoopt.iteration_dir(search, 8)
+		call([AUTOOPT, 'new', search, '--id', '8', '--title', 'iteration 8',
+			'--category', 'MISC'])
+		bench(directory, 0.95)
+		with open(os.path.join(directory, 'bench.py'), 'a') as handle:
+			handle.write('\nif args.seed == 1:\n\traise SystemExit(7)\n')
+		call([RUNNER, directory], expect=(2,))
+		out = call([RUNNER, directory])
+		result = autoopt.load_result(search, 8)
+		suite.equal('retry records the failure again', result['status'], 'error')
+		suite.equal('retry reports the failing seed and exit code',
+			[(failure['seed'], failure['error']) for failure in result['failures']],
+			[(1, 'exit code 7')])
+		suite.check('retry reuses the successful seed only',
+			'seed 0: already done' in out and 'seed 1: already done' not in out,
+			out)
+
 		print('\nparallel runs')
 		# Six runs that sleep a second each. Serially that is >= 6s; four at
 		# a time it should be about half that, and the record must come back
