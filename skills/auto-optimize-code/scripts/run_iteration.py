@@ -453,9 +453,9 @@ def worst_of(values, op, threshold):
 
 	if not values:
 		return None
-	if op == '<=':
+	if op in ('<=', '<'):
 		return max(values)
-	if op == '>=':
+	if op in ('>=', '>'):
 		return min(values)
 
 	return max(values, key=lambda value: abs(value - threshold))
