@@ -2914,6 +2914,19 @@ def setup_tools(suite, base):
 		'{{src}}'.format(os.path.join(staging, 'time_one.py')), '--reason',
 		'test'])
 
+	compare = 'python3 {} {{src}} {{reference}}'.format(os.path.join(
+		staging, 'compare.py'))
+	for code in (1, 2):
+		broken = ('if [ "$AUTOOPT_WRITE_REFERENCE" = 1 ]; then {}; '
+			'else echo broken-comparison; exit {}; fi').format(compare, code)
+		done = subprocess.run([sys.executable, AUTOOPT, 'prove', search,
+			'lossy', '--compare', broken], capture_output=True, text=True)
+		suite.check('prove stops before the fault when A0 compare exits {}'
+			.format(code), done.returncode == 1 and 'A0 does not pass' in
+			done.stderr and 'broken-comparison' in done.stderr and not
+			os.path.exists(os.path.join(folder, 'out-lossy')), done.stdout
+			+ done.stderr)
+
 	out = call([AUTOOPT, 'prove', search, '--compare', 'python3 {} {{src}} '
 		'{{reference}}'.format(os.path.join(staging, 'compare.py'))],
 		expect=(0,))

@@ -3598,6 +3598,9 @@ def prove_gates(root, config, args):
 			done = run_compare(dict(config, checks=dict(config.get('checks')
 				or {}, compare=compare)), tree, cached, os.path.join(folder,
 				'compare-{}.log'.format(name)), folder)
+			if name == 'base' and done['verdict'] != 'pass':
+				fail('A0 does not pass against its own cached outputs ({}: {}); '
+					'see {}'.format(done['verdict'], done['summary'], done['log']))
 			verdict = '{}: {}'.format(done['verdict'], done['summary'])
 		changed = tree_changes(base_tree, tree) if name != 'base' else 0
 		landed = '' if name in ('base', 'same') or changed else \
