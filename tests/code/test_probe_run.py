@@ -34,6 +34,10 @@ def main():
 
 	suite.equal('the last number of the last line', seconds(
 		"echo noise; echo 'took 1.25'"), 1.25)
+	suite.equal('scientific notation can have a trailing decimal point',
+		seconds("echo 'took 1.e+02'"), 100.0)
+	suite.equal('signed scientific notation can have a leading decimal point',
+		seconds("echo 'took +.5e-2'"), 0.005)
 	suite.equal('a pattern picks the seconds when the last number is not them',
 		seconds("echo 't=1.5s on GPU0'", pattern=r't=([0-9.]+)s'), 1.5)
 	suite.equal('without the pattern that line reads 0',

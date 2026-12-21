@@ -11,7 +11,7 @@ import shlex
 import signal
 import subprocess
 
-NUMBER = re.compile(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?')
+NUMBER = re.compile(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?')
 
 
 def run_probe(template, directory, side, cache, extra=(), pattern=None,
