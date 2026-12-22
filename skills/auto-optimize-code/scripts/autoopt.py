@@ -3588,11 +3588,19 @@ def prove_gates(root, config, args):
 		else:
 			metrics, error = finish_run(start_run(config, tree, tree, tree, out,
 				seed, folder), config, out)
+		gate_results = []
+		if metrics is not None:
+			for gate in config['gates']:
+				value = metrics['gates'][gate['name']]
+				passed = OPS[gate['op']](value, gate['threshold'], gate.get('tol'))
+				gate_results.append((gate['name'], value, passed))
 		gates = ('crashed: ' + error) if metrics is None else ', '.join(
-			'{} {} {}'.format(gate['name'], fmt(metrics['gates'][gate['name']]),
-				'pass' if OPS[gate['op']](metrics['gates'][gate['name']],
-					gate['threshold'], gate.get('tol')) else 'FAIL')
-			for gate in config['gates']) or 'no gates'
+			'{} {} {}'.format(label, fmt(value), 'pass' if passed else 'FAIL')
+			for label, value, passed in gate_results) or 'no gates'
+		gate_failed = not all(passed for _, _, passed in gate_results)
+		if name == 'base' and gate_failed:
+			fail('A0 failed the gate proof at seed {}: {}'.format(seed, gates))
+
 		verdict = ''
 		if compare:
 			done = run_compare(dict(config, checks=dict(config.get('checks')
@@ -3619,9 +3627,8 @@ def prove_gates(root, config, args):
 		rows.append('{:<10} {} file(s) changed; {}{}{}{}'.format(name, changed,
 			gates, '; compare ' + verdict if verdict else '', timed, landed))
 
-		# A gate A0 itself fails says nothing about run-to-run variation.
-		if name == 'same' and 'FAIL' not in rows[0] and ('FAIL' in gates or
-				'crashed' in gates or (verdict and not verdict.startswith(
+		if name == 'same' and (gate_failed or metrics is None or
+				(verdict and not verdict.startswith(
 				'pass'))):
 			for line in rows:
 				print('  ' + line)

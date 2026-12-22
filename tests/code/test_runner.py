@@ -2930,6 +2930,20 @@ def setup_tools(suite, base):
 			'.git')) for name in ('same', 'reorder', 'lossy')), out)
 	with open(os.path.join(folder, 'lossy', 'calc.py'), 'w') as handle:
 		handle.write('def result():\n\treturn [1, 2, 4]\n')
+
+	threshold = [AUTOOPT, 'config', search, '--reason', 'test', '--set']
+	call(threshold + ['gates.identical.threshold=2'])
+	rejected = subprocess.run([sys.executable, AUTOOPT, 'prove', search],
+		capture_output=True, text=True)
+	detail = rejected.stdout + rejected.stderr
+	suite.check('prove refuses a failing A0 gate and reports its value',
+		rejected.returncode == 1 and 'A0 failed the gate proof' in detail
+		and 'identical 1 FAIL' in detail, detail)
+	suite.check('a failing A0 gate stops before either copy runs',
+		not any(os.path.exists(os.path.join(folder, 'out-' + name))
+			for name in ('same', 'lossy')), detail)
+	call(threshold + ['gates.identical.threshold=1'])
+
 	# A folder the benchmark writes in the scratch reference, not a copy.
 	os.makedirs(os.path.join(folder, 'gates'))
 	with open(os.path.join(staging, 'time_one.py'), 'w') as handle:
