@@ -6380,6 +6380,10 @@ def promote(args):
 				label(root, args.id)))
 			return 0
 
+		problem = measured_commit_problem(root, args.id, result)
+		if problem:
+			fail(problem)
+
 		# Everything forked since the last promotion carries the root's
 		# change; an iteration that does not descend from the root would
 		# drop it from the new root without a word.
@@ -10136,6 +10140,21 @@ def fill_commits(body, shas, slug):
 	return re.sub(r'\{\{commit:([0-9]+)\}\}', one, body)
 
 
+def measured_commit_problem(root, identifier, result):
+	"""Why the branch no longer matches the measured commit, or None."""
+
+	head = git('-C', os.path.join(root, 'repo.git'), 'rev-parse', branch_of(
+		root, identifier)).strip()
+
+	if result.get('commit') and result['commit'] != head:
+		return ('{} is at {} but {} measured {}; something was committed '
+			'after the measurement. Measure it again (`run_iteration.py`)'
+			.format(branch_of(root, identifier), head[:10], label(root,
+			identifier), result['commit'][:10]))
+
+	return None
+
+
 def measured_problem(root, config, identifier):
 	"""Why `identifier` cannot be shipped, or None: it passed every gate,
 	its branch is the commit the runner measured, and its checkout holds no
@@ -10148,14 +10167,9 @@ def measured_problem(root, config, identifier):
 			'shipped'.format(label(root, identifier), (result or {}).get(
 			'status', 'unfinished')))
 
-	head = git('-C', os.path.join(root, 'repo.git'), 'rev-parse', branch_of(
-		root, identifier)).strip()
-
-	if result.get('commit') and result['commit'] != head:
-		return ('{} is at {} but {} measured {}; something was committed '
-			'after the measurement. Measure it again (`run_iteration.py`)'
-			.format(branch_of(root, identifier), head[:10], label(root,
-			identifier), result['commit'][:10]))
+	problem = measured_commit_problem(root, identifier, result)
+	if problem:
+		return problem
 
 	# What is shipped is the commit; an edit left in a repository-mode
 	# checkout (`src/`, which holds nothing else) is one the subagent never

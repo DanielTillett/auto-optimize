@@ -2306,6 +2306,25 @@ def off_root_promote(suite, base):
 		'Fork from the current root' in out, out[-300:])
 
 
+def changed_branch_promote(suite, base):
+	search = make_search(os.path.join(base, 'changed-branch'), staged=False,
+		runs=3)
+	add(search, 1, 0.60)
+	directory = autoopt.iteration_dir(search, 1)
+	bench(directory, 0.60, gate=2.0)
+	git('-C', directory, 'add', 'bench.py')
+	git('-C', directory, '-c', 'user.name=t', '-c', 'user.email=t@t',
+		'commit', '-qm', 'Change benchmarked code after measuring')
+
+	out = call([AUTOOPT, 'promote', search, '--id', '1'], expect=(0, 1))
+	suite.check('promote refuses a branch changed after measurement',
+		'after the measurement' in out and autoopt.load_state(search)[
+			'root'] == 0, out[-300:])
+	call([RUNNER, directory])
+	suite.equal('measuring the new commit finds the gate violation',
+		autoopt.load_result(search, 1)['status'], 'gate-failed')
+
+
 def suite_squashed(suite, base):
 	"""`init --repo` on the unit-test suite's branch wants it as one commit."""
 
@@ -4879,6 +4898,7 @@ def main(argv=None):
 
 		print('\npromoting off the root')
 		off_root_promote(suite, base)
+		changed_branch_promote(suite, base)
 
 		print('\nthe unit-test suite is one commit')
 		suite_squashed(suite, base)
