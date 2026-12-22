@@ -4608,6 +4608,12 @@ def end(args):
 			'`end` ends on by default'.format(label(root, resolve_id(root,
 				config, 'best'))))
 
+	if winner != 0:
+		status = (load_result(root, winner) or {}).get('status', 'unfinished')
+		if status != 'ok':
+			fail('{} is {}; only a passing iteration can win'.format(
+				label(root, winner), status))
+
 	reason = end_reason(root, config, state, args.reason)
 	paired = None
 

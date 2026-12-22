@@ -117,6 +117,22 @@ def run_end(search, **kwargs):
 	return code, buffer.getvalue()
 
 
+def rejected_winner(root, suite):
+	search = tr.make_search(root, staged=False, runs=3)
+	tr.add(search, 1, 0.70)
+	failed = tr.add(search, 2, 0.90, gate=2.0)
+	for identifier in (1, 2):
+		write_readme(search, identifier)
+
+	suite.equal('the faster candidate failed its gate', failed['status'],
+		'gate-failed')
+	code, out = run_end(search, id='2')
+	suite.check('end refuses a failed winner before it records or prunes',
+		code == 1 and 'A2 is gate-failed' in out and
+		autoopt.load_ended(search) is None and os.path.exists(os.path.join(
+			autoopt.iteration_dir(search, 1), '.git')), out)
+
+
 def main():
 	suite = tr.Suite()
 	base = tempfile.mkdtemp()
@@ -402,6 +418,7 @@ def main():
 			stages.ship(os.path.dirname(empty), empty, autoopt.load_state(
 			empty))[:2], (stages.COMPLETE, 'nothing to ship: no change was '
 			'kept'))
+		rejected_winner(os.path.join(base, 'rejected-winner'), suite)
 	finally:
 		autoopt.run_dashboard = real
 

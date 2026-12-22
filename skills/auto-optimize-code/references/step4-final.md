@@ -23,6 +23,7 @@ python3 $AO/autoopt.py wait $WORK/autooptimize/end.log   # again, until it print
 - a phase of the orchestrator subagent is open (the orchestrator closes it
   when told to stop; `loop --done` after one that died);
 - the search already ended (`end --reopen`);
+- the selected iteration has no passing result;
 - `--id 0` while a change was kept: A0 is never chosen over one.
 
 A search that kept nothing ends on A0: there is no paired timing, `ended.md`
