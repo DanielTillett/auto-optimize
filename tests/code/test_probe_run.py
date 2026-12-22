@@ -50,6 +50,18 @@ def main():
 		"&& echo 3".replace('{c}', cache)), 3.0)
 	suite.equal('an extra KEY=VALUE reaches the command', seconds(
 		'echo $PROBE_X', extra=['PROBE_X=4']), 4.0)
+	suite.equal('finite scientific notation remains a timing', seconds(
+		'echo 1.25e-3'), 0.00125)
+
+	for value, pattern in (('1e999', None), ('NaN', r't=(\w+)'),
+			('-inf', r't=(-?\w+)')):
+		try:
+			actual = seconds('echo t=' + value, pattern=pattern)
+		except SystemExit as error:
+			suite.check('reject a non-finite timing: ' + value,
+				'side a' in str(error) and 'non-finite' in str(error), error)
+		else:
+			suite.check('reject a non-finite timing: ' + value, False, actual)
 
 	for command, text in (('exit 3', 'failed'), ('echo none', 'no number'),
 			('echo "t=x"', 'no number')):
