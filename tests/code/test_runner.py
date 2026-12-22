@@ -1927,6 +1927,14 @@ def process_groups(suite, base):
 		time.time() - started < 30, time.time() - started)
 	suite.equal('and nothing it started is left running', survivors(pids), [])
 
+	call([AUTOOPT, 'config', search, '--set',
+		'checks.first_call=python3 -c "import time; time.sleep(2); print(2)" {src}',
+		'--reason', 'test'])
+	cold = add(search, 2, 0.60)
+	suite.equal('a first call past --timeout stops the iteration before runs',
+		(cold['status'], cold.get('failed_check'), cold['n_runs']),
+		('error', 'cold', 0))
+
 	# Ctrl-C reaches the runner's process group, and the runs are in groups
 	# of their own, so the runner has to pass it on.
 	open(pids, 'w').close()

@@ -4005,6 +4005,8 @@ def run_cold(config, src, folder, reps=2):
 		'iteration=' + src, '--cmd', config['checks']['first_call'],
 		'--scratch', os.path.join(folder, 'cold'), '--reps', str(reps),
 		'--json']
+	if config.get('timeout_seconds'):
+		command += ['--run-timeout', str(config['timeout_seconds'])]
 	done = subprocess.run(command, capture_output=True, text=True)
 
 	if done.returncode != 0:
