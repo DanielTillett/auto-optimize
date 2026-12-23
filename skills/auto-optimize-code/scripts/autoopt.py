@@ -4254,6 +4254,7 @@ def run_final(root, config, winner):
 	b = export_tree(root, commits[winner], os.path.join(folder,
 		commits[winner][:12]))
 	record = {'winner': winner, 'original': 0, 'created': now(),
+		'commits': [commits[0], commits[winner]],
 		'paired': run_paired(config, a, b, os.path.join(folder, 'paired.log'))}
 
 	# Not after a main comparison that was not made: it would cost as much.

@@ -22,7 +22,7 @@ It writes, from the search's records only:
 | `performance.tsv` | the objective and each observer: median, min, max and runs of the first measurement (the target branch) and of the kept code |
 | `gates.tsv` | each output check: name, op, threshold, worst value, runs |
 | `checks.json` | the separate output comparison's summary, and the first call's time on both |
-| `paired.json`, `machine.json` | the paired timing `end` made, and the machine it ran on; null when the search has none |
+| `paired.json`, `machine.json` | the paired timing `end` or `final` made for the selected code, and the search machine; null when the search has none |
 | `tests.json` | the unit tests' result on the kept code, with the counts read from their log |
 | `fragments.json` | what each kept change's notes say about it (`## Change`), for the template |
 | `messages/<id>.txt` | each kept change's commit message, from its `## Commit message` with `after.commit_trailer`; a missing one is a skeleton to write |

@@ -356,7 +356,7 @@ def plain(base, suite):
 		'gone', notes_row(work, 'finish'), 'running')
 
 
-def repository(base, suite, with_suite=False):
+def repository(base, suite, with_suite=False, time_probe=None):
 	"""A repository search ended on A2 (A1 then A2, each changing
 	pkg/core.py), optionally made on a step-1 suite. Returns (work, search,
 	original)."""
@@ -404,10 +404,50 @@ def repository(base, suite, with_suite=False):
 	tr.call([AUTOOPT, 'promote', search, '--id', '2'])
 	notes(search, 1, 'Raise the quality', 'Raise the quality')
 	notes(search, 2, 'Raise it again', 'Raise the quality again')
+	if time_probe:
+		tr.call([AUTOOPT, 'config', search, '--set', 'checks.time=' + time_probe,
+			'--reason', 'test'])
+
 	run_end(search)
 	settle(search)
 
 	return work, search, original
+
+
+def paired_reporting(suite, base):
+	probe = os.path.join(base, 'time.py')
+	write(probe, 'import runpy, sys\nquality = runpy.run_path(sys.argv[1] + '
+		'"/pkg/core.py")["QUALITY"]\nprint("{:.2f}".format(1 - quality))\n')
+	work, search, _ = repository(base, suite, time_probe='python3 {} '
+		'{{src}}'.format(probe))
+	paired = os.path.join(work, 'ship', 'pr-optimization', 'paired.json')
+	run([TABLES, work])
+	first = autoopt.load_ended(search)['paired']['paired']
+	suite.equal('PR tables include the original winner\'s paired result',
+		json.loads(read(paired))['paired'], first)
+
+	directory = tr.call([AUTOOPT, 'new', search, '--id', '3', '--parent', '2',
+		'--title', 'Raise the quality further', '--category', 'MISC',
+		'--after-end']).strip().splitlines()[-1]
+	tr.set_quality(os.path.join(directory, 'src'), 0.80)
+	tr.call([RUNNER, directory])
+	notes(search, 3, 'Raise the quality further', 'Raise the quality further')
+	tr.call([AUTOOPT, 'promote', search, '--id', '3'])
+	run([TABLES, work])
+	suite.equal('PR tables omit the old measurement for a new winner',
+		json.loads(read(paired)), None)
+
+	_, output = run([AUTOOPT, 'final', work, '--json'])
+	current = json.loads(output)['paired']
+	run([TABLES, work])
+	suite.equal('PR tables include the replacement winner\'s fresh timing',
+		json.loads(read(paired)), {'paired': current, 'threads': None})
+
+	write(probe, 'raise SystemExit(7)\n')
+	run([AUTOOPT, 'final', work], expect=(1,))
+	run([TABLES, work])
+	suite.equal('PR tables hold no timing from a failed run',
+		json.loads(read(paired)), None)
 
 
 def fill_prose(directory):
@@ -764,6 +804,7 @@ def main():
 		work, search = branches(suite, base)
 		pull_request(suite, base, work, search)
 		separate(suite, base)
+		paired_reporting(suite, os.path.join(base, 'paired'))
 	finally:
 		for key, value in saved.items():
 			if value is None:

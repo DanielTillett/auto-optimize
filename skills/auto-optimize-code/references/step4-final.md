@@ -93,8 +93,9 @@ promote it; `promote --id` runs the preflight on it
 (`references/promotion.md`, *The preflight*), appends it to `winner_changes`
 and makes it the winner in `ended.json` and `ended.md`. Anything checked on
 or built from the earlier winner is then stale. `paired` in `ended.json` stays
-the earlier winner's; `final` measures the new one. An iteration made without
-`--after-end` is never promoted after `end`.
+the earlier winner's; `final` measures the new one, and the PR tables take its
+timing from `final.json`, which holds the last candidate `final` ran on. An
+iteration made without `--after-end` is never promoted after `end`.
 
 ## Reopening
 

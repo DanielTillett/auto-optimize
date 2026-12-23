@@ -14,7 +14,7 @@ search recorded; nothing is measured again:
 	                  the first measurement and of the kept code, and runs
 	gates.tsv         each output check: name, op, threshold, worst, runs
 	checks.json       the compare check's summary and the first-call times
-	paired.json       the paired timing at the end, or null
+	paired.json       the paired timing for the selected code, or null
 	machine.json      the machine the search ran on, or null
 	fragments.json    each kept change's own name and description
 	                  (`## Change` in its notes.md), for the prose template
@@ -288,12 +288,22 @@ def main(argv=None):
 		'cold': {'first': cold_first, 'kept': cold_kept} if cold_kept is not
 		None else None})
 
-	final = ended.get('paired') if isinstance(ended.get('paired'), dict) else \
-		None
-	paired = None
+	# `final` run after `end` times a later winner; ended.json keeps the pair
+	# `end` made, for when final.json holds another candidate or no timing.
+	path = os.path.join(root, 'final.json')
+	latest = autoopt.read_json(path) if os.path.exists(path) else {}
 
-	if final and final.get('winner') == identifier:
-		paired = {key: final.get(key) for key in ('paired', 'threads')}
+	if 'median' not in (latest.get('paired') or {}):
+		latest = {}
+
+	paired = None
+	commits = [zero.get('commit'), kept.get('commit')]
+
+	for final in (latest, ended.get('paired')):
+		if (isinstance(final, dict) and final.get('winner') == identifier
+				and final.get('commits', commits) == commits):
+			paired = {key: final.get(key) for key in ('paired', 'threads')}
+			break
 
 	publish.write_json(os.path.join(out, 'paired.json'), paired)
 	publish.write_json(os.path.join(out, 'machine.json'), ended.get('machine'))
