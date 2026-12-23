@@ -3533,6 +3533,11 @@ def prove_gates(root, config, args):
 		if taken:
 			fail('{} already in {}: give new names'.format(', '.join(taken),
 				folder))
+		reserved = [name for name in names if name.startswith(('out-',
+			'compare-'))]
+		if reserved:
+			fail('{}: `prove` empties its own out- and compare- folders: give '
+				'other names'.format(', '.join(reserved)))
 		for name in names:
 			baseline_tree(root, config, os.path.join(folder, name))
 			print(os.path.join(folder, name))
@@ -3558,11 +3563,15 @@ def prove_gates(root, config, args):
 	seed = config.get('seed_base', 0)
 	zero = iteration_dir(root, 0)
 
-	# Every run must write its own metrics, even when reusing the fault copies.
-	outputs = tempfile.mkdtemp(prefix='out-proof.', dir=folder)
-	base_out = os.path.join(outputs, 'out-base')
+	# Files left by an earlier proof must not pass for this one's.
+	for stale in ['out-' + name for name in ['base'] + names] + ['compare-ref']:
+		stale = os.path.join(folder, stale)
+		if os.path.isdir(stale):
+			shutil.rmtree(stale)
+
 	reference, error = finish_run(start_run(config, zero, checkout_dir(root, 0,
-		config), zero, base_out, seed, folder), config, base_out)
+		config), zero, os.path.join(folder, 'out-base'), seed, folder), config,
+		os.path.join(folder, 'out-base'))
 	if reference is None:
 		fail('A0 itself did not run: {}'.format(error))
 
@@ -3570,7 +3579,7 @@ def prove_gates(root, config, args):
 	cached = None
 	if compare:
 		cached = os.path.join(folder, 'compare-ref')
-		os.makedirs(cached, exist_ok=True)
+		os.makedirs(cached)
 		wrote = run_compare(dict(config, checks=dict(config.get('checks')
 			or {}, compare=compare)), base_tree, cached, os.path.join(folder,
 			'compare-base.log'), folder, write=True)
@@ -3584,7 +3593,7 @@ def prove_gates(root, config, args):
 	names = sorted(names, key=lambda name: name != 'same')
 	for name in ['base'] + names:
 		tree = base_tree if name == 'base' else os.path.join(folder, name)
-		out = os.path.join(outputs, 'out-' + name)
+		out = os.path.join(folder, 'out-' + name)
 		if name == 'base':
 			metrics, error = reference, None
 		else:
@@ -3639,7 +3648,8 @@ def prove_gates(root, config, args):
 				'every iteration. The fault copies were not run. Find what '
 				'varies ({}), make the gate ignore or fix it (a seed, a sort, a '
 				'comparator rule), then `prove` again (references/'
-				'step2-baseline.md, *Prove the gate*)'.format(out))
+				'step2-baseline.md, *Prove the gate*)'.format(os.path.join(
+				folder, 'out-same')))
 
 	print('gate proof in {} (A0 wrote the scratch reference; seed {}):'.format(
 		folder, seed))

@@ -2968,6 +2968,12 @@ def setup_tools(suite, base):
 	with open(os.path.join(folder, 'lossy', 'calc.py'), 'w') as handle:
 		handle.write('def result():\n\treturn [1, 2, 4]\n')
 
+	out = subprocess.run([sys.executable, AUTOOPT, 'prove', search, '--make',
+		'out-lossy'], capture_output=True, text=True)
+	suite.check('prove --make refuses a name it would empty as its own output',
+		out.returncode == 1 and 'give other names' in out.stderr and not
+		os.path.exists(os.path.join(folder, 'out-lossy')), out.stderr)
+
 	threshold = [AUTOOPT, 'config', search, '--reason', 'test', '--set']
 	call(threshold + ['gates.identical.threshold=2'])
 	rejected = subprocess.run([sys.executable, AUTOOPT, 'prove', search],
@@ -3047,6 +3053,16 @@ def setup_tools(suite, base):
 		else:
 			suite.check('A0 must write its own metrics on a proof rerun',
 				'A0 itself did not run: wrote no metrics.json' in out, out)
+
+	no_outputs = os.path.join(staging, 'compare_no_outputs.py')
+	with open(no_outputs, 'w') as handle:
+		handle.write(PROOF_COMPARE.replace(
+			"json.dump(result(), open(path, 'w'))", "sys.exit(0)"))
+	out = call([AUTOOPT, 'prove', search, '--compare', 'python3 {} {{src}} '
+		'{{reference}}'.format(no_outputs)], expect=(0, 1))
+	suite.check('a repeated proof must cache fresh A0 outputs',
+		'the compare could not cache A0' in out and 'gate proof in' not in out,
+		out)
 
 	unchanged = open(os.path.join(folder, 'same', 'calc.py')).read()
 
