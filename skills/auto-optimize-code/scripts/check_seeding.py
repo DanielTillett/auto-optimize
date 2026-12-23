@@ -312,10 +312,13 @@ def logged():
 	root = os.path.dirname(os.path.dirname(target))
 
 	# Every exit that is not a verdict -- argparse's 2, fail()'s 1 -- becomes
-	# 3, so 1 and 2 only ever mean WARNING and FAIL.
+	# 3, so 1 and 2 only ever mean WARNING and FAIL. A run started again
+	# under gpu_command (autoopt.hold_lease) exits with its own verdict.
 	def verdict():
 		try:
 			return main()
+		except autoopt.LeaseExit:
+			raise
 		except SystemExit as error:
 			return 3 if error.code not in (0, None) else 0
 

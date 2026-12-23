@@ -684,6 +684,11 @@ LEASE_RETRY_SECONDS = 60
 LEASE_WAIT_HOURS = 24
 
 
+class LeaseExit(SystemExit):
+	"""hold_lease's exit with the code of the run it started under the lease,
+	which a caller can tell from a refusal."""
+
+
 def hold_lease(config, argv=None):
 	"""On a GPU search, make sure this process holds a GPU lease before it
 	runs the benchmark. With `CUDA_VISIBLE_DEVICES` set it returns the
@@ -748,7 +753,7 @@ def hold_lease(config, argv=None):
 				AUTOOPT_LEASE_MARK=mark)).returncode
 
 			if os.path.exists(mark):
-				sys.exit(code)
+				raise LeaseExit(code)
 
 			if time.time() >= end:
 				fail('`{}` started nothing for {} h (its last exit code was '
@@ -11762,9 +11767,11 @@ class StepLog:
 		if self.handle is None:
 			return False
 		sys.stdout, sys.stderr = self.streams
-		code = 0 if kind is None else (error.code or 0) if isinstance(error,
-			SystemExit) else 1
-		self.handle.write('exit {}\n'.format(code))
+		# A run hold_lease started under the lease wrote this log itself.
+		if not isinstance(error, LeaseExit):
+			code = 0 if kind is None else (error.code or 0) if isinstance(
+				error, SystemExit) else 1
+			self.handle.write('exit {}\n'.format(code))
 		self.handle.close()
 		return False
 

@@ -30,6 +30,17 @@ autoopt.LEASE_RETRY_SECONDS = 0.2
 print('devices', autoopt.hold_lease(json.loads(sys.argv[1])))
 '''
 
+# A benchmark whose seed reaches nothing: check_seeding.py's FAIL.
+SEEDLESS = '''import os, json, argparse
+parser = argparse.ArgumentParser()
+parser.add_argument('--seed', type=int)
+parser.add_argument('--out')
+args = parser.parse_args()
+os.makedirs(args.out, exist_ok=True)
+json.dump({'objective': 0.5}, open(os.path.join(args.out, 'metrics.json'),
+	'w'))
+'''
+
 
 class Suite:
 	def __init__(self):
@@ -135,6 +146,30 @@ def main():
 				autoopt.load_config(root)) if 'gpu_command' in line]
 			suite.check('setup does not close on a GPU repository search with '
 				'no gpu_command', len(owed()) == 1, owed())
+
+			# check_seeding.py started again under gpu_command: the run under
+			# the lease gives the verdict and writes setup/seeding.log.
+			work = os.path.join(base, 'seeding')
+			subprocess.run([sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
+				'init', work, '--task', 't', '--command', 'python3 bench.py '
+				'--seed {seed} --out {out}', '--objective', 'score',
+				'--direction', 'max', '--gpu-command', allocator + ' --'],
+				check=True, capture_output=True)
+			zero = os.path.join(work, 'autooptimize', 'iterations', '0')
+			with open(os.path.join(zero, 'bench.py'), 'w') as out:
+				out.write(SEEDLESS)
+			done = subprocess.run([sys.executable, os.path.join(SCRIPTS,
+				'check_seeding.py'), zero], capture_output=True, text=True,
+				timeout=300, env=dict((key, value) for key, value in
+				os.environ.items() if key != 'AUTOOPT_LEASE_MARK'))
+			with open(os.path.join(work, 'autooptimize', 'setup',
+					'seeding.log')) as log:
+				log = log.read()
+			suite.check('check_seeding.py under gpu_command exits with the '
+				'FAIL (2) its leased run gave, and that run\'s log is whole',
+				done.returncode == 2 and [line for line in log.splitlines()
+				if 'exit ' in line] == ['exit 2'], 'exit {}\n{}'.format(
+				done.returncode, log[-600:]))
 		finally:
 			if kept is not None:
 				os.environ['CUDA_VISIBLE_DEVICES'] = kept
