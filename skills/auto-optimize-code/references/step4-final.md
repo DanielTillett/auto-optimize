@@ -57,8 +57,9 @@ or tell the user, then run `end` again.
 5. Writes a static snapshot of the dashboard, `autooptimize/final/dashboard.html`,
    and leaves the publisher running. Step 6 stops it. A missing `plotly`
    leaves no snapshot and says so.
-6. Prints the next step: step 5, shipping, which starts by asking the user
-   how to ship (`references/step5-ship.md`), or step 6 when nothing was kept.
+6. Prints the next step: step 5, shipping (`references/step5-ship.md` — run
+   the optional *Independent cross-family review* first when enabled, then
+   ask the user how to ship), or step 6 when nothing was kept.
 
 Show the user `ended.md`, the paired verdict beside the medians, and quote the
 paired line in the final report.

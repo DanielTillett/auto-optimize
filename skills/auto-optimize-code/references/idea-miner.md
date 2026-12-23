@@ -120,12 +120,16 @@ alongside the primary miner:
 - **One stage, one writer.** Only the primary miner writes `stage-N.md`,
   `mining/ledger-S<n>.txt`, and calls `python3 $AO/autoopt.py mine $WORK
   --done`. Never pass `mine --force` to run parallel stage writers.
-- **Scout instructions.** Give each scout the same code/profile context and
-  explicitly override the prompt's file-write and `--done` instructions: the
-  scout reads only, writes no files, and returns candidate idea lines (plus
-  any factual ledger claims) in its reply.
-- **Reconcile before closing.** The primary miner merges the returned ideas
-  with its own, removes **semantic duplicates** (not only exact-line
-  matches), verifies factual claims against the code, ranks the combined list
-  by expected gain, writes the canonical stage/ledger files, and closes the
-  stage once.
+- **Order of execution (scouts first, primary miner second).** After opening
+  the stage with `autoopt.py mine $WORK`, dispatch the read-only scout(s)
+  **first** and wait for their replies before launching the primary miner.
+  Give each scout the same code/profile context and explicitly override the
+  prompt's file-write and `--done` instructions: each scout reads only,
+  writes no files, and returns candidate idea lines (plus any factual ledger
+  claims) in its reply.
+- **Reconcile and close once.** Append the scouts' returned proposals to the
+  generated prompt when launching the primary miner (keeping the generated
+  prompt intact). The primary miner merges the returned ideas with its own,
+  removes **semantic duplicates** (not only exact-line matches), verifies
+  factual claims against the code, ranks the combined list by expected gain,
+  writes the canonical stage/ledger files, and calls `mine --done` once.

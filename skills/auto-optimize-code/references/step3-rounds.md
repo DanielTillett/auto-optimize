@@ -154,7 +154,11 @@ that reading lands in the orchestrator's. It runs:
   against A0's profile (`references/step0-interview.md`, *Handing off step 2*);
 - **whenever `status` says fewer than 2 untried ideas are left** and no
   miner is running: `autoopt.py mine $WORK` opens the next stage and prints
-  the miner's prompt; spawn one subagent with it, unedited. Keep briefing from
+  the miner's prompt; spawn one subagent with it, unedited (when using
+  optional cross-family scouts, run the read-only scouts first and append
+  their returned proposals to the primary miner's prompt so it reconciles
+  them before calling `mine --done` — see `references/idea-miner.md`,
+  *Cross-family mining scouts*). Keep briefing from
   what is left while it works. One miner runs at a time; if its subagent
   died, `mine --force` opens the next stage.
 - **never past the user's iteration budget**, `after.budget_iterations`:
