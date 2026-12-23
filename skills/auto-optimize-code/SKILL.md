@@ -1,5 +1,6 @@
 ---
 name: auto-optimize-code
+disable-model-invocation: true
 description: >-
   Run a measured search for faster, leaner or smaller code. Use when asked to
   optimize code for speed, memory or output size while preserving correctness,
