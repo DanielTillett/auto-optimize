@@ -343,55 +343,6 @@ def plain(base, suite):
 		'gone', notes_row(work, 'finish'), 'running')
 
 
-def executable_mode(base, suite):
-	user = os.path.join(base, 'user', 'launch.sh')
-	work = os.path.join(base, 'search')
-	search = os.path.join(work, 'autooptimize')
-	write(user, '#!/bin/sh\necho ready\n')
-	os.chmod(user, 0o640)
-	tr.call([AUTOOPT, 'init', work, '--task', 'test', '--copy', user,
-		'--command', 'python3 bench.py --seed {seed} --out {out}',
-		'--objective', 'score', '--direction', 'max', '--gates',
-		json.dumps([{'name': 'cost', 'op': '<=', 'threshold': 1.0}]),
-		'--observers', 'size', '--no-gpu', '--runs', '3', '--promote',
-		'orchestrator'])
-	zero = autoopt.iteration_dir(search, 0)
-	tr.bench(zero, 0.50)
-	tr.call([RUNNER, zero])
-	tr.call([AUTOOPT, 'new', search, '--id', '1', '--title', 'make executable',
-		'--category', 'MISC'])
-	one = autoopt.iteration_dir(search, 1)
-	os.chmod(os.path.join(one, 'launch.sh'), 0o755)
-	tr.bench(one, 0.70)
-	tr.call([RUNNER, one])
-	notes(search, 1, 'Make executable', 'Make the launcher executable')
-	tr.call([AUTOOPT, 'promote', search, '--id', '1'])
-	run_end(search)
-	set_after(search, ship='apply')
-	_, preview = run([SHIP, 'apply', work])
-	suite.check('a mode-only change is previewed without chmod',
-		'change  ' + user in preview and stat.S_IMODE(os.stat(user).st_mode)
-		== 0o640, preview)
-	run([SHIP, 'apply', work, '--yes'])
-	suite.equal('apply ships a chmod-only change and preserves other bits',
-		stat.S_IMODE(os.stat(user).st_mode), 0o750)
-	_, repeat = run([SHIP, 'apply', work])
-	suite.check('the measured mode is reported as already applied',
-		'applied already' in repeat, repeat)
-
-	tr.call([AUTOOPT, 'new', search, '--id', '2', '--parent', '1', '--title',
-		'restore mode', '--category', 'MISC', '--after-end'])
-	two = autoopt.iteration_dir(search, 2)
-	os.chmod(os.path.join(two, 'launch.sh'), 0o644)
-	tr.bench(two, 0.80)
-	tr.call([RUNNER, two])
-	notes(search, 2, 'Restore mode', 'Restore the original launcher mode')
-	tr.call([AUTOOPT, 'promote', search, '--id', '2'])
-	run([SHIP, 'apply', work, '--yes'])
-	suite.equal('a replacement winner restores the original executable bit',
-		stat.S_IMODE(os.stat(user).st_mode), 0o640)
-
-
 def repository(base, suite, with_suite=False):
 	"""A repository search ended on A2 (A1 then A2, each changing
 	pkg/core.py), optionally made on a step-1 suite. Returns (work, search,
@@ -774,6 +725,63 @@ def separate(suite, base):
 
 	suite.check('a kept change to a suite file is refused', 'which the '
 		'unit-test suite adds' in refused, refused)
+
+
+def executable_mode(base, suite):
+	"""`apply` moves the executable bit where the change did, and leaves
+	every other permission as the user has it."""
+
+	scripts = [os.path.join(base, 'user', name) for name in ('launch.sh',
+		'tool.sh')]
+	launch, tool = scripts
+	work = os.path.join(base, 'search')
+	search = os.path.join(work, 'autooptimize')
+	mode = lambda path: oct(os.stat(path).st_mode & 0o777)
+
+	for path, bits in ((launch, 0o640), (tool, 0o700)):
+		write(path, '#!/bin/sh\necho ready\n')
+		os.chmod(path, bits)
+
+	tr.call([AUTOOPT, 'init', work, '--task', 'test', '--copy', launch,
+		'--copy', tool, '--command', 'python3 bench.py --seed {seed} --out '
+		'{out}', '--objective', 'score', '--direction', 'max', '--gates',
+		json.dumps([{'name': 'cost', 'op': '<=', 'threshold': 1.0}]),
+		'--observers', 'size', '--no-gpu', '--runs', '3', '--promote',
+		'orchestrator'])
+	zero = autoopt.iteration_dir(search, 0)
+	tr.bench(zero, 0.50)
+	tr.call([RUNNER, zero])
+
+	def winner(identifier, bits, *flags):
+		tr.call([AUTOOPT, 'new', search, '--id', str(identifier), '--title',
+			'mode', '--category', 'MISC'] + list(flags))
+		folder = autoopt.iteration_dir(search, identifier)
+		os.chmod(os.path.join(folder, 'launch.sh'), bits)
+		write(os.path.join(folder, 'tool.sh'), '#!/bin/sh\necho {}\n'.format(
+			identifier))
+		tr.bench(folder, 0.50 + 0.1 * identifier)
+		tr.call([RUNNER, folder])
+		notes(search, identifier, 'Mode', 'Change a mode')
+		tr.call([AUTOOPT, 'promote', search, '--id', str(identifier)])
+
+	winner(1, 0o755)
+	run_end(search)
+	set_after(search, ship='apply')
+	run([SHIP, 'apply', work])
+	suite.equal('a preview changes no mode', mode(launch), '0o640')
+	run([SHIP, 'apply', work, '--yes'])
+	suite.equal('apply ships a mode-only change to whoever can read the file, '
+		'and widens no other', (mode(launch), mode(tool)), ('0o750', '0o700'))
+	_, repeat = run([SHIP, 'apply', work])
+	suite.check('the change is then applied already', 'applied already' in
+		repeat, repeat)
+
+	os.chmod(tool, 0o600)
+	winner(2, 0o644, '--parent', '1', '--after-end')
+	run([SHIP, 'apply', work, '--yes'])
+	suite.equal('a later winner takes the bit back, and a mode the user '
+		'changed neither stops apply nor is reset', (mode(launch), mode(tool),
+		read(tool)), ('0o640', '0o600', '#!/bin/sh\necho 2\n'))
 
 
 def main():

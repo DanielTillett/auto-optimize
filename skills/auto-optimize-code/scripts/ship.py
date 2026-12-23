@@ -24,7 +24,6 @@ Standard library only.
 import os
 import sys
 import json
-import stat
 import hashlib
 import argparse
 import tempfile
@@ -80,21 +79,12 @@ def show(git_dir, ref, path):
 	return data, entry[0]
 
 
-def read_file(path):
-	"""The destination's bytes and executable mode as tracked by Git."""
-
+def read_bytes(path):
 	try:
 		with open(path, 'rb') as handle:
-			mode = os.fstat(handle.fileno()).st_mode
-			return handle.read(), '100755' if mode & stat.S_IXUSR else '100644'
+			return handle.read()
 	except OSError:
-		return None, None
-
-
-def matches_file(current, expected):
-	data, mode = expected
-	return current[0] == data and (mode not in ('100644', '100755') or
-		current[1] == mode)
+		return None
 
 
 ###
@@ -143,6 +133,7 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 	copied = config.get('copied') or []
 	names = [entry['as'] for entry in copied]
 	problems, rows, skipped, already, hand = [], [], [], [], []
+	flips = set()
 
 	def from_user(path):
 		return any(path == name or path.startswith(name + '/') for name in
@@ -181,34 +172,42 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 				'than one folder: pass --to DIR for it'.format(path))
 			continue
 
-		before = show(bare, 'autoopt/0', path)
-		after = show(bare, head, path) if status != 'D' else (None, None)
-		current = read_file(target)
-		present = current[0] is not None
-		applied = prior and matches_file(current, show(bare, prior, path))
+		before, old = show(bare, 'autoopt/0', path)
+		after, new = show(bare, head, path) if status != 'D' else (None, None)
+		current = read_bytes(target)
+		# What the earlier apply left there (None: it left nothing).
+		left, left_mode = show(bare, prior, path) if prior else (None, None)
+		applied = prior and current == left
 
-		if matches_file(current, after):
+		# The executable bit is written only where the change moved it: on
+		# any other file it is the user's own.
+		if current is not None and {left_mode if applied else old, new} == {
+				'100644', '100755'} and bool(os.stat(target).st_mode & 0o100) \
+				!= (new == '100755'):
+			flips.add(path)
+
+		if current == after and path not in flips:
 			already.append((path, target))
 			continue
 
 		# A file the user merged the change into by hand, on their word: it
 		# matches neither the copy nor the winner, and is left as it is.
-		if by_hand and present and not applied:
+		if by_hand and current is not None and not applied:
 			hand.append((path, target))
 			continue
 
 		if applied:
 			pass
 		elif status == 'A':
-			if present:
+			if current is not None:
 				problems.append('{} exists already, and the change adds it'
 					.format(target))
 				continue
-		elif not present:
+		elif current is None:
 			problems.append('{} is missing; the search copied it from there'
 				.format(target))
 			continue
-		elif not matches_file(current, before):
+		elif current != before:
 			problems.append('{} changed since the search copied it; the '
 				'change was measured on the copy, so it is not written over '
 				'edits it never saw'.format(target))
@@ -218,7 +217,7 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 			'change')))
 
 	return {'rows': rows, 'skipped': skipped, 'problems': problems,
-		'head': head, 'already': already, 'hand': hand}
+		'head': head, 'already': already, 'hand': hand, 'flips': flips}
 
 
 def apply(args):
@@ -245,9 +244,9 @@ def apply(args):
 	to = os.path.abspath(os.path.expanduser(args.to)) if args.to else None
 	plan = apply_plan(work, root, config, identifier, to, args.by_hand)
 	bare = os.path.join(root, 'repo.git')
-	diffstat = autoopt.git('-C', bare, 'diff', '--stat', 'autoopt/0',
-		plan['head'], '--', *[path for path, _, _ in plan['rows']]).rstrip() \
-		if plan['rows'] else ''
+	stat = autoopt.git('-C', bare, 'diff', '--stat', 'autoopt/0', plan['head'],
+		'--', *[path for path, _, _ in plan['rows']]).rstrip() if plan[
+		'rows'] else ''
 
 	print('{} ({}): {} file(s)'.format(autoopt.label(root, identifier),
 		(autoopt.load_result(root, identifier) or {}).get('title'),
@@ -267,8 +266,8 @@ def apply(args):
 		print('  applied by hand, on the user\'s word: {} (left as it is)'
 			.format(target))
 
-	if diffstat:
-		print('\n' + diffstat)
+	if stat:
+		print('\n' + stat)
 
 	if plan['problems']:
 		fail('nothing was written:\n  ' + '\n  '.join(plan['problems']))
@@ -293,9 +292,9 @@ def apply(args):
 	for path, target, action in plan['rows']:
 		data, mode = show(bare, plan['head'], path) if action != 'delete' \
 			else (None, None)
-		writes.append((target, action, data, mode))
+		writes.append((target, action, data, mode, path in plan['flips']))
 
-	for target, action, data, mode in writes:
+	for target, action, data, mode, flip in writes:
 		if action == 'delete':
 			os.remove(target)
 			continue
@@ -306,12 +305,11 @@ def apply(args):
 			out.write(data)
 
 		if os.path.exists(target):
-			permissions = stat.S_IMODE(os.stat(target).st_mode)
-			if mode == '100755' and not permissions & stat.S_IXUSR:
-				# Add execute permission for classes that can read the file.
-				permissions |= stat.S_IXUSR | ((permissions & 0o444) >> 2)
-			elif mode == '100644' and permissions & stat.S_IXUSR:
-				permissions &= ~0o111
+			permissions = os.stat(target).st_mode & 0o7777
+			if flip:
+				# Executable by whoever can read it, or by nobody.
+				permissions = permissions | (permissions & 0o444) >> 2 \
+					if mode == '100755' else permissions & ~0o111
 			os.chmod(target + '.ship-tmp', permissions)
 		elif mode == '100755':
 			os.chmod(target + '.ship-tmp', 0o755)
