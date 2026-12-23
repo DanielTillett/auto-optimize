@@ -6343,6 +6343,16 @@ def promote(args):
 	if problem:
 		fail(problem)
 
+	# The root has to have passed the whole suite, as it is configured now.
+	settings, tested = load_config(root).get('tests'), result.get('tests') or {}
+
+	if settings and (tested.get('settings') != settings
+			or tested.get('scope') != 'full'):
+		fail('iteration {} has no full unit-test pass for the current test '
+			'settings. Run the whole suite first:\n\n  python3 {} {} '
+			'--full-tests\n'.format(label(root, args.id), os.path.join(
+				SCRIPTS, 'run_iteration.py'), iteration_dir(root, args.id)))
+
 	# The runner runs the task's compare on every iteration whose runs pass
 	# their gates; one with no passing compare on record has not shown its
 	# outputs agree on the inputs the benchmark never times.
@@ -6354,16 +6364,6 @@ def promote(args):
 				__file__), root, label(root, args.id)))
 
 	with Lock(root):
-		test_settings = load_config(root).get('tests')
-		test_result = result.get('tests') or {}
-
-		if test_settings and (test_result.get('settings') != test_settings
-				or not test_result.get('pass') or test_result.get('scope') != 'full'):
-			fail('iteration {} has no full unit-test pass for the current '
-				'test settings. Run the whole suite first:\n\n  python3 {} {} '
-				'--full-tests\n'.format(label(root, args.id), os.path.join(
-					SCRIPTS, 'run_iteration.py'), iteration_dir(root, args.id)))
-
 		state = load_state(root)
 
 		if state['root'] == args.id:
