@@ -158,13 +158,19 @@ def main():
 
 			# check_seeding.py started again under gpu_command: the run under
 			# the lease gives the verdict and writes setup/seeding.log.
-			if sys.platform != 'darwin':
-				work = os.path.join(base, 'seeding')
-				subprocess.run([sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
-					'init', work, '--task', 't', '--command', 'python3 bench.py '
-					'--seed {seed} --out {out}', '--objective', 'score',
-					'--direction', 'max', '--gpu-command', allocator + ' --'],
-					check=True, capture_output=True)
+			work = os.path.join(base, 'seeding')
+			init_cmd = [sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
+				'init', work, '--task', 't', '--command', 'python3 bench.py '
+				'--seed {seed} --out {out}', '--objective', 'score',
+				'--direction', 'max', '--gpu-command', allocator + ' --']
+			if sys.platform == 'darwin':
+				refused = subprocess.run(init_cmd, capture_output=True, text=True)
+				suite.check('macOS init refuses --gpu-command',
+					refused.returncode != 0
+					and '--gpu-command requires Linux with CUDA' in refused.stderr,
+					refused.stderr)
+			else:
+				subprocess.run(init_cmd, check=True, capture_output=True)
 				zero = os.path.join(work, 'autooptimize', 'iterations', '0')
 				with open(os.path.join(zero, 'bench.py'), 'w') as out:
 					out.write(SEEDLESS)
