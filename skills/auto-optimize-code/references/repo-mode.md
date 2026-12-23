@@ -185,9 +185,10 @@ possible winner.** Put `{selected}` where the test paths go:
 
 The runner runs the whole suite on an iteration whose median passes the
 default keep rule, since only such an iteration can be promoted.
-`promote` refuses one whose last pass was a subset and prints the command
-that fixes it, `run_iteration.py <dir> --full-tests`: with `promote:
-orchestrator`, an iteration promoted on the user's own rule may need it. The
+`promote` refuses one whose last pass was a subset, or was made under other
+`tests` settings, and prints the command that fixes it,
+`run_iteration.py <dir> --full-tests`: with `promote: orchestrator`, an
+iteration promoted on the user's own rule may need it. The
 table's `tests` column reads `pass sub` for a subset pass.
 
 **In a timing search, the suite runs on a machine other jobs time on.** Pin

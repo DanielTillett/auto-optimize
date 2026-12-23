@@ -84,8 +84,9 @@ whenever the subagent reports, and at every wake-up:
         autoopt.py promote --id <it>          # when it passes that rule and its
                                               #   parent is still the root
         a refusal naming `run_iteration.py <dir> --full-tests` (a subset
-          test pass): ask its subagent (SendMessage), or a new one with the
-          prompt `brief --prompt <it>` prints, to run that command, then promote
+          test pass, or test settings changed since): ask its
+          subagent (SendMessage), or a new one with the prompt
+          `brief --prompt <it>` prints, to run that command, then promote
         autoopt.py validate --round N         # only if configured and approved
     status says fewer than 2 untried ideas, and no miner runs:
       autoopt.py mine, and spawn the idea miner with what it prints

@@ -3514,9 +3514,6 @@ def prove(args):
 			fail('prove --id proves an iteration\'s checker: it takes '
 				'--checker, --checker-row and --faults')
 		return prove_checker(root, config, args)
-	if args.checker or args.checker_row or args.faults:
-		fail('--checker, --checker-row and --faults go with --id, the '
-			'iteration whose checker they prove')
 
 	return prove_gates(root, config, args)
 
@@ -3884,6 +3881,12 @@ def checks_fingerprint(root, config, base_commit=None):
 	return digest.hexdigest()[:16]
 
 
+CHECKS_CHANGED = ('a file under checks/, the harness record or A0\'s commit '
+	'changed while the compare ran, so its verdict is already stale. The '
+	'compare must write nothing under checks/; if you edited the file, run '
+	'this again')
+
+
 def run_compare(config, src, reference, log, cwd, write=False):
 	"""compare on one tree against the outputs cached in `reference`: 'pass'
 	on exit 0, 'differ' on 1, 'error' on anything else or a timeout, since a
@@ -3970,6 +3973,9 @@ def ensure_reference(root, config):
 				'{}; see {}'.format(again['verdict'], again['summary'],
 					REFERENCE_ENV, again['log']))
 
+		if checks_fingerprint(root, config) != fingerprint:
+			fail(CHECKS_CHANGED)
+
 		if os.path.isdir(outputs):
 			os.rename(outputs, os.path.join(folder, 'outputs.old-' + stamp))
 
@@ -4001,12 +4007,38 @@ def check_compare(root, config, identifier, commit, fresh=False):
 
 	folder = os.path.join(directory, 'check')
 	tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
+	compare = run_compare(config, tree, os.path.join(reference_dir(root),
+		'outputs'), os.path.join(folder, 'compare.log'), directory)
+
+	if (compare['verdict'] == 'pass'
+			and checks_fingerprint(root, config) != manifest['fingerprint']):
+		compare.update(verdict='error', summary=CHECKS_CHANGED)
+
 	record = {'commit': commit, 'reference': manifest['fingerprint'],
-		'compare': run_compare(config, tree, os.path.join(reference_dir(root),
-			'outputs'), os.path.join(folder, 'compare.log'), directory),
-		'created': now()}
+		'compare': compare, 'created': now()}
 	write_json(path, record)
 	return record
+
+
+def compare_problem(root, config, result):
+	"""Why the iteration has no passing compare of its measured commit on the
+	current inputs (checks_fingerprint), or None."""
+
+	if not (config.get('checks') or {}).get('compare'):
+		return None
+
+	path = os.path.join(iteration_dir(root, result['id']), 'check.json')
+	checked = read_json(path) if os.path.exists(path) else {}
+
+	if ((checked.get('compare') or {}).get('verdict') == 'pass'
+			and checked.get('commit') == result.get('commit')
+			and checked.get('reference') == checks_fingerprint(root, config)):
+		return None
+
+	return ('iteration {} has no passing check for the current comparison: '
+		'run `python3 {} check {} --id {}` first'.format(label(root,
+			result['id']), os.path.abspath(__file__), root, label(root,
+			result['id'])))
 
 
 def run_paired(config, a, b, log, threads=None):
@@ -4072,15 +4104,16 @@ def run_cold(config, src, folder, reps=2):
 def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
 	"""The cold first call of one iteration's code, before its timed runs,
 	beside its parent's recorded value: the parent is never re-measured.
-	Kept in `iterations/<id>/cold.json` for the same commit and probe
-	command unless `fresh`."""
+	A measured value is kept in `iterations/<id>/cold.json` for the same
+	commit and probe command unless `fresh`; a failure is tried again."""
 
 	command = config['checks']['first_call']
 	folder = os.path.join(iteration_dir(root, identifier), 'check')
 	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
 	earlier = None if fresh or not os.path.exists(path) else read_json(path)
 
-	if (earlier and earlier.get('commit') == commit
+	if (earlier and earlier.get('verdict') != 'error'
+			and earlier.get('commit') == commit
 			and earlier.get('command') == command):
 		record = earlier
 	else:
@@ -4664,6 +4697,11 @@ def end(args):
 		if status != 'ok':
 			fail('{} is {}; only a passing iteration can win'.format(
 				label(root, winner), status))
+
+		problem = measured_problem(root, config, winner)
+
+		if problem:
+			fail(problem)
 
 	reason = end_reason(root, config, state, args.reason)
 	paired = None
@@ -6422,33 +6460,6 @@ def promote(args):
 	if problem:
 		fail(problem)
 
-	# The root has to have passed the whole suite, as it is configured now.
-	settings, tested = load_config(root).get('tests'), result.get('tests') or {}
-
-	if settings and (tested.get('settings') != settings
-			or tested.get('scope') != 'full'):
-		fail('iteration {} has no full unit-test pass for the current test '
-			'settings. Run the whole suite first:\n\n  python3 {} {} '
-			'--full-tests\n'.format(label(root, args.id), os.path.join(
-				SCRIPTS, 'run_iteration.py'), iteration_dir(root, args.id)))
-
-	# The runner runs the task's compare on every iteration whose runs pass
-	# their gates; one with no passing compare of this commit, on the current
-	# inputs, has not shown its outputs agree where the benchmark never looks.
-	config = load_config(root)
-
-	if (config.get('checks') or {}).get('compare'):
-		path = os.path.join(iteration_dir(root, args.id), 'check.json')
-		checked = read_json(path) if os.path.exists(path) else {}
-
-		if ((checked.get('compare') or {}).get('verdict') != 'pass'
-				or checked.get('commit') != result.get('commit')
-				or checked.get('reference') != checks_fingerprint(root, config)):
-			fail('iteration {} has no passing check for the current '
-				'comparison: run `python3 {} check {} --id {}` first'.format(
-					label(root, args.id), os.path.abspath(__file__), root,
-					label(root, args.id)))
-
 	with Lock(root):
 		state = load_state(root)
 
@@ -6457,8 +6468,25 @@ def promote(args):
 				label(root, args.id)))
 			return 0
 
+		# The gates come before the tests and the compare: re-judging the
+		# stored runs, which their refusal asks for, runs the other two.
+		config = load_config(root)
 		problem = (measured_commit_problem(root, args.id, result)
-			or numeric_gate_problem(root, load_config(root), result))
+			or numeric_gate_problem(root, config, result))
+		if problem:
+			fail(problem)
+
+		# The root has to have passed the whole suite, as it is configured now.
+		settings, tested = config.get('tests'), result.get('tests') or {}
+
+		if settings and (tested.get('settings') != settings
+				or tested.get('scope') != 'full'):
+			fail('iteration {} has no full unit-test pass for the current test '
+				'settings. Run the whole suite first:\n\n  python3 {} {} '
+				'--full-tests\n'.format(label(root, args.id), os.path.join(
+					SCRIPTS, 'run_iteration.py'), iteration_dir(root, args.id)))
+
+		problem = compare_problem(root, config, result)
 		if problem:
 			fail(problem)
 
@@ -10279,9 +10307,10 @@ def measured_commit_problem(root, identifier, result):
 
 
 def measured_problem(root, config, identifier):
-	"""Why `identifier` cannot be shipped, or None: it passed every gate,
-	its branch is the commit the runner measured, and its checkout holds no
-	edit that was never measured."""
+	"""Why `identifier` cannot win or be shipped, or None: it passed every
+	gate and the task's compare as they are now, its branch is the commit the
+	runner measured, and its checkout holds no edit that was never
+	measured."""
 
 	result = load_result(root, identifier)
 
@@ -10291,7 +10320,8 @@ def measured_problem(root, config, identifier):
 			'status', 'unfinished')))
 
 	problem = (measured_commit_problem(root, identifier, result)
-		or numeric_gate_problem(root, config, result))
+		or numeric_gate_problem(root, config, result)
+		or compare_problem(root, config, result))
 	if problem:
 		return problem
 

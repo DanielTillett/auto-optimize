@@ -199,6 +199,7 @@ benchmark on the result.
 |---|---|
 | `has not ended` | step 4 first |
 | `is gate-failed …`, `something was committed after the measurement`, `uncommitted changes that were never measured` | ship the winner (`--id best`); a change made after the measurement is measured as an iteration made with `--after-end` |
+| `no passing record for the current numeric gate`, `no passing check for the current comparison` | a gate or a check changed after the winner was judged: run the command it names, then ship again |
 | `changed since the search copied it` (apply) | ask the user: their edit stays, and the change is applied by hand (`git -C $WORK/autooptimize/repo.git diff autoopt/0 autoopt/<id>` prints it). Once they say each file holds it, `apply --by-hand` previews the files as applied by hand and `apply --by-hand --yes` records them, writing nothing |
 | `exists already, and the change adds it` (apply) | show the user the file; the change is applied by hand as above |
 | `is missing; the search copied it from there` (apply) | show the user where the file was; they restore it, or apply the change elsewhere and pass `--to DIR` |

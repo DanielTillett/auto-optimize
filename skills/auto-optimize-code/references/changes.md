@@ -76,7 +76,9 @@ them once they settle. Tell the user.
 
 With the task's checks, change `compare.py`'s rule to the new gate in the same
 step. The next run of `run_iteration.py` caches A0's outputs again before any
-compare, and every iteration it re-judges is compared again.
+compare, and every iteration it re-judges is compared again. A changed gate
+makes every stored compare stale, so re-judge the current root and any
+iteration still to be promoted too, even when its verdict cannot flip.
 
 ## Starting the ideas over, keeping the baseline
 
