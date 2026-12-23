@@ -34,6 +34,10 @@ def main():
 
 	suite.equal('the last number of the last line', seconds(
 		"echo noise; echo 'took 1.25'"), 1.25)
+	suite.equal('scientific notation can have a trailing decimal point',
+		seconds("echo 'took 1.e+02'"), 100.0)
+	suite.equal('signed scientific notation can have a leading decimal point',
+		seconds("echo 'took +.5e-2'"), 0.005)
 	suite.equal('a pattern picks the seconds when the last number is not them',
 		seconds("echo 't=1.5s on GPU0'", pattern=r't=([0-9.]+)s'), 1.5)
 	suite.equal('without the pattern that line reads 0',
@@ -46,6 +50,18 @@ def main():
 		"&& echo 3".replace('{c}', cache)), 3.0)
 	suite.equal('an extra KEY=VALUE reaches the command', seconds(
 		'echo $PROBE_X', extra=['PROBE_X=4']), 4.0)
+	suite.equal('finite scientific notation remains a timing', seconds(
+		'echo 1.25e-3'), 0.00125)
+
+	for value, pattern in (('1e999', None), ('NaN', r't=(\w+)'),
+			('-inf', r't=(-?\w+)')):
+		try:
+			actual = seconds('echo t=' + value, pattern=pattern)
+		except SystemExit as error:
+			suite.check('reject a non-finite timing: ' + value,
+				'side a' in str(error) and 'non-finite' in str(error), error)
+		else:
+			suite.check('reject a non-finite timing: ' + value, False, actual)
 
 	for command, text in (('exit 3', 'failed'), ('echo none', 'no number'),
 			('echo "t=x"', 'no number')):
