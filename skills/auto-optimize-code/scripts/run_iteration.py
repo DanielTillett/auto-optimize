@@ -818,7 +818,10 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 			message.replace('error: ', ''))]
 
 	keep['promoted'] = True
-	keep['round_closed'] = autoopt.load_state(root)['round'] - 1
+	# Another winner may have advanced the root while this one was profiled.
+	history = autoopt.load_state(root)['roots']
+	keep['round_closed'] = next(entry['round'] - 1
+		for entry in reversed(history) if entry['id'] == meta['id'])
 	lines = ['keep: promoted to the root ({}); round {} '
 		'closed'.format(keep['why'], keep['round_closed'])]
 	# promote profiled the new root (checks.profile) and recorded its time.
@@ -832,7 +835,8 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 
 	if validation.get('command') and validation.get('approved'):
 		ran = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
-			'validate', root, '--round', str(keep['round_closed'])],
+			'validate', root, '--round', str(keep['round_closed']),
+			'--id', str(meta['id'])],
 			capture_output=True, text=True)
 		record = autoopt.load_validation(root, keep['round_closed']) or {}
 		keep['validation'] = {'round': keep['round_closed'],

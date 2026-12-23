@@ -3840,6 +3840,66 @@ print('40.0%  bench.py:draw ({})'.format(text.split('QUALITY = ')[1].split()[0])
 """
 
 
+def overlapping_validation(suite, base):
+	"""A slow profile can finish after the next root is promoted."""
+	folder = os.path.join(base, 'overlapping-validation')
+	os.makedirs(folder)
+	profile = os.path.join(folder, 'profile.py')
+	with open(profile, 'w') as out:
+		out.write("""import time
+from pathlib import Path
+if Path.cwd().name == '1':
+    folder = Path(__file__).parent
+    (folder / 'profiling').touch()
+    while not (folder / 'release').exists():
+        time.sleep(0.02)
+print('profile')
+""")
+	check = os.path.join(folder, 'validate.py')
+	with open(check, 'w') as out:
+		out.write("""import json, sys
+from pathlib import Path
+mismatches = 7 if Path(sys.argv[1]).name == '1' else 0
+(Path(sys.argv[2]) / 'validation.json').write_text(json.dumps({
+    'ok': mismatches == 0, 'measures': {'mismatches': mismatches},
+}))
+""")
+	search = make_search(folder, promote='auto', staged=False, runs=2,
+		validation_command='python3 {} {{iteration}} {{out}}'.format(check),
+		validation_measures='mismatches')
+	call([AUTOOPT, 'validate', search, '--approve'])
+	call([AUTOOPT, 'config', search, '--set', 'checks.profile=python3 {} '
+		'{{src}} {{out}}'.format(profile), '--reason', 'test'])
+	call([AUTOOPT, 'new', search, '--id', '1', '--title', 'first',
+		'--category', 'MICRO'])
+	first = autoopt.iteration_dir(search, 1)
+	bench(first, 0.70)
+	with subprocess.Popen([sys.executable, RUNNER, first], stdout=subprocess.PIPE,
+			stderr=subprocess.STDOUT, text=True) as runner:
+		try:
+			deadline = time.monotonic() + 15
+			while not os.path.exists(os.path.join(folder, 'profiling')):
+				if runner.poll() is not None or time.monotonic() > deadline:
+					raise RuntimeError('first root did not start profiling')
+				time.sleep(0.02)
+			add(search, 2, 0.90)
+		finally:
+			with open(os.path.join(folder, 'release'), 'w'):
+				pass
+			log, _ = runner.communicate(timeout=15)
+
+	suite.check('both promotions complete', runner.returncode == 0
+		and autoopt.load_state(search)['root'] == 2, log)
+	for number, mismatches in ((1, 7), (2, 0)):
+		record = autoopt.load_validation(search, number) or {}
+		suite.equal('round {} has its own validation'.format(number),
+			(record.get('iteration'), (record.get('measures') or {}).get(
+				'mismatches')), (number, mismatches))
+		keep = autoopt.load_result(search, number)['keep']
+		suite.equal('iteration {} reports its own round'.format(number),
+			keep.get('round_closed'), number)
+
+
 def profiling(suite, base):
 	"""`checks.profile`: written for A0 by `profile`, for each new root by
 	`promote`; quoted in the miner's prompt and, for the idea's function, in
@@ -5148,6 +5208,7 @@ def main(argv=None):
 
 		print('\nautomatic promotion')
 		auto_promotion(suite, base)
+		overlapping_validation(suite, base)
 
 		print('\nbookkeeping: struck ideas and ledger corrections')
 		bookkeeping(suite, base)
