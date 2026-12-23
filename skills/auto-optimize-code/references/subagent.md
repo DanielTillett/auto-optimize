@@ -143,7 +143,8 @@ python3 $AO/autoopt.py prove $WORK --id A7 --checker $DIR/probe/guards \
 It runs the checker's `run` line on your edit against the parent, which must
 pass, then on a copy of your edit per fault (refusing one whose old text is
 not in the file exactly once), and prints which it caught. `finish` takes the
-row's `faults` from that table. A fault it missed goes in the row as missed,
+row's `faults` from that table. Run the proof again after changing the checker
+files or its run line. A fault it missed goes in the row as missed,
 or makes the checker stronger. One run per fault: start it in the background
 with `wait` when that may pass four minutes.
 

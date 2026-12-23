@@ -3724,13 +3724,42 @@ def variants_and_proofs(suite, base):
 	suite.check('a checker that fails on the clean edit is refused',
 		'must pass there before a fault means anything' in out, out[-300:])
 	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
+		handle.write("open(__file__, 'a').write('# edited\\n')\n" +
+			TREE_CHECKER)
+	out = call(arguments, expect=(1,))
+	suite.check('a checker that changes while it is proven is refused, and '
+		'the earlier proof kept', 'changed while the proof ran' in out and
+		json.load(open(os.path.join(probe, 'checker-proof.json'))) == proof,
+		out[-300:])
+	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
 		handle.write(TREE_CHECKER)
 
 	call([RUNNER, directory])
 	with open(os.path.join(directory, 'notes.md'), 'w') as handle:
 		handle.write(NOTES)
-	out = call([AUTOOPT, 'finish', search, '--id', '1', '--checker',
-		os.path.join(probe, 'guard'), '--checker-row', row], expect=(0,))
+	checker = os.path.join(probe, 'guard', 'check.py')
+	finish = [AUTOOPT, 'finish', search, '--id', '1', '--checker',
+		os.path.join(probe, 'guard'), '--checker-row', row]
+	with open(checker, 'w') as handle:
+		handle.write('import sys\nsys.exit(0)\n')
+	out = call(finish, expect=(0, 1))
+	registered = os.path.join(search, 'tools', 'checkers', 'core-A1')
+	suite.check('finish refuses the proof after the checker changes',
+		'run `prove --id` again' in out and not os.path.exists(registered),
+		out[-600:])
+	with open(checker, 'w') as handle:
+		handle.write(TREE_CHECKER)
+	with open(row) as handle:
+		original_row = handle.read()
+	with open(row, 'w') as handle:
+		handle.write(original_row.replace('--built', '--different-command'))
+	out = call(finish, expect=(0, 1))
+	suite.check('finish refuses the proof after the run command changes',
+		'run `prove --id` again' in out and not os.path.exists(registered),
+		out[-600:])
+	with open(row, 'w') as handle:
+		handle.write(original_row)
+	out = call(finish, expect=(0,))
 	library = open(os.path.join(search, 'tools', 'checkers',
 		'README.md')).read()
 	suite.check('finish takes the faults from the proof when the row has '
