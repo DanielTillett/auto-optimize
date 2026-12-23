@@ -6996,33 +6996,36 @@ def validate(args):
 			round_number), label(root, identifier)))
 	print('  ' + command)
 
-	with Lock(out):
-		# Only a payload written by this run can describe its result. Keep
-		# earlier output for inspection, including when a retry crashes.
-		emitted = os.path.join(out, 'validation.json')
-		if os.path.lexists(emitted):
-			previous = tempfile.mkdtemp(prefix='previous-', dir=out)
-			os.rename(emitted, os.path.join(previous, 'validation.json'))
+	# Only a payload this run writes describes its result: a validator that
+	# crashes must not be recorded with an earlier run's.
+	emitted = os.path.join(out, 'validation.json')
 
-		started = time.time()
-		code, _ = run_shell(command, directory)
-		seconds = time.time() - started
-		payload = read_json(emitted) if os.path.exists(emitted) else {}
-		ok = payload.get('ok')
+	if os.path.lexists(emitted):
+		os.remove(emitted)
 
-		record = {
-			'round': round_number,
-			'iteration': identifier,
-			'command': command,
-			'seconds': seconds,
-			'exit_code': code,
-			'measures': payload.get('measures', {}),
-			'ok': code == 0 if ok is None else ok,
-			'note': payload.get('note', ''),
-			'created': now(),
-		}
-		write_json(os.path.join(out, 'record.json') if args.out
-			else validation_path(root, round_number), record)
+	started = time.time()
+	code, _ = run_shell(command, directory)
+	seconds = time.time() - started
+
+	payload = read_json(emitted) if os.path.exists(emitted) else {}
+
+	record = {
+		'round': round_number,
+		'iteration': identifier,
+		'command': command,
+		'seconds': seconds,
+		'exit_code': code,
+		'measures': payload.get('measures', {}),
+		'ok': payload.get('ok'),
+		'note': payload.get('note', ''),
+		'created': now(),
+	}
+
+	if record['ok'] is None:
+		record['ok'] = code == 0
+
+	write_json(os.path.join(out, 'record.json') if args.out
+		else validation_path(root, round_number), record)
 
 	print()
 	print(validation_block(config, record))
