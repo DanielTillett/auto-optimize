@@ -172,15 +172,22 @@ def plain(base, suite):
 		config.get('copied'), [{'source': os.path.join(user, 'score.py'), 'as':
 		'score.py'}])
 
-	tr.bench(autoopt.iteration_dir(search, 0), 0.50)
+	tr.bench(autoopt.iteration_dir(search, 0), 0.50, gate=0.90)
 	tr.call([RUNNER, autoopt.iteration_dir(search, 0)])
 	tr.call([AUTOOPT, 'new', search, '--id', '1', '--title', 'faster score',
 		'--category', 'MISC'])
 	one = autoopt.iteration_dir(search, 1)
 	write(os.path.join(one, 'score.py'), 'QUALITY = 0.70\n')
 	write(os.path.join(one, 'helper.py'), 'HELP = 1\n')
-	tr.bench(one, 0.70)
+	tr.bench(one, 0.70, gate='1.0 if args.seed == 1 else 0.90')
 	tr.call([RUNNER, one])
+	configure_gate = [AUTOOPT, 'config', search, '--reason', 'test', '--set']
+	tr.call(configure_gate + ['gates.cost.threshold=0.95'])
+	code, out = run([AUTOOPT, 'promote', search, '--id', '1'], expect=(0, 1))
+	suite.check('promotion refuses one seed that violates a tightened gate',
+		code == 1 and 'current numeric gate' in out and
+		autoopt.load_state(search)['root'] == 0, out)
+	tr.call(configure_gate + ['gates.cost.threshold=1.05'])
 	tr.call([AUTOOPT, 'promote', search, '--id', '1'])
 	notes(search, 1, 'Faster score', 'Score faster')
 
@@ -188,6 +195,12 @@ def plain(base, suite):
 	suite.check('apply refuses before the search has ended', 'has not ended'
 		in out, out)
 	run_end(search)
+	tr.call(configure_gate + ['gates.cost.threshold=0.95'])
+	code, out = run([SHIP, 'apply', work], expect=(0, 1))
+	suite.check('applying a winner also requires every seed to meet the '
+		'current numeric gate', code == 1 and 'current numeric gate' in out,
+		out)
+	tr.call(configure_gate + ['gates.cost.threshold=1.05'])
 	code, out = run([SHIP, 'plan', work])
 	suite.check('plan offers a plain search apply or not now, and asks nothing '
 		'about branch names', 'Apply the change to the original file(s)' in

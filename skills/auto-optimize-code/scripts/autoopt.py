@@ -6334,6 +6334,25 @@ def preflight_problem(root, identifier):
 		for item in found)))
 
 
+def numeric_gate_problem(root, config, result):
+	"""Judge each stored seed against the current numeric gates."""
+
+	recorded = result.get('gates') or {}
+
+	for gate in config['gates']:
+		name = gate['name']
+		values = (recorded.get(name) or {}).get('values')
+		test = OPS[gate['op']]
+
+		if not values or not all(test(value, gate['threshold'], gate.get('tol'))
+				for value in values):
+			return ('iteration {} has no passing record for the current '
+				'numeric gate {!r}; run run_iteration.py again to re-judge its '
+				'stored runs'.format(label(root, result['id']), name))
+
+	return None
+
+
 def promote(args):
 	root = resolve(args.root)
 	state = load_state(root)
@@ -6399,7 +6418,8 @@ def promote(args):
 				label(root, args.id)))
 			return 0
 
-		problem = measured_commit_problem(root, args.id, result)
+		problem = (measured_commit_problem(root, args.id, result)
+			or numeric_gate_problem(root, load_config(root), result))
 		if problem:
 			fail(problem)
 
@@ -10188,7 +10208,8 @@ def measured_problem(root, config, identifier):
 			'shipped'.format(label(root, identifier), (result or {}).get(
 			'status', 'unfinished')))
 
-	problem = measured_commit_problem(root, identifier, result)
+	problem = (measured_commit_problem(root, identifier, result)
+		or numeric_gate_problem(root, config, result))
 	if problem:
 		return problem
 
