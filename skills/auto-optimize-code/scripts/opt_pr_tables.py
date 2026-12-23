@@ -288,17 +288,22 @@ def main(argv=None):
 		'cold': {'first': cold_first, 'kept': cold_kept} if cold_kept is not
 		None else None})
 
-	try:
-		final = autoopt.read_json(autoopt.final_pair_path(root, identifier))
-	except FileNotFoundError:
-		final = ended.get('paired')
+	# `final` run after `end` times a later winner; ended.json keeps the pair
+	# `end` made, for when final.json holds another candidate or no timing.
+	path = os.path.join(root, 'final.json')
+	latest = autoopt.read_json(path) if os.path.exists(path) else {}
+
+	if 'median' not in (latest.get('paired') or {}):
+		latest = {}
 
 	paired = None
 	commits = [zero.get('commit'), kept.get('commit')]
 
-	if isinstance(final, dict) and final.get('winner') == identifier and \
-			final.get('commits', commits) == commits:
-		paired = {key: final.get(key) for key in ('paired', 'threads')}
+	for final in (latest, ended.get('paired')):
+		if (isinstance(final, dict) and final.get('winner') == identifier
+				and final.get('commits', commits) == commits):
+			paired = {key: final.get(key) for key in ('paired', 'threads')}
+			break
 
 	publish.write_json(os.path.join(out, 'paired.json'), paired)
 	publish.write_json(os.path.join(out, 'machine.json'), ended.get('machine'))

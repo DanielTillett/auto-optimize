@@ -430,17 +430,11 @@ def paired_reporting(suite, base):
 	suite.equal('PR tables include the replacement winner\'s fresh timing',
 		json.loads(read(paired)), {'paired': current, 'threads': None})
 
-	run([AUTOOPT, 'final', work, '--id', '2'])
-	run([TABLES, work])
-	suite.equal('timing an older candidate preserves the current winner\'s '
-		'paired evidence', json.loads(read(paired)), {'paired': current,
-		'threads': None})
-
 	write(probe, 'raise SystemExit(7)\n')
 	run([AUTOOPT, 'final', work], expect=(1,))
 	run([TABLES, work])
-	suite.equal('a failed rerun preserves the last successful pair',
-		json.loads(read(paired)), {'paired': current, 'threads': None})
+	suite.equal('PR tables hold no timing from a failed run',
+		json.loads(read(paired)), None)
 
 
 def fill_prose(directory):

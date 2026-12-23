@@ -4175,10 +4175,6 @@ def final(args):
 	return run_final(root, config, resolve_id(root, config, args.id))
 
 
-def final_pair_path(root, winner):
-	return os.path.join(root, 'final', 'paired-{}.json'.format(winner))
-
-
 def run_final(root, config, winner):
 	"""The paired timing of `winner` against A0, written to `final.json`:
 	`final` and `end` both call it."""
@@ -4215,10 +4211,6 @@ def run_final(root, config, winner):
 			'threads.log'), threads=checks['threads'])
 
 	write_json(os.path.join(root, 'final.json'), record)
-	success = record['paired']['verdict'] not in ('error', 'over cap', 'timed out')
-
-	if success:
-		write_json(final_pair_path(root, winner), record)
 
 	for key, name in (('paired', 'paired'), ('threads', 'at {} threads, '
 			'paired'.format(checks.get('threads')))):
@@ -4238,7 +4230,8 @@ def run_final(root, config, winner):
 			'the summary and {}); find why before running this again'.format(
 			os.path.join(folder, 'paired.log')))
 
-	return 0 if success else 1
+	return 0 if record['paired']['verdict'] not in ('error', 'over cap',
+		'timed out') else 1
 
 
 ###
