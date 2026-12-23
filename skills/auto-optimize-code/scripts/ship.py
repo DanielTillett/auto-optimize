@@ -133,6 +133,7 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 	copied = config.get('copied') or []
 	names = [entry['as'] for entry in copied]
 	problems, rows, skipped, already, hand = [], [], [], [], []
+	flips = set()
 
 	def from_user(path):
 		return any(path == name or path.startswith(name + '/') for name in
@@ -171,13 +172,21 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 				'than one folder: pass --to DIR for it'.format(path))
 			continue
 
-		before = show(bare, 'autoopt/0', path)[0]
-		after = show(bare, head, path)[0] if status != 'D' else None
+		before, old = show(bare, 'autoopt/0', path)
+		after, new = show(bare, head, path) if status != 'D' else (None, None)
 		current = read_bytes(target)
 		# What the earlier apply left there (None: it left nothing).
-		applied = prior and current == show(bare, prior, path)[0]
+		left, left_mode = show(bare, prior, path) if prior else (None, None)
+		applied = prior and current == left
 
-		if current == after:
+		# The executable bit is written only where the change moved it: on
+		# any other file it is the user's own.
+		if current is not None and {left_mode if applied else old, new} == {
+				'100644', '100755'} and bool(os.stat(target).st_mode & 0o100) \
+				!= (new == '100755'):
+			flips.add(path)
+
+		if current == after and path not in flips:
 			already.append((path, target))
 			continue
 
@@ -208,7 +217,7 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 			'change')))
 
 	return {'rows': rows, 'skipped': skipped, 'problems': problems,
-		'head': head, 'already': already, 'hand': hand}
+		'head': head, 'already': already, 'hand': hand, 'flips': flips}
 
 
 def apply(args):
@@ -283,9 +292,9 @@ def apply(args):
 	for path, target, action in plan['rows']:
 		data, mode = show(bare, plan['head'], path) if action != 'delete' \
 			else (None, None)
-		writes.append((target, action, data, mode))
+		writes.append((target, action, data, mode, path in plan['flips']))
 
-	for target, action, data, mode in writes:
+	for target, action, data, mode, flip in writes:
 		if action == 'delete':
 			os.remove(target)
 			continue
@@ -295,10 +304,15 @@ def apply(args):
 		with open(target + '.ship-tmp', 'wb') as out:
 			out.write(data)
 
-		if mode == '100755':
+		if os.path.exists(target):
+			permissions = os.stat(target).st_mode & 0o7777
+			if flip:
+				# Executable by whoever can read it, or by nobody.
+				permissions = permissions | (permissions & 0o444) >> 2 \
+					if mode == '100755' else permissions & ~0o111
+			os.chmod(target + '.ship-tmp', permissions)
+		elif mode == '100755':
 			os.chmod(target + '.ship-tmp', 0o755)
-		elif os.path.exists(target):
-			os.chmod(target + '.ship-tmp', os.stat(target).st_mode & 0o7777)
 
 		os.replace(target + '.ship-tmp', target)
 
