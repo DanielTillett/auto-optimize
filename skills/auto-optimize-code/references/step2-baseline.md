@@ -437,11 +437,12 @@ python3 $AO/autoopt.py config $WORK --reason "step 2: the root's profile" \
 
 **Only A0's outputs are cached**, in `autooptimize/reference/checks/outputs/`,
 as only A0 writes the gate's reference. The runner caches them itself before
-the first compare, and again from A0 whenever the gates, the compare command
-or any file under `checks/` changes, so an edited check is in force before
-the next iteration's compare; `autoopt.py check $WORK --reference` does the
-same by hand. Each cache is proven as it is written: A0 compared against its
-own outputs must pass, or the runner refuses to start.
+the first compare, and again from A0 whenever A0's commit, the gates, the
+compare command, a file under `checks/` or the accepted harness files change,
+so an edited check is in force before the next iteration's compare;
+`autoopt.py check $WORK --reference` does the same by hand. Each cache is
+proven as it is written: A0 compared against its own outputs must pass, or
+the runner refuses to start.
 
 A package with compiled extensions is built inside each tree first, as the
 harness builds the worktree (`references/repo-mode.md`, *Setting it up*).
@@ -452,7 +453,7 @@ harness builds the worktree (`references/repo-mode.md`, *Setting it up*).
 |---|---|---|
 | `command`, the benchmark | `run_iteration.py`, once per run; `prove` and `width` the same way | in the iteration directory, with `{seed}`, `{out}` (the run's directory, relative to it; `{out_abs}` absolute), `{iteration}` (the iteration's absolute directory), `{src}` (its worktree) and `{cache}` (`iterations/<id>/cache/<commit>`, the commit's first 12 characters, as in `check/` and `profile/`) filled shell-quoted; `CUDA_VISIBLE_DEVICES` set to one leased GPU; killed with its process group after `timeout_seconds`. A non-zero exit, or a `metrics.json` without the objective or a gate, fails the run |
 | `checks.compare` | the runner, after an iteration's first run; `check --reference`; `prove --compare` | `{src}`: the iteration's commit as `git archive` writes it (tracked files, no `.git`) in `iterations/<id>/check/<commit>/`; `{reference}`: `reference/checks/outputs/`; in the iteration directory, with the same timeout. Exit 0 is `pass`, 1 `differ`, anything else or a timeout `error`; its last non-empty line is the `check:` line's summary |
-| caching A0's outputs | the runner, before the first compare and after any change to the compare command, the gates or a file under `checks/` | A0's commit exported to `reference/checks/trees/`; the compare run with `AUTOOPT_WRITE_REFERENCE=1` into a new directory, which must not stay empty; then A0 compared against it, which must pass. Earlier outputs stay beside the new ones |
+| caching A0's outputs | the runner, before the first compare and after any change to A0's commit, the compare command, the gates, a file under `checks/` or the accepted harness files | A0's commit exported to `reference/checks/trees/`; the compare run with `AUTOOPT_WRITE_REFERENCE=1` into a new directory, which must not stay empty; then A0 compared against it, which must pass. Earlier outputs stay beside the new ones |
 | `checks.time` | `final`, through `paired.py` | `{src}`, a tree; the seconds are the last number on its last line; a non-zero exit stops the pairing as a wrong output. Run again at `checks.threads` with `OMP_NUM_THREADS`, `NUMBA_NUM_THREADS`, `MKL_NUM_THREADS` and `OPENBLAS_NUM_THREADS` all set to it |
 | `checks.first_call` | the runner, before an iteration's runs, through `cold.py` | `{src}`, the exported tree; two repetitions, each with `NUMBA_CACHE_DIR`, `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` on an empty directory of its own; the seconds are the last number on its last line. A repetition that exceeds `timeout_seconds` is killed with its process group. |
 | `checks.build` | `variant`, `prove --id`, `finish` and `checkers` | `{src}`: an exported tree under the iteration's `probe/`; run in that tree with the runner's timeout, once per tree, its log beside it as `<tree>.build.log` ending `exit <code>` |

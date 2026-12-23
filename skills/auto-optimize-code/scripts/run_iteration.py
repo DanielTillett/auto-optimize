@@ -954,7 +954,7 @@ def main(argv=None):
 	autoopt.write_meta(root, meta['id'], meta)
 
 	# A compare reads A0's cached outputs: cache them before any run is
-	# spent, when they are missing or the gates or the checks changed.
+	# spent, when they are missing or stale (autoopt.checks_fingerprint).
 	if (config.get('checks') or {}).get('compare'):
 		autoopt.ensure_reference(root, config)
 

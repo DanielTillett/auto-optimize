@@ -419,6 +419,82 @@ json.dump({'objective': float(g(1.0)), 'gates': {'cost': 0.0},
 """
 
 
+def compare_baseline_revision(suite, base):
+	search = make_search(os.path.join(base, 'compare-baseline-revision'),
+		staged=False, runs=1)
+	baseline = autoopt.iteration_dir(search, 0)
+	output = os.path.join(baseline, 'output.txt')
+	with open(output, 'w') as handle:
+		handle.write('original')
+	comparator = os.path.join(search, 'checks', 'compare.py')
+	os.makedirs(os.path.dirname(comparator), exist_ok=True)
+	with open(comparator, 'w') as handle:
+		handle.write('import os, sys\nfrom pathlib import Path\n'
+			'src, ref = (Path(path) / "output.txt" for path in sys.argv[1:])\n'
+			'value = src.read_bytes()\n'
+			'if value == b"from input":\n'
+			'\tharness = Path(__file__).parents[1] / "harness"\n'
+			'\tvalue = (harness / "input.txt").read_bytes()\n'
+			'if os.environ.get("AUTOOPT_WRITE_REFERENCE") == "1":\n'
+			'\tref.write_bytes(value)\n'
+			'sys.exit(value != ref.read_bytes())\n')
+	call([AUTOOPT, 'config', search, '--set',
+		'checks.compare=python3 {} {{src}} {{reference}}'.format(comparator),
+		'--reason', 'compare output bytes'])
+	call([RUNNER, baseline])
+	first = add(search, 1, 0.60)
+	suite.equal('the candidate matches the initial baseline',
+		first['check']['compare']['verdict'], 'pass')
+	manifest = os.path.join(search, 'reference', 'checks', 'manifest.json')
+	before = autoopt.read_json(manifest)
+	call([AUTOOPT, 'check', search, '--reference'])
+	suite.equal('the unchanged baseline keeps its reference manifest',
+		autoopt.read_json(manifest), before)
+
+	with open(output, 'w') as handle:
+		handle.write('corrected baseline')
+	call([RUNNER, baseline, '--rerun'])
+	current = autoopt.load_result(search, 0)
+	suite.check('the rerun records a different baseline commit',
+		current['commit'] != before['commit'])
+	suite.equal('the reference follows the rerun baseline commit',
+		autoopt.read_json(manifest)['commit'], current['commit'])
+	suite.equal('the rerun baseline matches its own reference',
+		current['check']['compare']['verdict'], 'pass')
+	call([RUNNER, autoopt.iteration_dir(search, 1)])
+	resumed = autoopt.load_result(search, 1)
+	suite.equal('the previous candidate is compared against the new reference',
+		(resumed['commit'], resumed['status'], resumed['check']['compare']['verdict']),
+		(first['commit'], 'gate-failed', 'differ'))
+
+	# A0 now reads a harness input; the candidate's output stays 'original'.
+	fixture = os.path.join(search, 'harness', 'input.txt')
+	os.makedirs(os.path.dirname(fixture))
+	with open(fixture, 'w') as handle:
+		handle.write('original')
+	call([AUTOOPT, 'harness', search, '--accept', '--reason', 'first input'])
+	with open(output, 'w') as handle:
+		handle.write('from input')
+	call([RUNNER, baseline, '--rerun'])
+	call([RUNNER, autoopt.iteration_dir(search, 1)])
+	suite.equal('the candidate matches the baseline on the first harness input',
+		autoopt.load_result(search, 1)['status'], 'ok')
+	before = autoopt.read_json(manifest)
+	call([AUTOOPT, 'harness', search, '--accept', '--reason', 'same input'])
+	call([AUTOOPT, 'check', search, '--reference'])
+	suite.equal('accepting the same harness files keeps the reference manifest',
+		autoopt.read_json(manifest), before)
+
+	with open(fixture, 'w') as handle:
+		handle.write('changed')
+	call([AUTOOPT, 'harness', search, '--accept', '--reason', 'changed input'])
+	call([RUNNER, autoopt.iteration_dir(search, 1)])
+	resumed = autoopt.load_result(search, 1)
+	suite.equal('an accepted harness change compares the candidate again',
+		(resumed['commit'], resumed['status'], resumed['check']['compare']['verdict']),
+		(first['commit'], 'gate-failed', 'differ'))
+
+
 def task_checks(suite, base):
 	"""The task's checks in the runner: A0's cached compare outputs, the
 	stages that stop at the first failure, the confirmed iteration's
@@ -4983,6 +5059,7 @@ def main(argv=None):
 
 		print('\ntask checks')
 		task_checks(suite, base)
+		compare_baseline_revision(suite, base)
 		cold_command_change(suite, base)
 
 		print('\nautomatic promotion')
