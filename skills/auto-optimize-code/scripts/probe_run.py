@@ -7,11 +7,12 @@ stdout and exits non-zero when its output is wrong.
 import os
 import re
 import sys
+import math
 import shlex
 import signal
 import subprocess
 
-NUMBER = re.compile(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?')
+NUMBER = re.compile(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?')
 
 
 def run_probe(template, directory, side, cache, extra=(), pattern=None,
@@ -69,4 +70,9 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 		sys.exit('side {} printed no number on its last line: {!r}'.format(
 			side, lines[-1] if lines else ''))
 
-	return float(numbers[-1])
+	seconds = float(numbers[-1])
+	if not math.isfinite(seconds):
+		sys.exit('side {} printed a non-finite timing: {!r}'.format(side,
+			numbers[-1]))
+
+	return seconds
