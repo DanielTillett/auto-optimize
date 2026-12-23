@@ -3588,16 +3588,27 @@ def prove_gates(root, config, args):
 		else:
 			metrics, error = finish_run(start_run(config, tree, tree, tree, out,
 				seed, folder), config, out)
+		gate_results = []
+		if metrics is not None:
+			for gate in config['gates']:
+				value = metrics['gates'][gate['name']]
+				passed = OPS[gate['op']](value, gate['threshold'], gate.get('tol'))
+				gate_results.append((gate['name'], value, passed))
 		gates = ('crashed: ' + error) if metrics is None else ', '.join(
-			'{} {} {}'.format(gate['name'], fmt(metrics['gates'][gate['name']]),
-				'pass' if OPS[gate['op']](metrics['gates'][gate['name']],
-					gate['threshold'], gate.get('tol')) else 'FAIL')
-			for gate in config['gates']) or 'no gates'
+			'{} {} {}'.format(label, fmt(value), 'pass' if passed else 'FAIL')
+			for label, value, passed in gate_results) or 'no gates'
+		gate_failed = not all(passed for _, _, passed in gate_results)
+		if name == 'base' and gate_failed:
+			fail('A0 failed the gate proof at seed {}: {}'.format(seed, gates))
+
 		verdict = ''
 		if compare:
 			done = run_compare(dict(config, checks=dict(config.get('checks')
 				or {}, compare=compare)), tree, cached, os.path.join(folder,
 				'compare-{}.log'.format(name)), folder)
+			if name == 'base' and done['verdict'] != 'pass':
+				fail('A0 does not pass against its own cached outputs ({}: {}); '
+					'see {}'.format(done['verdict'], done['summary'], done['log']))
 			verdict = '{}: {}'.format(done['verdict'], done['summary'])
 		changed = tree_changes(base_tree, tree) if name != 'base' else 0
 		landed = '' if name in ('base', 'same') or changed else \
@@ -3616,9 +3627,8 @@ def prove_gates(root, config, args):
 		rows.append('{:<10} {} file(s) changed; {}{}{}{}'.format(name, changed,
 			gates, '; compare ' + verdict if verdict else '', timed, landed))
 
-		# A gate A0 itself fails says nothing about run-to-run variation.
-		if name == 'same' and 'FAIL' not in rows[0] and ('FAIL' in gates or
-				'crashed' in gates or (verdict and not verdict.startswith(
+		if name == 'same' and (gate_failed or metrics is None or
+				(verdict and not verdict.startswith(
 				'pass'))):
 			for line in rows:
 				print('  ' + line)
@@ -4001,6 +4011,8 @@ def run_cold(config, src, folder, reps=2):
 		'iteration=' + src, '--cmd', config['checks']['first_call'],
 		'--scratch', os.path.join(folder, 'cold'), '--reps', str(reps),
 		'--json']
+	if config.get('timeout_seconds'):
+		command += ['--run-timeout', str(config['timeout_seconds'])]
 	done = subprocess.run(command, capture_output=True, text=True)
 
 	if done.returncode != 0:
@@ -4023,23 +4035,28 @@ def run_cold(config, src, folder, reps=2):
 def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
 	"""The cold first call of one iteration's code, before its timed runs,
 	beside its parent's recorded value: the parent is never re-measured.
-	Kept in `iterations/<id>/cold.json` for the same commit unless
-	`fresh`."""
+	Kept in `iterations/<id>/cold.json` for the same commit and probe
+	command unless `fresh`."""
 
+	command = config['checks']['first_call']
 	folder = os.path.join(iteration_dir(root, identifier), 'check')
 	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
 	earlier = None if fresh or not os.path.exists(path) else read_json(path)
 
-	if earlier and earlier.get('commit') == commit:
+	if (earlier and earlier.get('commit') == commit
+			and earlier.get('command') == command):
 		record = earlier
 	else:
 		tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
-		record = dict(run_cold(config, tree, folder), commit=commit)
+		record = dict(run_cold(config, tree, folder), commit=commit,
+			command=command)
 		write_json(path, record)
 
 	recorded = (((load_result(root, parent) or {}).get('check') or {}).get(
 		'cold') or {}) if parent is not None else {}
-	return dict(record, parent_seconds=recorded.get('seconds'))
+	parent_seconds = (recorded.get('seconds') if recorded.get('command')
+		== command else None)
+	return dict(record, parent_seconds=parent_seconds)
 
 
 def apply_check(result, record, screen):
@@ -4603,6 +4620,12 @@ def end(args):
 		fail('A0 is the baseline, not a winner: the search kept {}, which '
 			'`end` ends on by default'.format(label(root, resolve_id(root,
 				config, 'best'))))
+
+	if winner != 0:
+		status = (load_result(root, winner) or {}).get('status', 'unfinished')
+		if status != 'ok':
+			fail('{} is {}; only a passing iteration can win'.format(
+				label(root, winner), status))
 
 	reason = end_reason(root, config, state, args.reason)
 	paired = None
@@ -6367,6 +6390,10 @@ def promote(args):
 			print('iteration {} is already the root; nothing changed'.format(
 				label(root, args.id)))
 			return 0
+
+		problem = measured_commit_problem(root, args.id, result)
+		if problem:
+			fail(problem)
 
 		# Everything forked since the last promotion carries the root's
 		# change; an iteration that does not descend from the root would
@@ -10124,6 +10151,21 @@ def fill_commits(body, shas, slug):
 	return re.sub(r'\{\{commit:([0-9]+)\}\}', one, body)
 
 
+def measured_commit_problem(root, identifier, result):
+	"""Why the branch no longer matches the measured commit, or None."""
+
+	head = git('-C', os.path.join(root, 'repo.git'), 'rev-parse', branch_of(
+		root, identifier)).strip()
+
+	if result.get('commit') and result['commit'] != head:
+		return ('{} is at {} but {} measured {}; something was committed '
+			'after the measurement. Measure it again (`run_iteration.py`)'
+			.format(branch_of(root, identifier), head[:10], label(root,
+			identifier), result['commit'][:10]))
+
+	return None
+
+
 def measured_problem(root, config, identifier):
 	"""Why `identifier` cannot be shipped, or None: it passed every gate,
 	its branch is the commit the runner measured, and its checkout holds no
@@ -10136,14 +10178,9 @@ def measured_problem(root, config, identifier):
 			'shipped'.format(label(root, identifier), (result or {}).get(
 			'status', 'unfinished')))
 
-	head = git('-C', os.path.join(root, 'repo.git'), 'rev-parse', branch_of(
-		root, identifier)).strip()
-
-	if result.get('commit') and result['commit'] != head:
-		return ('{} is at {} but {} measured {}; something was committed '
-			'after the measurement. Measure it again (`run_iteration.py`)'
-			.format(branch_of(root, identifier), head[:10], label(root,
-			identifier), result['commit'][:10]))
+	problem = measured_commit_problem(root, identifier, result)
+	if problem:
+		return problem
 
 	# What is shipped is the commit; an edit left in a repository-mode
 	# checkout (`src/`, which holds nothing else) is one the subagent never
