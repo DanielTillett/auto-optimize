@@ -21,3 +21,28 @@
   intervals. Confirm that the worker stopped before replacing it and leave a live
   runner to finish. Choose a writable search directory in the normal
   sandbox or obtain the host's ordinary, scoped approval for that directory.
+
+## T3 Code cross-provider orchestration
+
+When running inside T3 Code with multiple model families available (Claude,
+Codex, Gemini/Antigravity):
+
+- Call `orchestrator_capabilities` once per thread before delegating to
+  another provider.
+- Ask for explicit user consent before sending source code to another
+  provider, especially for private or confidential repositories. If a
+  requested provider or model is unavailable, say so and ask rather than
+  silently substituting another.
+- Keep **one measured iteration at a time**. Do not run concurrent coding
+  workers against the same machine while a benchmark is measuring: compiling,
+  testing, or probing outside `run_iteration.py` still contends for cores,
+  caches, and memory bandwidth.
+- Pass generated worker briefs unedited to `delegate_task` (`mode: "async"`)
+  with **`isolation: "shared"`**. Never use T3 `isolation: "worktree"` for
+  iteration workers — `autoopt.py new --brief` creates and manages its own
+  `autoopt/<id>` worktree from `repo.git`. Confirm the delegate can write to
+  `$WORK`.
+- Use cross-family parallelism for **read-only** work: parallel idea-mining
+  scouts (see `references/idea-miner.md`, *Cross-family mining scouts*) and
+  independent pre-ship review (see `references/step5-ship.md`, *Independent
+  cross-family review*).

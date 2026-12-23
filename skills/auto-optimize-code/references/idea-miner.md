@@ -110,3 +110,22 @@ Exactly this, and nothing more:
 If writing a file was refused, return the idea lines in your report instead:
 the agent that spawned you writes them to the stage's file and closes the
 stage (`mine --done`).
+
+## Cross-family mining scouts
+
+When running in a multi-provider host such as T3 Code (with user consent), a
+stage may include one or more **read-only scouts** from other model families
+alongside the primary miner:
+
+- **One stage, one writer.** Only the primary miner writes `stage-N.md`,
+  `mining/ledger-S<n>.txt`, and calls `python3 $AO/autoopt.py mine $WORK
+  --done`. Never pass `mine --force` to run parallel stage writers.
+- **Scout instructions.** Give each scout the same code/profile context and
+  explicitly override the prompt's file-write and `--done` instructions: the
+  scout reads only, writes no files, and returns candidate idea lines (plus
+  any factual ledger claims) in its reply.
+- **Reconcile before closing.** The primary miner merges the returned ideas
+  with its own, removes **semantic duplicates** (not only exact-line
+  matches), verifies factual claims against the code, ranks the combined list
+  by expected gain, writes the canonical stage/ledger files, and closes the
+  stage once.

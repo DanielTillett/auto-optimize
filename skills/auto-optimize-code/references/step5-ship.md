@@ -5,6 +5,23 @@ of the winner has reached the user's code yet: the original was never written
 to. Shipping is a step of its own, and it starts with a question to the user.
 Step 6 (`references/step6-finish.md`) follows whatever they choose.
 
+## Independent cross-family review
+
+When a second model family is available (for example via T3 Code's
+`delegate_task`) and the user consents, run one read-only independent review
+of the winner **after `end` and before asking how to ship**:
+
+- Start a **fresh** read-only delegate from a model family that did not write
+  the winning code.
+- Provide the A0-to-winner diff, `spec.md`, and the compare/test evidence.
+  Withhold the author's conclusions so the review stays blind.
+- Ask specifically for defects in correctness, off-benchmark callers,
+  numerical/edge-case behavior, portability, and benchmark gaming, ranked by
+  severity with file/line evidence.
+- Verify every finding against the actual files. Route small fixes through
+  the existing `--after-end` path so they are re-measured; use `end --reopen`
+  if the winner has a fundamental defect.
+
 ## Ask how to ship
 
 ```bash

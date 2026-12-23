@@ -26,13 +26,18 @@ iteration starts from it.
 2. Check `status --brief` and the previous iteration's report before briefing
    the next. With `promote: auto`, the runner handles promotion and approved
    validation. Check any explicit `not promoted: …` verdict. With
-   `promote: orchestrator`, apply the recorded keep rule, run any full tests
-   required by `promote --id <it>`, then promote and run approved validation
-   for the closed round before creating the next brief.
+   `promote: orchestrator` (also the mode to use if you want an independent
+   cross-family review before each promotion — pass `--no-promote` to
+   `run_iteration.py` if needed), apply the recorded keep rule, run any full
+   tests required by `promote --id <it>`, complete any configured review,
+   then promote and run approved validation for the closed round before
+   creating the next brief.
 3. Run `brief --next` and show the round summaries it prints. Give it the
    assigned GPU indices if this search allocates GPUs by index. Dispatch the
    generated brief using `references/hosts.md`. If fewer than two untried
-   ideas remain, use `mine` to replenish them within the stage budget.
+   ideas remain, use `mine` to replenish them within the stage budget (with
+   optional read-only cross-family scouts merged by a single writer — see
+   `references/idea-miner.md`, *Cross-family mining scouts*).
 4. Use the host's wait tool or bounded checks of the stage and runner
    records. When the iteration finishes, return to step 2. For interrupted
    work, follow `references/resume.md` before assigning another brief.
