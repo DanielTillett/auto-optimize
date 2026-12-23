@@ -1,5 +1,84 @@
 # Changelog
 
+## [Unreleased]
+
+Corrections to how a search reuses earlier results, contributed by @rpinho. A
+search in progress carries over, with three things done again once: an
+iteration is promoted only after a full unit-test run under this version, a
+checker is registered only after a new `prove --id`, and the compare runs again
+(`check --id`) against newly cached A0 outputs.
+
+### Promotion and shipping
+
+- `promote` refuses an iteration whose branch has moved past the commit that
+  was measured. Code committed after the measurement could become the root
+  without ever being timed (#29). Thanks @rpinho!
+- `promote` requires a compare that passed for this commit on the current
+  inputs, a full unit-test pass under the current test settings, and stored
+  runs that meet the current numeric gates; shipping checks the gates as well.
+  A pass earned before `config --set` changed the compare, the tests or a
+  threshold was still accepted (#20, #22, #24). Thanks @rpinho!
+- `end --id` refuses an iteration that failed. It was recorded as the winner
+  and the other checkouts pruned before shipping refused it (#30). Thanks
+  @rpinho!
+- `ship.py apply` writes the executable bit where the change moved it and
+  leaves every other permission alone. A change of mode alone was reported as
+  applied already, and a changed script that was private (`0700`) came back
+  readable by everyone (`0755`) (#32). Thanks @rpinho!
+- The optimization PR's tables take the paired timing from `final.json` when
+  it is the shipped winner's, so a winner promoted after `end` has its timing
+  in the PR instead of none (#31). Thanks @rpinho!
+
+### Running iterations
+
+- A stored run is reused only when it finished successfully. A benchmark that
+  wrote `metrics.json` and then failed was counted as a good run on the next
+  attempt, and could set a false frontier (#19). Thanks @rpinho!
+- An interrupted confirmation resumes with the seeds it is missing. The
+  iteration was recorded as screened only, with part of its runs (#27). Thanks
+  @rpinho!
+- A run fails when its objective or a gate is a boolean, NaN or Infinity, or
+  when `gates` or `observers` is not an object; a gate's `threshold` and `tol`
+  must be finite. `false` was read as 0, and an infinite tolerance passed every
+  value. The dashboard's JSON writes a non-finite number as null (#10, #38).
+  Thanks @rpinho!
+- A0's compare outputs are cached again when A0's commit or an accepted
+  harness file changes, and iterations are compared against the new ones
+  (#25, #42). Thanks @rpinho!
+- The first-call check is measured again when its command changes, and stops
+  at `timeout_seconds`; a probe that hung held up the search (#23, #35).
+  Thanks @rpinho!
+- External validation is recorded against the round its iteration closed, also
+  when another iteration is promoted meanwhile, and a validator that crashes
+  is no longer recorded with an earlier run's result (#21, #28). Thanks
+  @rpinho!
+- The worst value reported for a `<` or `>` gate is the one closest to failing.
+  It was the one furthest from it; whether the gate passed was right (#15).
+  Thanks @rpinho!
+
+### Proofs and setup
+
+- `prove` stops when A0 itself fails a gate or the compare, and clears the
+  output of the proof before it. A proof could finish on a broken baseline, or
+  pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!
+- `finish` asks for a new proof when a checker or its run line changed after
+  `prove --id`, and `prove --id` refuses a checker that changes while it runs.
+  An edited checker was registered with the faults the earlier version caught
+  (#36). Thanks @rpinho!
+- Checker and profile trees are built again when `checks.build` changes, from
+  a clean export (#40). Thanks @rpinho!
+- `check_seeding.py` started again under `gpu_command` exits with its own
+  verdict and keeps its log whole. A WARNING or FAIL came back as exit 3, a
+  refusal (#16). Thanks @rpinho!
+
+### Timing
+
+- `paired.py` decides better or worse by which side won more pairs. When most
+  pairs tied, the median difference was 0 and a version that won every other
+  pair was called worse (#13). Thanks @rpinho!
+- Probe timings such as `1.e+02` are read whole, not as their exponent, and a
+  non-finite timing is an error (#17, #18). Thanks @rpinho!
+
 ## [1.0.0]
 
 The first release: `auto-optimize-code`, a Claude Code skill that searches
