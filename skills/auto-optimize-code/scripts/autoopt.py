@@ -3826,10 +3826,18 @@ def compare_base_commit(root):
 
 
 def checks_fingerprint(root, config, base_commit=None):
-	"""The baseline commit, compare command, gates and files under checks/."""
+	"""The baseline commit, compare command, gates, files under checks/ and
+	accepted harness files, whose inputs a compare may read."""
 
-	digest = hashlib.sha256(json.dumps([base_commit or compare_base_commit(root),
-		config['checks'].get('compare'), config['gates']], sort_keys=True).encode())
+	inputs = [base_commit or compare_base_commit(root),
+		config['checks'].get('compare'), config['gates']]
+	harness_manifest = os.path.join(root, HARNESS_MANIFEST)
+
+	# Only the hashes: accepting the same files again keeps the outputs.
+	if os.path.exists(harness_manifest):
+		inputs.append(read_json(harness_manifest)['files'])
+
+	digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode())
 	folder = os.path.join(root, 'checks')
 	paths = []
 
@@ -3943,8 +3951,8 @@ def ensure_reference(root, config):
 			'replaced': replaced}
 		write_json(manifest_path, manifest)
 		print('  check: cached A0\'s compare outputs ({}){}'.format(
-			again['summary'], '; the baseline, gates or checks changed since {}'
-				.format(replaced) if replaced else ''), flush=True)
+			again['summary'], '; the baseline, gates, checks or harness changed '
+				'since {}'.format(replaced) if replaced else ''), flush=True)
 		return manifest
 
 

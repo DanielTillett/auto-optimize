@@ -431,9 +431,13 @@ def compare_baseline_revision(suite, base):
 	with open(comparator, 'w') as handle:
 		handle.write('import os, sys\nfrom pathlib import Path\n'
 			'src, ref = (Path(path) / "output.txt" for path in sys.argv[1:])\n'
+			'value = src.read_bytes()\n'
+			'if value == b"from input":\n'
+			'\tharness = Path(__file__).parents[1] / "harness"\n'
+			'\tvalue = (harness / "input.txt").read_bytes()\n'
 			'if os.environ.get("AUTOOPT_WRITE_REFERENCE") == "1":\n'
-			'\tref.write_bytes(src.read_bytes())\n'
-			'sys.exit(src.read_bytes() != ref.read_bytes())\n')
+			'\tref.write_bytes(value)\n'
+			'sys.exit(value != ref.read_bytes())\n')
 	call([AUTOOPT, 'config', search, '--set',
 		'checks.compare=python3 {} {{src}} {{reference}}'.format(comparator),
 		'--reason', 'compare output bytes'])
@@ -460,6 +464,33 @@ def compare_baseline_revision(suite, base):
 	call([RUNNER, autoopt.iteration_dir(search, 1)])
 	resumed = autoopt.load_result(search, 1)
 	suite.equal('the previous candidate is compared against the new reference',
+		(resumed['commit'], resumed['status'], resumed['check']['compare']['verdict']),
+		(first['commit'], 'gate-failed', 'differ'))
+
+	# A0 now reads a harness input; the candidate's output stays 'original'.
+	fixture = os.path.join(search, 'harness', 'input.txt')
+	os.makedirs(os.path.dirname(fixture))
+	with open(fixture, 'w') as handle:
+		handle.write('original')
+	call([AUTOOPT, 'harness', search, '--accept', '--reason', 'first input'])
+	with open(output, 'w') as handle:
+		handle.write('from input')
+	call([RUNNER, baseline, '--rerun'])
+	call([RUNNER, autoopt.iteration_dir(search, 1)])
+	suite.equal('the candidate matches the baseline on the first harness input',
+		autoopt.load_result(search, 1)['status'], 'ok')
+	before = autoopt.read_json(manifest)
+	call([AUTOOPT, 'harness', search, '--accept', '--reason', 'same input'])
+	call([AUTOOPT, 'check', search, '--reference'])
+	suite.equal('accepting the same harness files keeps the reference manifest',
+		autoopt.read_json(manifest), before)
+
+	with open(fixture, 'w') as handle:
+		handle.write('changed')
+	call([AUTOOPT, 'harness', search, '--accept', '--reason', 'changed input'])
+	call([RUNNER, autoopt.iteration_dir(search, 1)])
+	resumed = autoopt.load_result(search, 1)
+	suite.equal('an accepted harness change compares the candidate again',
 		(resumed['commit'], resumed['status'], resumed['check']['compare']['verdict']),
 		(first['commit'], 'gate-failed', 'differ'))
 
