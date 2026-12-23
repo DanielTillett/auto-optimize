@@ -50,9 +50,10 @@ also comprehensive documentation of a non-trivial tool.
 
 ## Requirements
 
-- Claude Code. The skill spawns subagents and asks you questions, so it needs
-  Claude Code's Agent and AskUserQuestion tools; the orchestrator, itself a
-  subagent, spawns the iteration subagents.
+- Claude Code or Gemini (Antigravity / Gemini CLI). The skill spawns subagents
+  and asks you questions, using Claude Code's `Agent`/`AskUserQuestion` or
+  Gemini/Antigravity's `invoke_subagent`/`ask_question` (see
+  `references/hosts.md`).
 - Linux, Python 3.9 or later as `python3`, git and tar. The skill's scripts use
   only the standard library.
 - For the dashboard in a notebook: JupyterLab, IPython and plotly; psutil for
@@ -83,8 +84,9 @@ auto-optimize@auto-optimize`.
 **With the installer, no clone.** With [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uvx auto-optimize install              # into ~/.claude/skills/, for every project
-uvx auto-optimize install --project    # into ./.claude/skills/, for this project only
+uvx auto-optimize install                 # into ~/.claude/skills/, for every project
+uvx auto-optimize install --project       # into ./.claude/skills/, for this project only
+uvx auto-optimize install --host gemini   # into ~/.gemini/skills/ (or ./.gemini/skills/ with --project)
 ```
 
 or `pipx run auto-optimize install`, or `pip install auto-optimize` and then
@@ -101,7 +103,9 @@ copy it made itself; `--force` replaces anything else at that path.
 | `auto-optimize doctor` | check Linux, `python3`, git, tar, the dashboard's modules and the installed copies |
 
 When `CLAUDE_CONFIG_DIR` is set, the installer uses its `skills/` folder in
-place of `~/.claude/skills/`.
+place of `~/.claude/skills/`. For `--host gemini`, `GEMINI_CONFIG_DIR` overrides
+`~/.gemini` (and `list`/`doctor`/`path` also discover `~/.gemini/config/skills/`,
+`~/.agents/skills/`, and `<project>/.agents/skills/`).
 
 **From a clone, linked.** Edits in the clone and `git pull` reach Claude Code
 at once:

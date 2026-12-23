@@ -1,19 +1,23 @@
-"""Install, list, locate and check the auto-optimize Claude Code skills.
+"""Install, list, locate and check the auto-optimize Agent Skills.
 
 	auto-optimize install [SKILL ...] [--project [DIR] | -d DIR] [--symlink]
-	                      [-f]
+	                      [-f] [--host {claude,gemini}]
 	auto-optimize uninstall [SKILL ...] [--project [DIR] | -d DIR] [-f]
-	auto-optimize list
-	auto-optimize path [SKILL] [--bundled]
-	auto-optimize doctor
+	                        [--host {claude,gemini}]
+	auto-optimize list [--host {claude,gemini}]
+	auto-optimize path [SKILL] [--bundled] [--host {claude,gemini}]
+	auto-optimize doctor [--host {claude,gemini}]
 
 A skill is named in full (auto-optimize-code) or by the part after
 `auto-optimize-` (code). With no SKILL, install and uninstall act on every
 skill this package ships.
 
 Claude Code reads user skills from ~/.claude/skills/ ($CLAUDE_CONFIG_DIR/skills
-when that is set) and project skills from <project>/.claude/skills/. Nothing is
-installed on `pip install`; only `auto-optimize install` writes there.
+when that is set) and project skills from <project>/.claude/skills/. Use
+--host gemini after a command to select ~/.gemini/skills/ ($GEMINI_CONFIG_DIR/skills
+when that is set) or <project>/.gemini/skills/.
+Nothing is installed on `pip install`; only `auto-optimize install` writes
+there.
 
 Standard library only, Python 3.9 or later.
 """
@@ -141,21 +145,55 @@ def config_dir():
 		os.path.expanduser('~'), '.claude')
 
 
-def user_skills_dir():
+def gemini_config_dir():
+	"""~/.gemini, or $GEMINI_CONFIG_DIR when set and non-empty."""
+
+	return os.environ.get('GEMINI_CONFIG_DIR') or os.path.join(
+		os.path.expanduser('~'), '.gemini')
+
+
+def skill_root(host='claude'):
+	return '.gemini' if host == 'gemini' else '.claude'
+
+
+def user_skills_dir(host='claude'):
+	if host == 'gemini':
+		return os.path.join(gemini_config_dir(), 'skills')
 	return os.path.join(config_dir(), 'skills')
+
+
+def user_skills_dirs(host='claude'):
+	"""All user-scoped (scope, directory) roots discovered for `host`, in
+	precedence order."""
+
+	primary = user_skills_dir(host)
+	if host == 'gemini':
+		dirs = []
+		if os.environ.get('GEMINI_CONFIG_DIR'):
+			dirs.append(('user', primary))
+		dirs.extend([
+			('user', os.path.abspath(os.path.expanduser('~/.agents/skills'))),
+			('user', os.path.abspath(os.path.expanduser('~/.gemini/skills'))),
+			('user', os.path.abspath(os.path.expanduser(
+				'~/.gemini/config/skills'))),
+		])
+		return dirs
+	return [('user', primary)]
 
 
 def target_dir(args):
 	"""The skills folder an install or uninstall acts on."""
+
+	host = getattr(args, 'host', 'claude')
 
 	if args.directory:
 		return os.path.abspath(os.path.expanduser(args.directory))
 
 	if args.project is not None:
 		return os.path.join(os.path.abspath(os.path.expanduser(args.project)),
-			'.claude', 'skills')
+			skill_root(host), 'skills')
 
-	return user_skills_dir()
+	return user_skills_dir(host)
 
 
 def ownership(dest, name):
@@ -281,9 +319,10 @@ def install(args):
 			skills[name]) or '', dest, ' -> ' + os.path.realpath(dest)
 			if args.symlink else ''))
 
-	if duplicates(installations()):
-		print('note: a skill is installed more than once; `auto-optimize list` '
-			'shows where', file=sys.stderr)
+	if duplicates(installations(host=args.host)):
+		print('note: a skill is installed more than once; `auto-optimize list'
+			'{}` shows where'.format('' if args.host == 'claude' else
+				' --host ' + args.host), file=sys.stderr)
 
 	return 0
 
@@ -303,9 +342,9 @@ def uninstall(args):
 # Finding every copy Claude Code would load
 ###
 
-def project_dirs(start=None):
-	"""`.claude/skills` in `start` and each parent up to the git repository's
-	top, the folders Claude Code reads project skills from."""
+def project_dirs(start=None, host='claude'):
+	"""The host's project skills folder(s) in `start` and each parent up to the
+	git repository's top."""
 
 	start = os.path.abspath(start or os.getcwd())
 	top = subprocess.run(['git', '-C', start, 'rev-parse', '--show-toplevel'],
@@ -313,10 +352,12 @@ def project_dirs(start=None):
 	top = os.path.abspath(top.stdout.strip()) if top and top.returncode == 0 \
 		else start
 
+	roots = ('.agents', '.gemini') if host == 'gemini' else ('.claude',)
 	out, here = [], start
 
 	while True:
-		out.append(os.path.join(here, '.claude', 'skills'))
+		for root in roots:
+			out.append(os.path.join(here, root, 'skills'))
 		parent = os.path.dirname(here)
 		if here == top or parent == here or not here.startswith(top):
 			break
@@ -349,29 +390,36 @@ def plugin_installs():
 		and entry.get('installPath')]
 
 
-def installations(start=None):
-	"""Every auto-optimize-* skill Claude Code would load from here: dicts
-	of name, version, scope, mode and path."""
+def installations(start=None, host='claude'):
+	"""Every auto-optimize-* skill the selected host would load from here:
+	dicts of name, version, scope, mode and path."""
 
 	found, seen = [], set()
 	shipped = set(bundled_skills())
-	user = user_skills_dir()
-	places = [('user', user)] + [('project', d) for d in project_dirs(start)
-		if os.path.abspath(d) != os.path.abspath(user)]
+	user_places = user_skills_dirs(host)
+	user_real = {os.path.realpath(d) for _, d in user_places}
+	project_places = [('project', d) for d in project_dirs(start, host)
+		if os.path.realpath(d) not in user_real]
+	if host == 'gemini':
+		places = project_places + user_places
+	else:
+		places = user_places + project_places
 
 	for scope, folder in places:
 		if not os.path.isdir(folder):
 			continue
 
+		physical_folder = os.path.realpath(folder)
 		for name in sorted(os.listdir(folder)):
 			path = os.path.join(folder, name)
+			location = os.path.join(physical_folder, name)
 
-			if path in seen or not os.path.isfile(os.path.join(path,
+			if location in seen or not os.path.isfile(os.path.join(path,
 					'SKILL.md')):
 				continue
 
 			if name == LEGACY and frontmatter_name(path) == LEGACY:
-				seen.add(path)
+				seen.add(location)
 				found.append({'name': LEGACY, 'version': None, 'scope': scope,
 					'mode': 'earlier copy (before 1.0.0)', 'path': path,
 					'legacy': True})
@@ -389,13 +437,13 @@ def installations(start=None):
 					'SKILL.md')):
 				continue
 
-			seen.add(path)
+			seen.add(location)
 			found.append({'name': frontmatter_name(path) or name,
 				'version': skill_version(path), 'scope': scope,
 				'mode': {'copy': 'copy', 'link': 'symlink'}.get(kind,
 					'not installed by auto-optimize'), 'path': path})
 
-	for scope, root in plugin_installs():
+	for scope, root in (plugin_installs() if host == 'claude' else []):
 		folder = os.path.join(root, 'skills')
 
 		for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
@@ -409,13 +457,14 @@ def installations(start=None):
 	return found
 
 
-def legacy_notes(found):
+def legacy_notes(found, host='claude'):
 	"""A note for each earlier copy of the skill found."""
 
+	agent = 'Gemini' if host == 'gemini' else 'Claude Code'
 	return ['\nnote: {} holds the auto-optimize skill from before 1.0.0, '
-		'named {}. Claude Code loads it beside auto-optimize-code, and the two '
+		'named {}. {} loads it beside auto-optimize-code, and the two '
 		'answer the same requests; remove that folder.'.format(item['path'],
-			LEGACY) for item in found if item.get('legacy')]
+			LEGACY, agent) for item in found if item.get('legacy')]
 
 
 def duplicates(found):
@@ -427,7 +476,7 @@ def duplicates(found):
 
 
 def list_command(args):
-	found = installations()
+	found = installations(host=args.host)
 
 	if not found:
 		print('no auto-optimize skill is installed for {}'.format(os.getcwd()))
@@ -442,14 +491,19 @@ def list_command(args):
 		print('  '.join(row[i].ljust(widths[i]) for i in range(4)) + '  '
 			+ row[4])
 
-	for note in legacy_notes(found):
+	for note in legacy_notes(found, host=args.host):
 		print(note)
 
 	for name in duplicates(found):
-		print('\nnote: {} is installed more than once. Claude Code loads every '
-			'copy and their descriptions compete for the same requests; keep '
-			'one (`auto-optimize uninstall`, or `claude plugin uninstall {}`)'
-			.format(name, PLUGIN_ID))
+		if args.host == 'claude':
+			print('\nnote: {} is installed more than once. Claude Code loads '
+				'every copy and their descriptions compete for the same '
+				'requests; keep one (`auto-optimize uninstall`, or `claude '
+				'plugin uninstall {}`)'.format(name, PLUGIN_ID))
+		else:
+			print('\nnote: {} is installed more than once for {}; keep one '
+				'(`auto-optimize uninstall --host {}`)'.format(name,
+					args.host, args.host))
 
 	return 0
 
@@ -469,13 +523,14 @@ def path_command(args):
 		print(skills[name])
 		return 0
 
-	for item in installations():
+	for item in installations(host=args.host):
 		if item['name'] == name:
 			print(item['path'])
 			return 0
 
-	print('{} is not installed; `auto-optimize install {}`'.format(name,
-		name[len(PREFIX):]), file=sys.stderr)
+	host_flag = '' if args.host == 'claude' else '--host {} '.format(args.host)
+	print('{} is not installed; `auto-optimize install {}{}`'.format(name,
+		host_flag, name[len(PREFIX):]), file=sys.stderr)
 
 	return 1
 
@@ -555,15 +610,22 @@ def doctor(args):
 			if code != 0:
 				missing.append(package)
 
-	claude = shutil.which('claude')
-	report(bool(claude), 'Claude Code (`claude`): {}'.format(claude or
-		'not on PATH'), required=False)
+	if args.host == 'gemini':
+		client = shutil.which('gemini') or shutil.which('agy')
+		report(bool(client), 'Gemini (`gemini`/`agy`): {}'.format(client or
+			'not on PATH'), required=False)
+	else:
+		claude = shutil.which('claude')
+		report(bool(claude), 'Claude Code (`claude`): {}'.format(claude or
+			'not on PATH'), required=False)
 
-	found = installations()
+	found = installations(host=args.host)
 	current = [item for item in found if not item.get('legacy')]
+	install_hint = 'auto-optimize install' if args.host == 'claude' else \
+		'auto-optimize install --host {}'.format(args.host)
 	report(bool(current), 'installed skills: {}'.format(', '.join(
 		'{} ({}, {})'.format(item['name'], item['scope'], item['mode'])
-		for item in current) or 'none; `auto-optimize install`'))
+		for item in current) or 'none; `{}`'.format(install_hint)))
 
 	print('\n'.join(lines))
 
@@ -571,12 +633,14 @@ def doctor(args):
 		print('\nfor the dashboard: {} -m pip install {}'.format(python3,
 			' '.join(missing)))
 
-	for note in legacy_notes(found):
+	for note in legacy_notes(found, host=args.host):
 		print(note)
 
+	list_hint = 'auto-optimize list' if args.host == 'claude' else \
+		'auto-optimize list --host {}'.format(args.host)
 	for name in duplicates(current):
-		print('\nnote: {} is installed more than once; `auto-optimize list` '
-			'shows where'.format(name))
+		print('\nnote: {} is installed more than once; `{}` '
+			'shows where'.format(name, list_hint))
 
 	return 1 if problems else 0
 
@@ -596,10 +660,10 @@ def parser():
 	def where(sub, verb):
 		group = sub.add_mutually_exclusive_group()
 		group.add_argument('--project', nargs='?', const='.', metavar='DIR',
-			help='{} the project skills folder, DIR/.claude/skills (DIR '
-			'defaults to the current directory)'.format(verb))
+			help='{} the project skills folder, DIR/<host skills directory> '
+			'(DIR defaults to the current directory)'.format(verb))
 		group.add_argument('-d', '--directory', metavar='DIR',
-			help='{} DIR/<skill> instead of ~/.claude/skills/<skill>'.format(
+			help='{} DIR/<skill> instead of the user skills folder'.format(
 				verb))
 		sub.add_argument('-f', '--force', action='store_true',
 			help='replace or remove a folder this installer did not create')
@@ -619,8 +683,8 @@ def parser():
 	where(two, 'remove from')
 	two.set_defaults(func=uninstall)
 
-	three = commands.add_parser('list', help='every installed copy Claude '
-		'Code would load from here: user, project and plugin')
+	three = commands.add_parser('list', help='every installed copy the '
+		'selected host would load from here')
 	three.set_defaults(func=list_command)
 
 	four = commands.add_parser('path', help='the folder of an installed '
@@ -633,6 +697,10 @@ def parser():
 	five = commands.add_parser('doctor', help='check python3, git, tar, the '
 		'dashboard\'s optional modules and the installed copies')
 	five.set_defaults(func=doctor)
+
+	for command in (one, two, three, four, five):
+		command.add_argument('--host', choices=('claude', 'gemini'),
+			default='claude', help='the coding agent (default: claude)')
 
 	return top
 

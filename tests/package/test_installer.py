@@ -344,3 +344,94 @@ def test_the_module_runs_as_a_command():
 
 	assert done.returncode == 0, done.stderr
 	assert done.stdout.strip() == 'auto-optimize ' + __version__
+
+
+def test_gemini_install_discovery_and_uninstall(home, monkeypatch, capsys):
+	# Unset and empty GEMINI_CONFIG_DIR default to ~/.gemini/skills
+	monkeypatch.delenv('GEMINI_CONFIG_DIR', raising=False)
+	default_user = home / 'home' / '.gemini' / 'skills'
+	assert cli.user_skills_dir('gemini') == str(default_user)
+	monkeypatch.setenv('GEMINI_CONFIG_DIR', '')
+	assert cli.user_skills_dir('gemini') == str(default_user)
+
+	gemini_cfg = home / 'gemini-config'
+	monkeypatch.setenv('GEMINI_CONFIG_DIR', str(gemini_cfg))
+	user = gemini_cfg / 'skills'
+	antigravity_user = home / 'home' / '.gemini' / 'config' / 'skills'
+	shared_user = home / 'home' / '.agents' / 'skills'
+	project = home / 'project' / '.gemini' / 'skills'
+	project_agents = home / 'project' / '.agents' / 'skills'
+	name = 'auto-optimize-code'
+
+	assert cli.main(['install']) == 0
+	assert cli.main(['install', '--host', 'gemini']) == 0
+	assert (user / name / 'SKILL.md').is_file()
+	assert cli.main(['install', '--host', 'gemini', '--project', '--symlink']) == 0
+	assert (project / name).is_symlink()
+	assert cli.main(['install', '--host', 'gemini', '-d', str(antigravity_user)]) == 0
+	assert cli.main(['path', '--host', 'gemini']) == 0
+	assert capsys.readouterr().out.splitlines()[-1] == str(project / name)
+	assert cli.main(['list', '--host', 'gemini']) == 0
+	listing = capsys.readouterr().out
+	assert 'installed more than once for gemini' in listing
+	assert str(antigravity_user / name) in listing
+	assert str(home / 'config' / 'skills') not in listing
+	assert cli.main(['uninstall', '--host', 'gemini', '--project']) == 0
+	assert cli.main(['uninstall', '--host', 'gemini']) == 0
+	assert cli.main(['path', '--host', 'gemini']) == 0
+	assert capsys.readouterr().out.splitlines()[-1] == str(antigravity_user / name)
+	assert (home / 'config' / 'skills' / name / 'SKILL.md').is_file()
+
+	# Project .agents/skills takes precedence over project .gemini/skills
+	assert cli.main(['install', '--host', 'gemini', '--project']) == 0
+	assert cli.main(['install', '--host', 'gemini', '-d', str(project_agents)]) == 0
+	assert cli.main(['path', '--host', 'gemini']) == 0
+	assert capsys.readouterr().out.splitlines()[-1] == str(project_agents / name)
+	assert cli.main(['uninstall', '--host', 'gemini', '-d', str(project_agents)]) == 0
+	assert cli.main(['uninstall', '--host', 'gemini', '--project']) == 0
+	assert cli.main(['uninstall', '--host', 'gemini', '-d', str(antigravity_user)]) == 0
+
+	# User ~/.agents/skills takes precedence over ~/.gemini/skills (when GEMINI_CONFIG_DIR unset)
+	monkeypatch.delenv('GEMINI_CONFIG_DIR', raising=False)
+	assert cli.main(['install', '--host', 'gemini']) == 0
+	assert cli.main(['install', '--host', 'gemini', '-d', str(shared_user)]) == 0
+	assert cli.main(['path', '--host', 'gemini']) == 0
+	assert capsys.readouterr().out.splitlines()[-1] == str(shared_user / name)
+
+
+def test_gemini_doctor_dedup_legacy_and_home_cwd(home, monkeypatch, capsys):
+	monkeypatch.delenv('GEMINI_CONFIG_DIR', raising=False)
+	user_home = home / 'home'
+	user_home.mkdir(parents=True, exist_ok=True)
+	gemini_skills = user_home / '.gemini' / 'skills'
+	antigravity_skills = user_home / '.gemini' / 'config' / 'skills'
+
+	# Missing skill + doctor --host gemini output
+	monkeypatch.setattr(cli.shutil, 'which', lambda cmd, path=None:
+		'/usr/bin/' + cmd if cmd in ('python3', 'git', 'tar', 'agy') else None)
+	cli.main(['doctor', '--host', 'gemini'])
+	out = capsys.readouterr().out
+	assert 'Gemini (`gemini`/`agy`): /usr/bin/agy' in out
+	assert 'installed skills: none; `auto-optimize install --host gemini`' in out
+
+	# Symlinked user dirs pointing to the same physical dir are deduplicated
+	assert cli.main(['install', '--host', 'gemini']) == 0
+	antigravity_skills.parent.mkdir(parents=True, exist_ok=True)
+	os.symlink(str(gemini_skills), str(antigravity_skills))
+	found = cli.installations(host='gemini')
+	assert len(found) == 1
+	assert cli.duplicates(found) == []
+
+	# Running from $HOME must not misclassify user dirs as project scope
+	monkeypatch.chdir(user_home)
+	found_from_home = cli.installations(host='gemini')
+	assert [(item['scope'], item['name']) for item in found_from_home] == [
+		('user', 'auto-optimize-code')]
+
+	# Legacy skill warning names Gemini, not Claude Code
+	make_skill(str(gemini_skills / 'auto-optimize'), name='auto-optimize')
+	capsys.readouterr()
+	assert cli.main(['list', '--host', 'gemini']) == 0
+	listing = capsys.readouterr().out
+	assert 'Gemini loads it beside auto-optimize-code' in listing
+	assert 'Claude Code' not in listing

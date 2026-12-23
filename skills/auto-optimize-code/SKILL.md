@@ -69,7 +69,7 @@ A round ends when an iteration is promoted.
 | For | Needs |
 |---|---|
 | everything | Linux, Python 3.9 or later, git. The core scripts use only the standard library |
-| the orchestration | Claude Code's Agent (subagents) and AskUserQuestion tools; SendMessage and Monitor where available |
+| the orchestration | Claude Code (`Agent`, `AskUserQuestion`, `SendMessage`) or Gemini / Antigravity (`invoke_subagent`, `ask_question`, `send_message`); see `references/hosts.md` |
 | a GPU search | `CUDA_VISIBLE_DEVICES`, set by the machine's GPU allocator, or by `env CUDA_VISIBLE_DEVICES=<index>` on a machine with none; either is recorded as `gpu_command` |
 | the dashboard in a notebook | JupyterLab, IPython and plotly; psutil for the host and process panels |
 | a static dashboard (`--export`) | plotly |
@@ -80,7 +80,7 @@ Linux-only commands (`flock`, `/proc`, `/sys`) are marked where used.
 ## Paths in every command
 
 ```bash
-AO=${CLAUDE_SKILL_DIR}/scripts   # ${CLAUDE_SKILL_DIR}: the directory holding this SKILL.md
+AO=${CLAUDE_SKILL_DIR}/scripts   # or the scripts/ folder beside this SKILL.md (see references/hosts.md)
 WORK=<the search's directory: the one holding autooptimize/>
 ```
 
