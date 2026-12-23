@@ -397,3 +397,20 @@ def test_gemini_install_discovery_and_uninstall(home, monkeypatch, capsys):
 	assert cli.main(['uninstall', '--host', 'gemini']) == 0
 	assert cli.main(['path', '--host', 'gemini']) == 0
 	assert capsys.readouterr().out.splitlines()[-1] == str(fallback / name)
+
+
+def test_doctor_reports_vera_as_optional(home, monkeypatch, capsys):
+	assert cli.main(['install']) == 0
+	capsys.readouterr()
+
+	monkeypatch.setattr(cli.shutil, 'which', lambda cmd, path=None:
+		'/usr/bin/' + cmd if cmd in ('python3', 'git', 'tar', 'claude') else None)
+	cli.main(['doctor'])
+	out = capsys.readouterr().out
+	assert 'optional vera (indexed structural/semantic code search): not on PATH' in out
+
+	monkeypatch.setattr(cli.shutil, 'which', lambda cmd, path=None:
+		'/usr/bin/' + cmd if cmd in ('python3', 'git', 'tar', 'claude', 'vera') else None)
+	cli.main(['doctor'])
+	out = capsys.readouterr().out
+	assert 'ok       vera (indexed structural/semantic code search): /usr/bin/vera' in out

@@ -572,6 +572,10 @@ def doctor(args):
 		report(bool(where), '{} ({}): {}'.format(tool, why, where or
 			'not found'))
 
+	vera = shutil.which('vera')
+	report(bool(vera), 'vera (indexed structural/semantic code search): {}'.format(
+		vera or 'not on PATH'), required=False)
+
 	missing = []
 
 	if version:

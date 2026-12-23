@@ -33,6 +33,9 @@ together, as your prompt lists.
    the function the spec's task names. Your prompt's
    *The code* lists each source file with its line count, and each Python
    function with its line, the profile's files first: go from it straight to
+   the hot files. When your prompt notes a Vera index is available, prefer
+   `vera -C <src> overview|search|references|structural` for cross-file and
+   non-Python exploration before grepping raw files.
    `sed -n` ranges, not to `ls`, `find` or whole files. Follow the calls the objective's time is spent in.
    Read with `grep -n` and `sed -n` ranges, not whole large files.
 

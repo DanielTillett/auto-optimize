@@ -1324,6 +1324,7 @@ check.json
 cold.json
 *.npz
 __pycache__/
+.vera/
 """
 
 # Repository mode keeps the records beside the worktree rather than in it, so
@@ -1335,6 +1336,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.egg-info/
+.vera/
 """
 
 
@@ -1354,7 +1356,7 @@ def hidden_copies(sources):
 			continue
 
 		for base, dirs, files in os.walk(source):
-			dirs[:] = [d for d in dirs if d not in ('__pycache__', '.git')]
+			dirs[:] = [d for d in dirs if d not in ('__pycache__', '.git', '.vera')]
 			relative = os.path.relpath(base, source)
 			names += [os.path.normpath(os.path.join(top, relative, name))
 				for name in files]
@@ -1776,7 +1778,7 @@ def init(args):
 
 			if os.path.isdir(source):
 				shutil.copytree(source, target, dirs_exist_ok=True,
-					ignore=shutil.ignore_patterns('__pycache__', '.git'))
+					ignore=shutil.ignore_patterns('__pycache__', '.git', '.vera'))
 			else:
 				shutil.copy2(source, target)
 
@@ -2784,9 +2786,15 @@ def mine(args):
 		lines += ['  ' + line for line in added]
 
 	holder, held = nearest_profile(root, reviewed)
+	reviewed_checkout = checkout_dir(root, reviewed, config)
 	lines += ['', '## The code ({}, `{}`)'.format(label(root, reviewed),
-		checkout_dir(root, reviewed, config)), ''] + code_inventory(
-			checkout_dir(root, reviewed, config), profile_files(held))
+		reviewed_checkout), ''] + code_inventory(
+			reviewed_checkout, profile_files(held))
+	if shutil.which('vera') and os.path.isdir(
+			os.path.join(reviewed_checkout, '.vera')):
+		lines += ['', 'A Vera index is available at `{0}`: prefer '
+			'`vera -C {0} overview|search|references|structural` for '
+			'cross-file navigation.'.format(reviewed_checkout)]
 	if held:
 		with open(held) as handle:
 			shown = handle.read().strip().splitlines()
@@ -3073,7 +3081,8 @@ def code_inventory(directory, first=()):
 	else:
 		names = [os.path.relpath(os.path.join(base, name), directory)
 			for base, folders, files in os.walk(directory)
-			for name in files if '.git' not in base.split(os.sep)]
+			for name in files if '.git' not in base.split(os.sep)
+			and '.vera' not in base.split(os.sep)]
 
 	vendored, files = {}, []
 	for name in names:
@@ -5910,6 +5919,18 @@ def brief(args):
 		notes.append('The code uses numba: before editing, read `{}`, '
 			'*Numba*.'.format(os.path.join(skill, 'references',
 				'algorithm.md')))
+
+	if shutil.which('vera'):
+		parent_checkout = checkout_dir(root, parent, config)
+		base_checkout = checkout_dir(root, 0, config)
+		vera_src = parent_checkout if os.path.isdir(os.path.join(
+			parent_checkout, '.vera')) else (base_checkout if os.path.isdir(
+			os.path.join(base_checkout, '.vera')) else None)
+		if vera_src:
+			notes.append('A Vera index is available at `{0}`: you can run '
+				'`vera -C {0} search|references|structural` to find callers '
+				'and related code without re-indexing your worktree.'.format(
+					vera_src))
 
 	if notes:
 		lines += ['', '## Notes', ''] + ['- ' + note for note in notes]
@@ -12448,6 +12469,38 @@ def wait(args):
 EXTRA_PARSERS = []
 
 
+def vera_index(args):
+	"""Build or refresh a local Vera code index (`.vera/`) for an iteration's
+	checkout (default: current root). `.vera/` is excluded from git via
+	`repo.git/info/exclude`."""
+
+	vera = shutil.which('vera')
+	if not vera:
+		fail('vera is not on PATH; install vera to build a code index')
+
+	root = resolve(args.root)
+	config = load_config(root)
+	state = load_state(root)
+	target_id = state['root'] if args.id is None else args.id
+	checkout = checkout_dir(root, target_id, config)
+
+	if not os.path.isdir(checkout):
+		fail('checkout directory does not exist: {}'.format(checkout))
+
+	has_index = os.path.isdir(os.path.join(checkout, '.vera'))
+	if has_index and not args.replace:
+		cmd = [vera, 'update', checkout]
+	else:
+		cmd = [vera, 'index', checkout]
+		if args.replace:
+			cmd.append('--replace')
+		if args.full_text_only:
+			cmd.append('--full-text-only')
+
+	done = subprocess.run(cmd)
+	return done.returncode
+
+
 def build_parser():
 	"""Every subcommand's parser: what main parses, and where a prompt
 	takes a subcommand's usage line from."""
@@ -13117,6 +13170,16 @@ def build_parser():
 	config_parser.add_argument('--reason', help='the user\'s words, or why a '
 		'default was taken while they were away; required with a change')
 	config_parser.set_defaults(func=config_change)
+
+	vera_parser = subparsers.add_parser('vera-index', help='build or refresh '
+		'a local Vera code index (.vera/) for an iteration checkout')
+	vera_parser.add_argument('root')
+	vera_parser.add_argument('--id', help='iteration to index (default: current root)')
+	vera_parser.add_argument('--full-text-only', action='store_true',
+		help='build a keyword-only (BM25) index without embeddings')
+	vera_parser.add_argument('--replace', action='store_true',
+		help='rebuild an existing .vera/ index from scratch')
+	vera_parser.set_defaults(func=vera_index)
 
 	for add in EXTRA_PARSERS:
 		add(subparsers)

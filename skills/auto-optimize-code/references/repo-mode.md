@@ -31,8 +31,14 @@ autooptimize/
 
 Records sit beside `src/` so the iteration's `README.md` cannot overwrite the
 repository's own. `repo.git/info/exclude` hides only `__pycache__/`, `*.pyc`,
-`.pytest_cache/` and `*.egg-info/`, so a new `README.md` or `.npz` inside the
-package is committed like any other file.
+`.pytest_cache/`, `*.egg-info/` and `.vera/`, so a new `README.md` or `.npz`
+inside the package is committed like any other file.
+
+If `vera` is installed, you can index the baseline or current root worktree
+with `python3 $AO/autoopt.py vera-index $WORK` (pass `--full-text-only` for a
+fast keyword index). Because `.vera/` is excluded from git, the index never
+dirties worktrees or PR diffs, and `mine` and `brief` automatically point
+subagents at it.
 
 ## Setting it up
 
