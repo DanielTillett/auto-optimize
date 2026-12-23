@@ -4670,6 +4670,34 @@ def main(argv=None):
 			'seed 0: already done' in out and 'seed 1: already done' not in out,
 			out)
 
+		# Leave the files interrupted serial and parallel runners would
+		# have saved. Both candidates are now below the frontier.
+		add(search, 9, 0.70, stage='confirm')
+		for identifier, missing in ((1, (4, 5)), (9, (3, 5))):
+			directory = autoopt.iteration_dir(search, identifier)
+			saved = os.path.join(base, 'saved-{}'.format(identifier))
+			os.mkdir(saved)
+			os.rename(os.path.join(directory, 'result.json'),
+				os.path.join(saved, 'result.json'))
+			for seed in missing:
+				name = 'seed-{}'.format(seed)
+				os.rename(os.path.join(directory, 'runs', name),
+					os.path.join(saved, name))
+
+			out = call([RUNNER, directory, '--stage', 'screen'])
+			suite.check('a screen-only resume spends no confirmation runs',
+				all('seed {}: running'.format(seed) not in out
+					for seed in missing), out)
+			out = call([RUNNER, directory])
+			resumed = autoopt.load_result(search, identifier)
+			suite.check('confirmation resumes and measures only missing seeds',
+				out.count('already done') == 4 and all(
+					'seed {}: score'.format(seed) in out for seed in missing),
+				out)
+			suite.equal('a resumed confirmation retains all six seeds',
+				(resumed['status'], resumed['stage'], seeds_of(resumed)),
+				('ok', 'confirmed', [0, 1, 2, 3, 4, 5]))
+
 		print('\nparallel runs')
 		# Six runs that sleep a second each. Serially that is >= 6s; four at
 		# a time it should be about half that, and the record must come back
