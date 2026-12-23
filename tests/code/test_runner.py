@@ -627,6 +627,41 @@ def task_checks(suite, base):
 		and 'stopping at the first that fails' in text, text[-700:])
 
 
+def cold_command_change(suite, base):
+	search = make_search(os.path.join(base, 'cold-command'))
+
+	def set_probe(code):
+		call([AUTOOPT, 'config', search, '--set',
+			'checks.first_call=python3 -c {} {{src}}'.format(shlex.quote(code)),
+			'--reason', 'test'])
+
+	set_probe('print(0.01)')
+	call([RUNNER, autoopt.iteration_dir(search, 0)])
+	first = add(search, 1, 0.60)
+	suite.equal('the same cold command shows the parent time',
+		first['check']['cold']['parent_seconds'], 0.01)
+
+	directory = autoopt.iteration_dir(search, 1)
+	cache = os.path.join(directory, 'check', 'cold', 'cold-*')
+	before = sorted(glob.glob(cache))
+	call([RUNNER, directory])
+	suite.equal('an unchanged cold command reuses the existing measurement',
+		sorted(glob.glob(cache)), before)
+
+	set_probe('print(0.02)')
+	call([RUNNER, directory])
+	cold = autoopt.load_result(search, 1)['check']['cold']
+	suite.equal('a new cold command replaces the time and omits the old parent',
+		(cold['seconds'], cold['parent_seconds']), (0.02, None))
+
+	set_probe('raise SystemExit(7)')
+	call([RUNNER, directory])
+	result = autoopt.load_result(search, 1)
+	suite.equal('a changed cold command can stop the iteration before any runs',
+		(result['status'], result.get('failed_check'), result['n_runs']),
+		('error', 'cold', 0))
+
+
 def auto_promotion(suite, base):
 	"""The runner's keep verdict and promotion, and two winners racing for
 	the root."""
@@ -4849,6 +4884,7 @@ def main(argv=None):
 
 		print('\ntask checks')
 		task_checks(suite, base)
+		cold_command_change(suite, base)
 
 		print('\nautomatic promotion')
 		auto_promotion(suite, base)

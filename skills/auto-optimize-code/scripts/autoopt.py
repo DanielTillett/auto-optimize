@@ -4036,23 +4036,28 @@ def run_cold(config, src, folder, reps=2):
 def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
 	"""The cold first call of one iteration's code, before its timed runs,
 	beside its parent's recorded value: the parent is never re-measured.
-	Kept in `iterations/<id>/cold.json` for the same commit unless
-	`fresh`."""
+	Kept in `iterations/<id>/cold.json` for the same commit and probe
+	command unless `fresh`."""
 
+	command = config['checks']['first_call']
 	folder = os.path.join(iteration_dir(root, identifier), 'check')
 	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
 	earlier = None if fresh or not os.path.exists(path) else read_json(path)
 
-	if earlier and earlier.get('commit') == commit:
+	if (earlier and earlier.get('commit') == commit
+			and earlier.get('command') == command):
 		record = earlier
 	else:
 		tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
-		record = dict(run_cold(config, tree, folder), commit=commit)
+		record = dict(run_cold(config, tree, folder), commit=commit,
+			command=command)
 		write_json(path, record)
 
 	recorded = (((load_result(root, parent) or {}).get('check') or {}).get(
 		'cold') or {}) if parent is not None else {}
-	return dict(record, parent_seconds=recorded.get('seconds'))
+	parent_seconds = (recorded.get('seconds') if recorded.get('command')
+		== command else None)
+	return dict(record, parent_seconds=parent_seconds)
 
 
 def apply_check(result, record, screen):
