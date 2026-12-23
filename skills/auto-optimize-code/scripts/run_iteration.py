@@ -298,8 +298,9 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 
 	Once and not per run: the suite checks the code, which is the same for
 	every seed. It runs in the worktree, so it tests this iteration's code.
-	The verdict is kept in `unit-tests/result.json` beside the commit it
-	tested, and a resumed iteration whose commit has not moved reuses it.
+	The verdict is kept in `unit-tests/result.json` with the commit it
+	tested and the test settings. A resumed iteration reuses it when both
+	still match.
 
 	With `{selected}` in the command, only the test files for the changed
 	modules run (`select_tests`); `full=True` runs the whole suite, which an
@@ -331,8 +332,9 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 		if record.get('commit') == commit:
 			earlier = record.get('seconds_total', record.get('seconds') or 0.0)
 
-		if not rerun and record.get('commit') == commit and (not full
-			or record.get('scope', 'full') == 'full'):
+		if (not rerun and record.get('commit') == commit
+				and record.get('settings') == tests
+				and (not full or record.get('scope') == 'full')):
 			print('  unit tests: {} (already run on {}, {})'.format(
 				'pass' if record['pass'] else 'FAIL', commit[:10],
 				record.get('scope', 'full')))
@@ -374,8 +376,8 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 			log.write('\n[removed {} file(s) the tests created in the '
 				'worktree: {}]\n'.format(len(created), ', '.join(created)))
 
-	record = {'command': line, 'exit_code': code, 'pass': code == 0,
-		'scope': scope, 'selected': selected, 'reason': reason,
+	record = {'command': line, 'settings': tests, 'exit_code': code,
+		'pass': code == 0, 'scope': scope, 'selected': selected, 'reason': reason,
 		'seconds': time.time() - start, 'commit': commit,
 		'log': os.path.relpath(os.path.join(directory, 'log.txt'), iteration),
 		'removed': created}

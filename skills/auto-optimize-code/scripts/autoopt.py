@@ -6385,13 +6385,15 @@ def promote(args):
 	if problem:
 		fail(problem)
 
-	# A subset of the suite passed; the root has to have passed all of it.
-	if (result.get('tests') or {}).get('scope') == 'subset':
-		fail('iteration {} passed only the unit tests for the modules it '
-			'changed. Run the whole suite first:\n\n  python3 {} {} '
-			'--full-tests\n'.format(label(root, args.id), os.path.join(os.path.dirname(
-				os.path.abspath(__file__)), 'run_iteration.py'),
-				iteration_dir(root, args.id)))
+	# The root has to have passed the whole suite, as it is configured now.
+	settings, tested = load_config(root).get('tests'), result.get('tests') or {}
+
+	if settings and (tested.get('settings') != settings
+			or tested.get('scope') != 'full'):
+		fail('iteration {} has no full unit-test pass for the current test '
+			'settings. Run the whole suite first:\n\n  python3 {} {} '
+			'--full-tests\n'.format(label(root, args.id), os.path.join(
+				SCRIPTS, 'run_iteration.py'), iteration_dir(root, args.id)))
 
 	# The runner runs the task's compare on every iteration whose runs pass
 	# their gates; one with no passing compare of this commit, on the current

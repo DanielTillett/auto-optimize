@@ -1268,6 +1268,32 @@ def idea_miner(suite, base):
 		'- What one run does: not written yet' in prompt, prompt[:1200])
 
 
+def test_changed_test_settings(suite, base):
+	search = make_search(os.path.join(base, 'changed-test-settings'),
+		staged=False, runs=1, tests='python3 -c "pass"')
+	original = add(search, 1, 0.80)
+	directory = autoopt.iteration_dir(search, 1)
+	suite.equal('the original command passes',
+		(original['status'], original['tests']['pass']), ('ok', True))
+	out = call([RUNNER, directory, '--full-tests'])
+	suite.check('unchanged test settings reuse the full pass',
+		'unit tests: pass (already run' in out, out)
+
+	call([AUTOOPT, 'config', search, '--set',
+		'tests.command=python3 -c "raise SystemExit(7)"', '--reason', 'test'])
+	out = call([AUTOOPT, 'promote', search, '--id', '1'], expect=(0, 1))
+	suite.equal('a pass from the old command does not allow promotion',
+		autoopt.load_state(search)['root'], 0)
+	suite.check('promotion points to the full test run', '--full-tests' in out,
+		out)
+
+	call([RUNNER, directory, '--full-tests'])
+	resumed = autoopt.load_result(search, 1)
+	suite.equal('resume runs the new command for the same commit',
+		(resumed['commit'], resumed['status'], resumed['tests']['exit_code']),
+		(original['commit'], 'gate-failed', 7))
+
+
 def test_subset(suite, base):
 	"""Per-iteration tests run the files for the changed modules; a
 	confirmed iteration then runs the whole suite, and promote refuses one
@@ -4916,6 +4942,7 @@ def main(argv=None):
 
 		print('\nunit-test subsets')
 		test_subset(suite, base)
+		test_changed_test_settings(suite, base)
 
 		print('\nidea miner')
 		idea_miner(suite, base)
