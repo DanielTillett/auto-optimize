@@ -6351,28 +6351,24 @@ def promote(args):
 				os.path.abspath(__file__)), 'run_iteration.py'),
 				iteration_dir(root, args.id)))
 
+	# The runner runs the task's compare on every iteration whose runs pass
+	# their gates; one with no passing compare of this commit, on the current
+	# inputs, has not shown its outputs agree where the benchmark never looks.
+	config = load_config(root)
+
+	if (config.get('checks') or {}).get('compare'):
+		path = os.path.join(iteration_dir(root, args.id), 'check.json')
+		checked = read_json(path) if os.path.exists(path) else {}
+
+		if ((checked.get('compare') or {}).get('verdict') != 'pass'
+				or checked.get('commit') != result.get('commit')
+				or checked.get('reference') != checks_fingerprint(root, config)):
+			fail('iteration {} has no passing check for the current '
+				'comparison: run `python3 {} check {} --id {}` first'.format(
+					label(root, args.id), os.path.abspath(__file__), root,
+					label(root, args.id)))
+
 	with Lock(root):
-		config = load_config(root)
-
-		# The result summary has the verdict. The saved comparison also
-		# identifies the inputs and commit that earned it.
-		if (config.get('checks') or {}).get('compare'):
-			path = os.path.join(iteration_dir(root, args.id), 'check.json')
-			try:
-				checked = read_json(path)
-			except FileNotFoundError:
-				checked = {}
-
-			if (((result.get('check') or {}).get('compare') or {}).get(
-					'verdict') != 'pass' or checked.get('commit') !=
-					result.get('commit') or (checked.get('compare') or {}).get(
-					'verdict') != 'pass' or checked.get('reference') !=
-					checks_fingerprint(root, config)):
-				fail('iteration {} has no passing check for the current '
-					'comparison: run `python3 {} check {} --id {}` first'.format(
-						label(root, args.id), os.path.abspath(__file__),
-						root, label(root, args.id)))
-
 		state = load_state(root)
 
 		if state['root'] == args.id:
