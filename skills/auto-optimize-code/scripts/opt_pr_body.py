@@ -306,9 +306,8 @@ class Context:
 
 		if key not in self.prose:
 			if required:
-				self.problems.add('prose.md has no "=== {}" field{}'.format(
-					' '.join(part for part in key if part), '' if FIELDS[name][
-					0] else ''))
+				self.problems.add('prose.md has no "=== {}" field'.format(
+					' '.join(part for part in key if part)))
 			return None
 
 		self.used.add(key)
@@ -457,9 +456,7 @@ def performance(ctx):
 
 	outliers = ctx.field('outliers', required=bool(worse))
 
-	if worse and outliers:
-		lines += ['', paragraph(outliers)]
-	elif outliers:
+	if outliers:
 		lines += ['', paragraph(outliers)]
 
 	cold = ctx.checks.get('cold') or {}

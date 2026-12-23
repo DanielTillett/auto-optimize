@@ -22,7 +22,6 @@ import os
 import re
 import sys
 import json
-import time
 import shutil
 import argparse
 import datetime

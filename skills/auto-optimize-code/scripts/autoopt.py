@@ -3142,7 +3142,6 @@ def setup_prompt(root, config, state, continuing=None):
 		spec = infile.read()
 
 	scripts = os.path.dirname(os.path.abspath(__file__))
-	skill = os.path.dirname(scripts)
 	work = os.path.dirname(root)
 	autoopt_py = os.path.join(scripts, 'autoopt.py')
 	notes = os.path.join(root, 'setup', 'notes.md')
@@ -3495,7 +3494,6 @@ def prove(args):
 
 	root = resolve(args.root)
 	config = load_config(root)
-	work = os.path.dirname(root)
 
 	name = 'prove-compare' if args.compare else 'prove-gates'
 	if args.background:
@@ -7931,7 +7929,6 @@ def readme(args):
 		if os.path.exists(notes):
 			fail('{} already exists; edit it, then run `autoopt.py readme` '
 				'without --template'.format(notes))
-		result = load_result(root, identifier) or {}
 		with open(notes, 'w') as out:
 			out.write(NOTES_TEMPLATE)
 		print(notes)
