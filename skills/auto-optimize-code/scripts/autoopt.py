@@ -7925,26 +7925,24 @@ def run_checker(root, config, identifier, source, fields):
 
 
 def checker_fingerprint(source, command):
-	"""Identify the checker files that would be registered and its run line."""
+	"""A digest of the files `register_checker` would copy and the run line:
+	a proof holds for these alone."""
 
-	files = {}
-	if os.path.isdir(source):
-		for folder, dirs, names in os.walk(source, followlinks=True):
-			ignored = CHECKER_IGNORE(folder, dirs + names)
-			dirs[:] = [name for name in dirs if name not in ignored]
-			for name in names:
-				if name not in ignored:
-					path = os.path.join(folder, name)
-					files[os.path.relpath(path, source)] = path
-	else:
-		files[os.path.basename(source)] = source
+	paths = [] if os.path.isdir(source) else [source]
 
-	digest = hashlib.sha256(json.dumps([source, command]).encode())
-	for name, path in sorted(files.items()):
+	for folder, directories, names in os.walk(source, followlinks=True):
+		ignored = CHECKER_IGNORE(folder, directories + names)
+		directories[:] = [name for name in directories if name not in ignored]
+		paths += [os.path.join(folder, name) for name in names
+			if name not in ignored]
+
+	digest = hashlib.sha256((command or '').encode())
+
+	for path in sorted(paths):
 		with open(path, 'rb') as handle:
-			content = hashlib.sha256(handle.read()).hexdigest()
-		executable = os.stat(path).st_mode & 0o111
-		digest.update(json.dumps([name, executable, content]).encode())
+			digest.update(json.dumps([os.path.relpath(path, source),
+				hashlib.sha256(handle.read()).hexdigest()]).encode())
+
 	return digest.hexdigest()
 
 
@@ -8285,6 +8283,12 @@ def prove_checker(root, config, args):
 		code, timed_out, log = run(target, name)
 		rows.append({'fault': name, 'verdict': 'timed out' if timed_out
 			else 'caught' if code != 0 else 'MISSED', 'exit': code, 'log': log})
+
+	if checker_fingerprint(source, fields['run']) != fingerprint:
+		fail('the files in {} changed while the proof ran, so it holds for no '
+			'one version. Leave the checker alone until it ends; if the checker '
+			'writes there itself, have it write elsewhere, or to a *.log file. '
+			'Then run this again'.format(source))
 
 	summary = '; '.join('{}: {}'.format(row['fault'], row['verdict'])
 		for row in rows)

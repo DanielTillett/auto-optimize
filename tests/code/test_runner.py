@@ -3481,6 +3481,14 @@ def variants_and_proofs(suite, base):
 	suite.check('a checker that fails on the clean edit is refused',
 		'must pass there before a fault means anything' in out, out[-300:])
 	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
+		handle.write("open(__file__, 'a').write('# edited\\n')\n" +
+			TREE_CHECKER)
+	out = call(arguments, expect=(1,))
+	suite.check('a checker that changes while it is proven is refused, and '
+		'the earlier proof kept', 'changed while the proof ran' in out and
+		json.load(open(os.path.join(probe, 'checker-proof.json'))) == proof,
+		out[-300:])
+	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
 		handle.write(TREE_CHECKER)
 
 	call([RUNNER, directory])
