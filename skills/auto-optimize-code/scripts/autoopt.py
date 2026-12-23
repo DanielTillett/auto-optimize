@@ -12004,10 +12004,20 @@ class CpuSampler:
 			if now is None:
 				return None
 			idle, total = now[0] - self.last[0], now[1] - self.last[1]
+			if total <= 0 and sys.platform == 'darwin':
+				if self.recent is not None:
+					return dict(self.recent)
+				deadline = time.monotonic() + 1.5
+				while total <= 0 and time.monotonic() < deadline:
+					time.sleep(0.05)
+					now = cpu_times()
+					if now is None:
+						return None
+					idle, total = now[0] - self.last[0], now[1] - self.last[1]
+				if total <= 0:
+					return None
 			self.last, self.at = now, time.monotonic()
 			cores = os.cpu_count() or 1
-			if total <= 0 and sys.platform == 'darwin':
-				return None
 			share = min(1.0, max(0.0, idle / total)) if total > 0 else 1.0
 			self.recent = {'cores': cores, 'idle_pct': round(100 * share, 1),
 				'free': int(cores * share)}
