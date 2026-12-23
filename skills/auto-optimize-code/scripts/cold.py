@@ -41,6 +41,8 @@ def main(argv=None):
 		help='KEY=VALUE for every run; repeatable')
 	parser.add_argument('--regex', help='a pattern whose first group is the '
 		'seconds on the command\'s last line (default: its last number)')
+	parser.add_argument('--run-timeout', type=float, help='seconds before a '
+		'run and its process group are killed (default: no limit)')
 	parser.add_argument('--json', action='store_true')
 	args = parser.parse_args(argv)
 
@@ -68,7 +70,7 @@ def main(argv=None):
 				sys.exit('{} is not empty'.format(cache))
 
 			times[name].append(run_probe(args.cmd, directory, name, cache,
-				args.env, args.regex))
+				args.env, args.regex, timeout=args.run_timeout))
 			print('rep {} {:>12}  {:.4g} s'.format(rep + 1, name,
 				times[name][-1]), flush=True)
 
