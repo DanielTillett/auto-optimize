@@ -2884,6 +2884,11 @@ def reporting(suite, base):
 		'--reason', 'test'], expect=(1,))
 	suite.check('an unknown model is refused', 'subagent_model is one of' in out,
 		out[-200:])
+	call([AUTOOPT, 'config', search, '--set', 'subagent_model=inherit',
+		'--reason', 'test'])
+	suite.check('inherit spawns with the session\'s model', autoopt.spawn_line(
+		'A1: x', autoopt.load_config(search)).endswith(
+			'"A1: x", the session\'s model\n'))
 	call([AUTOOPT, 'config', search, '--set', 'subagent_model=sonnet',
 		'--reason', 'test'])
 	suite.check('status shows the subagent model', 'subagent model: sonnet' in

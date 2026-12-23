@@ -14,7 +14,7 @@ command*). What the commands read and write on disk is in
 python3 $AO/autoopt.py init <work> --task … --command … --objective … --direction max|min [--unit U] [--gates JSON] [--observers a,b]
                               [--runs 5] [--staged [--confirm-runs 10]] [--seed-base N] [--gpus-per-agent 1] [--timeout S]
                               [--no-gpu | --gpu-command '<allocator> --'] [--floor V] [--workers N] [--build-env VAR=VALUE …]
-                              [--subagent-model opus|sonnet|haiku|fable] [--promote auto|orchestrator] [--after JSON]
+                              [--subagent-model opus|sonnet|haiku|fable|inherit] [--promote auto|orchestrator] [--after JSON]
                               [--validation-command CMD --validation-measures a,b --validation-note TEXT]
                               [--copy PATH …] [--repo REPO [--allow-dirty]] [--tests CMD [--tests-path tests] [--tests-timeout S]] [--force]
 python3 $AO/autoopt.py tests-branch <original> --work <work> [--date YYYY-MM-DD]     # step 1: check, clone, branch

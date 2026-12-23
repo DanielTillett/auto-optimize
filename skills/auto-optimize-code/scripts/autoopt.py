@@ -422,7 +422,8 @@ CHECKS = {'compare': 'check_compare', 'time': 'check_one',
 REQUIRED_PLACEHOLDERS = {'check_compare': ('src', 'reference'),
 	'check_one': ('src',), 'check_profile': ('src',)}
 
-SUBAGENT_MODELS = ('opus', 'sonnet', 'haiku', 'fable')
+# `inherit` is the session's own model, for agents other than Claude Code.
+SUBAGENT_MODELS = ('opus', 'sonnet', 'haiku', 'fable', 'inherit')
 
 # Who promotes in tree mode: the runner, on the default keep rule (auto), or
 # the orchestrator, for a keep rule the user wrote in their own words.
@@ -5049,9 +5050,11 @@ def iteration_prompt(root, identifier, exists=False):
 def spawn_line(description, config, model=True):
 	"""The stderr line beside a spawn prompt: how to make the Agent call."""
 
+	name = config.get('subagent_model') or 'opus'
+
 	return 'spawn with the Agent tool: description "{}"{}\n'.format(
-		description, ', model {}'.format(config.get('subagent_model') or 'opus')
-		if model else ', the session\'s model')
+		description, ', model {}'.format(name) if model and name != 'inherit'
+		else ', the session\'s model')
 
 
 # A runner call whose parent took longer than this goes in the background:

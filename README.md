@@ -52,7 +52,9 @@ also comprehensive documentation of a non-trivial tool.
 
 - Claude Code. The skill spawns subagents and asks you questions, so it needs
   Claude Code's Agent and AskUserQuestion tools; the orchestrator, itself a
-  subagent, spawns the iteration subagents.
+  subagent, spawns the iteration subagents. Codex, Antigravity and Gemini CLI
+  can load the skill too ([below](#install)); a full search in them has not
+  been tested.
 - Linux, Python 3.9 or later as `python3`, git and tar. The skill's scripts use
   only the standard library.
 - For the dashboard in a notebook: JupyterLab, IPython and plotly; psutil for
@@ -102,6 +104,16 @@ copy it made itself; `--force` replaces anything else at that path.
 
 When `CLAUDE_CONFIG_DIR` is set, the installer uses its `skills/` folder in
 place of `~/.claude/skills/`.
+
+**For Codex, Antigravity or Gemini CLI.** Add `--agents` to any of these
+commands. All three read the same folders, so one install serves them all:
+
+```bash
+uvx auto-optimize install --agents              # into ~/.agents/skills/
+uvx auto-optimize install --agents --project    # into ./.agents/skills/
+```
+
+The skill reads `references/hosts.md` there for each agent's own tools.
 
 **From a clone, linked.** Edits in the clone and `git pull` reach Claude Code
 at once:

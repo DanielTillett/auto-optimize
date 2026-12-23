@@ -8,6 +8,16 @@ iteration is promoted only after a full unit-test run under this version, a
 checker is registered only after a new `prove --id`, and the compare runs again
 (`check --id`) against newly cached A0 outputs.
 
+### Other agents
+
+- `--agents`, on every `auto-optimize` command, installs into and looks in
+  `~/.agents/skills/` or a project's `.agents/skills/`, which Codex,
+  Antigravity and Gemini CLI read. `references/hosts.md` names each agent's
+  tools and says how the main session runs the rounds where a subagent cannot
+  spawn its own, and `subagent_model` takes `inherit`, the session's own model.
+  Nothing changes in Claude Code (#14, #46). Thanks @wfondrie and
+  @DanielTillett!
+
 ### Promotion and shipping
 
 - `promote` refuses an iteration whose branch has moved past the commit that
