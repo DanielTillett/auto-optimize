@@ -3533,6 +3533,11 @@ def prove_gates(root, config, args):
 		if taken:
 			fail('{} already in {}: give new names'.format(', '.join(taken),
 				folder))
+		reserved = [name for name in names if name.startswith(('out-',
+			'compare-'))]
+		if reserved:
+			fail('{}: `prove` empties its own out- and compare- folders: give '
+				'other names'.format(', '.join(reserved)))
 		for name in names:
 			baseline_tree(root, config, os.path.join(folder, name))
 			print(os.path.join(folder, name))
@@ -3558,6 +3563,12 @@ def prove_gates(root, config, args):
 	seed = config.get('seed_base', 0)
 	zero = iteration_dir(root, 0)
 
+	# Files left by an earlier proof must not pass for this one's.
+	for stale in ['out-' + name for name in ['base'] + names] + ['compare-ref']:
+		stale = os.path.join(folder, stale)
+		if os.path.isdir(stale):
+			shutil.rmtree(stale)
+
 	reference, error = finish_run(start_run(config, zero, checkout_dir(root, 0,
 		config), zero, os.path.join(folder, 'out-base'), seed, folder), config,
 		os.path.join(folder, 'out-base'))
@@ -3568,7 +3579,7 @@ def prove_gates(root, config, args):
 	cached = None
 	if compare:
 		cached = os.path.join(folder, 'compare-ref')
-		os.makedirs(cached, exist_ok=True)
+		os.makedirs(cached)
 		wrote = run_compare(dict(config, checks=dict(config.get('checks')
 			or {}, compare=compare)), base_tree, cached, os.path.join(folder,
 			'compare-base.log'), folder, write=True)

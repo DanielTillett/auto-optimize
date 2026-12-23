@@ -2948,6 +2948,8 @@ parser.add_argument('--seed', type=int)
 parser.add_argument('--out')
 parser.add_argument('--iteration')
 args = parser.parse_args()
+if os.path.isfile(os.path.join(args.iteration, 'skip-metrics')):
+	sys.exit(0)
 sys.path.insert(0, args.iteration)
 from calc import result
 value = result()
@@ -3009,6 +3011,12 @@ def setup_tools(suite, base):
 			'.git')) for name in ('same', 'reorder', 'lossy')), out)
 	with open(os.path.join(folder, 'lossy', 'calc.py'), 'w') as handle:
 		handle.write('def result():\n\treturn [1, 2, 4]\n')
+
+	out = subprocess.run([sys.executable, AUTOOPT, 'prove', search, '--make',
+		'out-lossy'], capture_output=True, text=True)
+	suite.check('prove --make refuses a name it would empty as its own output',
+		out.returncode == 1 and 'give other names' in out.stderr and not
+		os.path.exists(os.path.join(folder, 'out-lossy')), out.stderr)
 
 	threshold = [AUTOOPT, 'config', search, '--reason', 'test', '--set']
 	call(threshold + ['gates.identical.threshold=2'])
@@ -3073,6 +3081,32 @@ def setup_tools(suite, base):
 	suite.check('the proof writes its own log in setup/, ending with its exit',
 		log.rstrip().endswith('exit 0') and rows.get('lossy', '').strip()
 		in log, log[-300:])
+
+	for name, tree in (('lossy', os.path.join(folder, 'lossy')),
+			('base', autoopt.iteration_dir(search, 0))):
+		marker = os.path.join(tree, 'skip-metrics')
+		open(marker, 'w').close()
+		out = call([AUTOOPT, 'prove', search], expect=(0, 1))
+		os.rename(marker, os.path.join(staging, name + '-skip-metrics'))
+		if name == 'lossy':
+			rows = {line.split()[0]: line for line in out.splitlines()
+				if line.startswith('  ')}
+			suite.check('a fault copy cannot reuse metrics from an earlier proof',
+				'crashed: wrote no metrics.json' in rows.get('lossy', '')
+				and 'identical 1 pass' in rows.get('same', ''), out)
+		else:
+			suite.check('A0 must write its own metrics on a proof rerun',
+				'A0 itself did not run: wrote no metrics.json' in out, out)
+
+	no_outputs = os.path.join(staging, 'compare_no_outputs.py')
+	with open(no_outputs, 'w') as handle:
+		handle.write(PROOF_COMPARE.replace(
+			"json.dump(result(), open(path, 'w'))", "sys.exit(0)"))
+	out = call([AUTOOPT, 'prove', search, '--compare', 'python3 {} {{src}} '
+		'{{reference}}'.format(no_outputs)], expect=(0, 1))
+	suite.check('a repeated proof must cache fresh A0 outputs',
+		'the compare could not cache A0' in out and 'gate proof in' not in out,
+		out)
 
 	unchanged = open(os.path.join(folder, 'same', 'calc.py')).read()
 

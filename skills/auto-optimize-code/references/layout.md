@@ -18,7 +18,7 @@ $WORK/
   interview/             step 0: interview.md, TERMS.md, terms_raw/, known-bugs/
   inputs/                what the benchmark reads: data/, env/, toolchains/
   tests/                 step 1, new unit tests: suite/ (the clone the tests branch is made in), analysis/ (the reading of the existing tests), work/ (scripts, coverage inputs and outputs, bugs/)
-  setup/                 step 2 scratch, at fixed names: gateproof/ (copies of A0 for planted faults), width/ (the concurrent-run measurement, emptied each time)
+  setup/                 step 2 scratch, at fixed names: gateproof/ (copies of A0 for planted faults; each proof empties the out-<name>/ and compare-ref/ it writes), width/ (the concurrent-run measurement, emptied each time)
   ship/                  step 5: applied.json and applied.patch (apply), branch.json (a local branch), or, on GitHub, one folder per document (pr-optimization/, pr-tests/, issue-bugs/: its tables, prose.md, body.md and body.title, then pr.json or filed.json once posted) beside rehearsal.json and rehearsal/, the last review's digest and previews
   finish/                step 6: final-report.md, archive/ (the copied winner: idea.patch, code/, README.md, result.json), speedup-breakdown/
   scratch/               anything disposable; step 6 may delete it
