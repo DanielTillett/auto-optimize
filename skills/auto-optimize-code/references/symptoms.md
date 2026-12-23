@@ -4,7 +4,7 @@
 |---|---|
 | `commits …, which the unit tests create`; a test's output file (an index, a cache) left in a worktree | `references/repo-mode.md`, *The unit-test gate* (Artifacts) |
 | `CUDA_VISIBLE_DEVICES is unset, so this run holds no GPU lease` | `references/step2-baseline.md`, *GPU leases* |
-| `metrics.json has no numeric value for the gate "…"` | `references/layout.md`, *metrics.json — the contract every benchmark meets* |
+| `metrics.json has no finite numeric value for the gate "…"` | `references/layout.md`, *metrics.json — the contract every benchmark meets* |
 | `config.json "command" must contain both {seed} and {out}`, `has {…}, which is not a placeholder` | `references/layout.md`, *config.json* |
 | `copied file(s) match the plain-mode exclude list` at `init` | `references/layout.md`, *The git model* |
 | `… is not valid JSON … repair it or move it aside` | `references/layout.md`, *The `autooptimize/` tree* |

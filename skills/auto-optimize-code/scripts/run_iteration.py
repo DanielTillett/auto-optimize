@@ -119,6 +119,11 @@ def load_metrics(run_dir, config):
 	if not isinstance(metrics, dict):
 		return None, 'metrics.json is not an object'
 
+	for name in ('gates', 'observers'):
+		field = metrics.get(name)
+		if field is not None and not isinstance(field, dict):
+			return None, 'metrics.json "{}" is not an object'.format(name)
+
 	value = metrics.get('objective')
 
 	if not autoopt.finite_number(value):

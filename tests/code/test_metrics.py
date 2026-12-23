@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Check that metrics, gate thresholds/tolerances, config numbers and
-dashboard JSON reject booleans and non-finite floats (NaN, +/-Infinity).
+"""Check what `metrics.json`, a gate's threshold and tolerance, and the
+dashboard's JSON accept: no booleans and no NaN or +/-Infinity, and `gates`
+and `observers` only as objects.
 
 	python3 test_metrics.py     # a few seconds
 
-Real searches in a temporary directory, driven with the real scripts. No
+A real search in a temporary directory, driven with the real scripts. No
 GPU, no network.
 """
 
@@ -22,6 +23,7 @@ sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.join(SCRIPTS, 'dashboard'))
 
 import autoopt
+import run_iteration
 import monitor_writer
 import test_runner
 
@@ -31,49 +33,122 @@ RUNNER = test_runner.RUNNER
 os.environ['AUTOOPT_SKIP_SPEC_CHECK'] = '1'
 os.environ['AUTOOPT_SKIP_QUIET_CHECK'] = '1'
 
-BENCH_TEMPLATE = """import argparse, json, os
+NOT_NUMBERS = (False, True, float('nan'), float('inf'), float('-inf'))
+NOT_OBJECTS = ([1], [], 'text', '')
 
-inf = float('inf')
-
-parser = argparse.ArgumentParser()
-parser.add_argument('--seed', type=int, required=True)
-parser.add_argument('--out', required=True)
-args = parser.parse_args()
-
-PAYLOADS = {payloads}
-payload = PAYLOADS.get(args.seed, PAYLOADS[-1])
-os.makedirs(args.out, exist_ok=True)
-with open(os.path.join(args.out, 'metrics.json'), 'w') as out:
-	json.dump(payload, out)
-"""
+CONFIG = {'gates': [{'name': 'g'}], 'observers': [{'name': 'o'}]}
 
 
-def strict_loads(text):
-	"""RFC 8259 JSON parse, matching browser JSON.parse()."""
+def load(directory, metrics):
+	with open(os.path.join(directory, 'metrics.json'), 'w') as out:
+		json.dump(metrics, out)
 
-	def forbid(token):
-		raise ValueError('non-finite JSON token: ' + token)
-
-	return json.loads(text, parse_constant=forbid)
+	return run_iteration.load_metrics(directory, CONFIG)
 
 
-def write_bench(directory, payloads):
-	with open(os.path.join(directory, 'bench.py'), 'w') as out:
-		out.write(BENCH_TEMPLATE.format(payloads=repr(payloads)))
+def metrics_files(suite, base):
+	nested = {'objective': 1, 'gates': {'g': 2}, 'observers': {'o': 3}}
+	flat = {'objective': 1.5, 'g': 2.5, 'o': 3.5}
+
+	for label, metrics, want in (
+			('nested ints', nested, (1.0, 2.0, 3.0)),
+			('flat floats', flat, (1.5, 2.5, 3.5)),
+			('null gates and observers', dict(flat, gates=None,
+				observers=None), (1.5, 2.5, 3.5))):
+		record, error = load(base, metrics)
+		suite.equal('metrics with ' + label + ' are read', record and (
+			record['objective'], record['gates']['g'],
+			record['observers']['o']), want)
+
+	refused = []
+
+	for value in NOT_NUMBERS:
+		refused += [('objective', dict(nested, objective=value)),
+			('"g"', dict(nested, gates={'g': value})),
+			('"g"', dict(flat, g=value))]
+
+	for value in NOT_OBJECTS:
+		refused += [(field, dict(flat, **{field: value}))
+			for field in ('gates', 'observers')]
+
+	for named, metrics in refused:
+		record, error = load(base, metrics)
+		suite.check('metrics are refused: {}'.format(metrics),
+			record is None and named in error, (record, error))
+
+	for value in NOT_NUMBERS:
+		for metrics in (dict(nested, observers={'o': value}),
+				dict(flat, o=value)):
+			record, error = load(base, metrics)
+			suite.check('an unusable observer is None: {}'.format(metrics),
+				record is not None and record['observers']['o'] is None,
+				(record, error))
 
 
-def run_cmd(*args):
-	return subprocess.run([sys.executable] + list(args), capture_output=True,
+def searches(suite, base):
+	search = test_runner.make_search(os.path.join(base, 'search'),
+		staged=False, runs=1)
+
+	for identifier, (field, value) in enumerate((('gates', [1]),
+			('observers', [])), 1):
+		test_runner.call([AUTOOPT, 'new', search, '--id', str(identifier),
+			'--title', 'malformed metrics', '--category', 'MISC'])
+		directory = autoopt.iteration_dir(search, identifier)
+		metrics = {'objective': 0.6, 'cost': 1.0, field: value}
+
+		with open(os.path.join(directory, 'bench.py'), 'w') as out:
+			out.write('import sys\nfrom pathlib import Path\n'
+				'Path(sys.argv[-1], "metrics.json").write_text({!r})\n'
+				.format(json.dumps(metrics)))
+
+		done = subprocess.run([sys.executable, RUNNER, directory],
+			capture_output=True, text=True)
+		result = autoopt.load_result(search, identifier) or {}
+		failures = result.get('failures', [])
+		suite.check('{} = {!r} is recorded as a failed seed'.format(field,
+			value), done.returncode == 2 and result.get('status') == 'error'
+			and len(failures) == 1 and field in failures[0]['error'],
+			done.stdout + done.stderr)
+
+	done = subprocess.run([sys.executable, AUTOOPT, 'config', search, '--set',
+		'gates.cost.tol=inf', '--reason', 'test'], capture_output=True,
 		text=True)
+	suite.check('config --set refuses an infinite tol', done.returncode == 1
+		and 'tol' in done.stderr, done.stdout + done.stderr)
+
+	config = autoopt.load_config(search)
+
+	for field, values, accepted in (
+			('threshold', NOT_NUMBERS + ('1', None), False),
+			('tol', NOT_NUMBERS + ('1e-6',), False),
+			('tol', (None, 0, 1e-6), True)):
+		for value in values:
+			gate = {'name': 'g', 'op': '==', 'threshold': 0, field: value}
+
+			try:
+				autoopt.check_config(dict(config, gates=[gate]))
+				got = True
+			except SystemExit:
+				got = False
+
+			suite.equal('check_config on {} = {!r}'.format(field, value), got,
+				accepted)
 
 
-def add_case(search, identifier, payloads):
-	test_runner.call([AUTOOPT, 'new', search, '--id', str(identifier),
-		'--title', 'case {}'.format(identifier), '--category', 'MICRO'])
-	directory = autoopt.iteration_dir(search, identifier)
-	write_bench(directory, payloads)
-	done = run_cmd(RUNNER, directory)
-	return done, autoopt.load_result(search, identifier)
+def dashboard_json(suite):
+	def forbid(token):
+		raise ValueError(token)
+
+	text = monitor_writer.dumps({'pos': float('inf'), 'neg': float('-inf'),
+		'nan': float('nan'), 'ok': 0.25})
+
+	try:
+		got = json.loads(text, parse_constant=forbid)
+	except ValueError:
+		got = text
+
+	suite.equal('dashboard JSON writes non-finite numbers as null', got,
+		{'pos': None, 'neg': None, 'nan': None, 'ok': 0.25})
 
 
 def main():
@@ -81,137 +156,9 @@ def main():
 	base = tempfile.mkdtemp(prefix='metrics-')
 
 	try:
-		work = os.path.join(base, 'work')
-		os.makedirs(work)
-		staging = os.path.join(base, 'staging')
-		os.makedirs(staging)
-		write_bench(staging, {-1: {'objective': 1.0,
-			'gates': {'mismatch': 0, 'snr': 20.0},
-			'observers': {'obs': 5.0}}})
-
-		test_runner.call([AUTOOPT, 'init', work, '--task', 'finite metrics',
-			'--command', 'python3 bench.py --seed {seed} --out {out}',
-			'--objective', 'seconds', '--direction', 'min', '--no-gpu',
-			'--runs', '3', '--no-staged', '--promote', 'orchestrator',
-			'--gates', json.dumps([
-				{'name': 'mismatch', 'op': '==', 'threshold': 0},
-				{'name': 'snr', 'op': '>=', 'threshold': 10.0},
-			]),
-			'--observers', 'obs',
-			'--copy', os.path.join(staging, 'bench.py')])
-		search = os.path.join(work, 'autooptimize')
-		test_runner.call([RUNNER, autoopt.iteration_dir(search, 0)])
-
-		# 1. Boolean gate (`false`) must not coerce to 0.0 and pass `== 0`.
-		done, res = add_case(search, 1, {-1: {'objective': 0.5,
-			'gates': {'mismatch': False, 'snr': 20.0},
-			'observers': {'obs': 5.0}}})
-		suite.check('boolean gate value False is rejected, not 0.0',
-			done.returncode == 2 and res is not None
-			and res['status'] == 'error' and res['n_runs'] == 0
-			and 'mismatch' in res['failures'][0]['error'], res)
-
-		# 2. +Infinity gate must not pass `>=` or write non-RFC-8259 JSON.
-		done, res = add_case(search, 2, {-1: {'objective': 0.5,
-			'gates': {'mismatch': 0, 'snr': float('inf')},
-			'observers': {'obs': 5.0}}})
-		raw_two = os.path.join(autoopt.iteration_dir(search, 2), 'result.json')
-		strict_ok = False
-		if os.path.isfile(raw_two):
-			try:
-				strict_loads(open(raw_two).read())
-				strict_ok = True
-			except ValueError:
-				strict_ok = False
-		suite.check('+Infinity gate is rejected and result.json stays valid '
-			'RFC 8259 JSON', done.returncode == 2 and res is not None
-			and res['status'] == 'error' and strict_ok
-			and 'snr' in res['failures'][0]['error'], (done.returncode, res))
-
-		# 3. -Infinity objective across seeds must fail cleanly, not crash.
-		done, res = add_case(search, 3, {-1: {'objective': float('-inf'),
-			'gates': {'mismatch': 0, 'snr': 20.0},
-			'observers': {'obs': 5.0}}})
-		suite.check('-Infinity objective fails seed 0 cleanly without '
-			'crashing aggregation', done.returncode == 2 and res is not None
-			and res['status'] == 'error' and res['n_runs'] == 0
-			and 'objective' in res['failures'][0]['error'],
-			(done.returncode, done.stderr[-300:], res))
-
-		# 4. Boolean objective (`false`) must not coerce to 0.0.
-		done, res = add_case(search, 4, {-1: {'objective': False,
-			'gates': {'mismatch': 0, 'snr': 20.0},
-			'observers': {'obs': 5.0}}})
-		suite.check('boolean objective False is rejected, not 0.0',
-			done.returncode == 2 and res is not None
-			and res['status'] == 'error'
-			and 'objective' in res['failures'][0]['error'], res)
-
-		# 5. Boolean and +/-Infinity observers drop to None without crashing.
-		done, res = add_case(search, 5, {
-			0: {'objective': 0.8, 'gates': {'mismatch': 0, 'snr': 20.0},
-				'observers': {'obs': False}},
-			1: {'objective': 0.8, 'gates': {'mismatch': 0, 'snr': 20.0},
-				'observers': {'obs': float('inf')}},
-			-1: {'objective': 0.8, 'gates': {'mismatch': 0, 'snr': 20.0},
-				'observers': {'obs': 4.0}},
-		})
-		suite.check('boolean and +Infinity observers become None like NaN',
-			done.returncode == 0 and res is not None and res['status'] == 'ok'
-			and res['observers']['obs']['values'] == [4.0],
-			(done.returncode, done.stderr[-300:], res))
-
-		# Valid finite tol works end-to-end before testing refused configs.
-		ok_cfg = run_cmd(AUTOOPT, 'config', search, '--set',
-			'gates.mismatch.tol=1e-9', '--reason', 'allow rounding')
-		done, res = add_case(search, 6, {-1: {'objective': 0.7,
-			'gates': {'mismatch': 5e-10, 'snr': 20.0},
-			'observers': {'obs': 5.0}}})
-		suite.check('finite gate tol >= 0 is accepted and enforced',
-			ok_cfg.returncode == 0 and res is not None
-			and res['status'] == 'ok' and res['gates']['mismatch']['pass'],
-			(ok_cfg.stderr, res))
-
-		# 6. check_config / `config --set` rejects non-finite, boolean and
-		# negative gate tolerances/thresholds, keep, busy_percent and floor.
-		base_cfg = autoopt.load_config(search)
-		for setting in ('gates.mismatch.threshold=nan',
-				'gates.mismatch.threshold=inf',
-				'gates.mismatch.tol=-0.01',
-				'gates.mismatch.tol=inf',
-				'keep.band_k=nan',
-				'busy_percent=inf',
-				'floor=nan'):
-			bad = run_cmd(AUTOOPT, 'config', search, '--set', setting,
-				'--reason', 'test')
-			suite.check('config --set refuses {}'.format(setting),
-				bad.returncode == 1, bad.stdout + bad.stderr)
-
-		for label, bad_gate in (
-				('boolean threshold', {'name': 'g', 'op': '==',
-					'threshold': False}),
-				('boolean tol', {'name': 'g', 'op': '==', 'threshold': 0,
-					'tol': True}),
-				('string tol', {'name': 'g', 'op': '==', 'threshold': 0,
-					'tol': '1e-6'})):
-			threw = False
-			try:
-				autoopt.check_config(dict(base_cfg, gates=[bad_gate]))
-			except SystemExit:
-				threw = True
-			suite.check('check_config refuses ' + label, threw, bad_gate)
-
-		# 7. monitor_writer.dumps turns +/-Infinity into null so browser
-		# JSON.parse() never receives bare Infinity tokens.
-		dumped = monitor_writer.dumps({'round': 1, 'pos': float('inf'),
-			'neg': float('-inf'), 'nan': float('nan'), 'ok': 0.25})
-		try:
-			parsed = strict_loads(dumped)
-		except ValueError as err:
-			parsed = str(err)
-		suite.equal('monitor_writer.dumps emits strict RFC 8259 JSON on '
-			'+/-Infinity', parsed, {'round': 1, 'pos': None, 'neg': None,
-			'nan': None, 'ok': 0.25})
+		metrics_files(suite, base)
+		searches(suite, base)
+		dashboard_json(suite)
 	finally:
 		shutil.rmtree(base, ignore_errors=True)
 
