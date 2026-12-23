@@ -97,16 +97,9 @@ def main(argv=None):
 	parser.add_argument('--json', action='store_true')
 	args = parser.parse_args(argv)
 
-	if args.min_pairs < 1:
-		parser.error('--min-pairs ({}) must be at least 1'.format(
-			args.min_pairs))
-
 	if args.max_pairs < 1 or args.max_pairs < args.min_pairs:
 		parser.error('--max-pairs ({}) must be at least 1 and at least '
 			'--min-pairs ({})'.format(args.max_pairs, args.min_pairs))
-
-	if not (0 < args.alpha <= 1):
-		parser.error('--alpha ({}) must be in (0, 1]'.format(args.alpha))
 
 	sides = {'a': os.path.abspath(args.a), 'b': os.path.abspath(args.b)}
 
