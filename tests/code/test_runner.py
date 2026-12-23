@@ -2642,7 +2642,6 @@ def leftover_controls(suite, base):
 		'--category', 'MISC', '--control'])
 	bench(autoopt.iteration_dir(search, 4), 0.90)
 	out = call([RUNNER, autoopt.iteration_dir(search, 4)])
-	state = autoopt.load_state(search)
 	value, holder = autoopt.search_frontier(search, autoopt.all_results(search),
 		'max')
 	suite.check('a control that reads best never holds the frontier',
@@ -4329,7 +4328,6 @@ def tree_reference(suite, base):
 	suite.equal('best, what final and path take, is the root in tree '
 		'mode, not the better median kept out', autoopt.best_id(search, config),
 		autoopt.load_state(search)['root'])
-	head = autoopt.load_state(search)['root']
 	with open(os.path.join(search, 'ideas.md'), 'a') as handle:
 		handle.write('- [MICRO] bench.py:score: draw once. Why: twice. Gain: '
 			'unmeasured. Exact: bit-identical. (S1)\n')

@@ -26,7 +26,6 @@ import sys
 import json
 import hashlib
 import argparse
-import tempfile
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

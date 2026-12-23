@@ -152,7 +152,7 @@ def busy_threads(pid):
 			continue
 		seen.add(pid)
 		try:
-			threads = read_list(lambda buf, size: lib.proc_pidinfo(pid,
+			threads = read_list(lambda buf, size, pid=pid: lib.proc_pidinfo(pid,
 				PROC_PIDLISTTHREADS, 0, buf, size), ctypes.c_uint64)
 		except OSError as error:
 			if error.errno in (errno.ESRCH, errno.ENOENT):

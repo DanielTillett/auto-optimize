@@ -33,7 +33,6 @@ sys.path.insert(0, os.path.dirname(HERE))       # autoopt.py
 sys.path.insert(0, HERE)
 
 import autoopt
-import gpu_scan
 import scan
 import monitor_writer
 

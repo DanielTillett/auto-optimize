@@ -227,9 +227,8 @@ def after_code(line, marker, shell):
 		elif line.startswith(marker, index):
 			before = line[index - 1] if index else ' '
 
-			if marker == '#' and before not in ' \t' and index:
-				pass
-			elif marker == '//' and before == ':':
+			if ((marker == '#' and before not in ' \t' and index)
+					or (marker == '//' and before == ':')):
 				pass
 			else:
 				return line[index + len(marker):]
