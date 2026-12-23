@@ -113,7 +113,10 @@ uvx auto-optimize install --agents              # into ~/.agents/skills/
 uvx auto-optimize install --agents --project    # into ./.agents/skills/
 ```
 
-The skill reads `references/hosts.md` there for each agent's own tools.
+The skill reads `references/hosts.md` there for each agent's own tools. If
+Antigravity does not find the copy in `~/.agents/skills/`, install into its own
+folder with `uvx auto-optimize install -d ~/.gemini/config/skills`; `list`,
+`path` and `doctor` do not look there.
 
 **From a clone, linked.** Edits in the clone and `git pull` reach Claude Code
 at once:

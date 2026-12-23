@@ -17,6 +17,9 @@ one that does the same. Where this file and another differ, this one holds.
   `loop --done` closes the phase, go by that file rather than
   `stages.py next`, which waits for an orchestrator's report. What the file
   hands back to the main session goes straight to the user.
+- **In Antigravity, spawn with `TypeName: "self"`**, a copy of the calling
+  agent with the same tools. A `research` subagent cannot edit files or spawn
+  its own.
 - **Ask before delegating, in Codex.** It spawns subagents when the user asks
   for them, so ask at step 0 whether it may use them for the whole search, and
   record the answer in `spec.md`.
