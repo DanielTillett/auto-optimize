@@ -6375,14 +6375,21 @@ def promote(args):
 				iteration_dir(root, args.id)))
 
 	# The runner runs the task's compare on every iteration whose runs pass
-	# their gates; one with no passing compare on record has not shown its
-	# outputs agree on the inputs the benchmark never times.
-	if ((load_config(root).get('checks') or {}).get('compare')
-			and ((result.get('check') or {}).get('compare') or {}).get(
-				'verdict') != 'pass'):
-		fail('iteration {} has no passing check: run `python3 {} check {} '
-			'--id {}` first'.format(label(root, args.id), os.path.abspath(
-				__file__), root, label(root, args.id)))
+	# their gates; one with no passing compare of this commit, on the current
+	# inputs, has not shown its outputs agree where the benchmark never looks.
+	config = load_config(root)
+
+	if (config.get('checks') or {}).get('compare'):
+		path = os.path.join(iteration_dir(root, args.id), 'check.json')
+		checked = read_json(path) if os.path.exists(path) else {}
+
+		if ((checked.get('compare') or {}).get('verdict') != 'pass'
+				or checked.get('commit') != result.get('commit')
+				or checked.get('reference') != checks_fingerprint(root, config)):
+			fail('iteration {} has no passing check for the current '
+				'comparison: run `python3 {} check {} --id {}` first'.format(
+					label(root, args.id), os.path.abspath(__file__), root,
+					label(root, args.id)))
 
 	with Lock(root):
 		state = load_state(root)
@@ -6414,8 +6421,6 @@ def promote(args):
 
 	print('the root is now iteration {} (round {})'.format(
 		label(root, args.id), state['round']))
-
-	config = load_config(root)
 
 	if ended is not None:
 		record_winner_change(root, config, args.id)

@@ -626,6 +626,24 @@ def task_checks(suite, base):
 		'## Checks' in text and 'check:' in text
 		and 'stopping at the first that fails' in text, text[-700:])
 
+	candidate, _ = iteration(12, 0.9, speed='0.75')
+	suite.equal('the old compare passes the candidate',
+		candidate['check']['compare']['verdict'], 'pass')
+	with open(cmp) as handle:
+		source = handle.read()
+	with open(cmp, 'w') as handle:
+		handle.write(source.replace('"api.txt")', '"api.txt", "speed.txt")'))
+
+	old_root = autoopt.load_state(search)['root']
+	out = call([AUTOOPT, 'promote', search, '--id', '12'], expect=(0, 1))
+	suite.check('promote refuses a passing compare after the inputs change',
+		'no passing check for the current comparison' in out and
+		autoopt.load_state(search)['root'] == old_root, out[-400:])
+	out = call([AUTOOPT, 'check', search, '--id', '12'], expect=(1,))
+	suite.check('the updated comparison catches the differing output',
+		'compare differ' in out and autoopt.load_result(search, 12)[
+			'failed_check'] == 'compare', out[-400:])
+
 
 def cold_command_change(suite, base):
 	search = make_search(os.path.join(base, 'cold-command'))
