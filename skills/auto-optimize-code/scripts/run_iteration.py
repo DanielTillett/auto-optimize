@@ -1022,7 +1022,7 @@ def main(argv=None):
 
 	records, failures = [], []
 	stage = 'screen'
-	confirming = False
+	promoted = False
 	reason = ('the baseline: the frontier and the noise band start here'
 		if meta['id'] == 0 else 'not evaluated')
 
@@ -1244,16 +1244,15 @@ def main(argv=None):
 			if not gates_hold():
 				reason = 'not confirmed: a gate is broken'
 			elif confirmation_started:
-				confirming = True
-				reason = 'resuming confirmation'
+				promoted, reason = True, 'resuming confirmation'
 			else:
-				confirming, why = decide(config, median, frontier_value, band)
-				reason = ('confirming: ' if confirming else
+				promoted, why = decide(config, median, frontier_value, band)
+				reason = ('confirming: ' if promoted else
 					'not confirmed: ') + why
 
 		print('  {}'.format(reason))
 
-		if confirming:
+		if promoted:
 			stage = 'confirmed'
 			batch(first, confirm)
 
