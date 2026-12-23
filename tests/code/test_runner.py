@@ -627,6 +627,41 @@ def task_checks(suite, base):
 		and 'stopping at the first that fails' in text, text[-700:])
 
 
+def cold_command_change(suite, base):
+	search = make_search(os.path.join(base, 'cold-command'))
+
+	def set_probe(code):
+		call([AUTOOPT, 'config', search, '--set',
+			'checks.first_call=python3 -c {} {{src}}'.format(shlex.quote(code)),
+			'--reason', 'test'])
+
+	set_probe('print(0.01)')
+	call([RUNNER, autoopt.iteration_dir(search, 0)])
+	first = add(search, 1, 0.60)
+	suite.equal('the same cold command shows the parent time',
+		first['check']['cold']['parent_seconds'], 0.01)
+
+	directory = autoopt.iteration_dir(search, 1)
+	cache = os.path.join(directory, 'check', 'cold', 'cold-*')
+	before = sorted(glob.glob(cache))
+	call([RUNNER, directory])
+	suite.equal('an unchanged cold command reuses the existing measurement',
+		sorted(glob.glob(cache)), before)
+
+	set_probe('print(0.02)')
+	call([RUNNER, directory])
+	cold = autoopt.load_result(search, 1)['check']['cold']
+	suite.equal('a new cold command replaces the time and omits the old parent',
+		(cold['seconds'], cold['parent_seconds']), (0.02, None))
+
+	set_probe('raise SystemExit(7)')
+	call([RUNNER, directory])
+	result = autoopt.load_result(search, 1)
+	suite.equal('a changed cold command can stop the iteration before any runs',
+		(result['status'], result.get('failed_check'), result['n_runs']),
+		('error', 'cold', 0))
+
+
 def auto_promotion(suite, base):
 	"""The runner's keep verdict and promotion, and two winners racing for
 	the root."""
@@ -1927,6 +1962,14 @@ def process_groups(suite, base):
 		time.time() - started < 30, time.time() - started)
 	suite.equal('and nothing it started is left running', survivors(pids), [])
 
+	call([AUTOOPT, 'config', search, '--set',
+		'checks.first_call=python3 -c "import time; time.sleep(2); print(2)" {src}',
+		'--reason', 'test'])
+	cold = add(search, 2, 0.60)
+	suite.equal('a first call past --timeout stops the iteration before runs',
+		(cold['status'], cold.get('failed_check'), cold['n_runs']),
+		('error', 'cold', 0))
+
 	# Ctrl-C reaches the runner's process group, and the runs are in groups
 	# of their own, so the runner has to pass it on.
 	open(pids, 'w').close()
@@ -2296,6 +2339,25 @@ def off_root_promote(suite, base):
 	suite.check('promote refuses an iteration that does not descend from the '
 		'root and says to fork from the current root',
 		'Fork from the current root' in out, out[-300:])
+
+
+def changed_branch_promote(suite, base):
+	search = make_search(os.path.join(base, 'changed-branch'), staged=False,
+		runs=3)
+	add(search, 1, 0.60)
+	directory = autoopt.iteration_dir(search, 1)
+	bench(directory, 0.60, gate=2.0)
+	git('-C', directory, 'add', 'bench.py')
+	git('-C', directory, '-c', 'user.name=t', '-c', 'user.email=t@t',
+		'commit', '-qm', 'Change benchmarked code after measuring')
+
+	out = call([AUTOOPT, 'promote', search, '--id', '1'], expect=(0, 1))
+	suite.check('promote refuses a branch changed after measurement',
+		'after the measurement' in out and autoopt.load_state(search)[
+			'root'] == 0, out[-300:])
+	call([RUNNER, directory])
+	suite.equal('measuring the new commit finds the gate violation',
+		autoopt.load_result(search, 1)['status'], 'gate-failed')
 
 
 def suite_squashed(suite, base):
@@ -2903,6 +2965,20 @@ def setup_tools(suite, base):
 			'.git')) for name in ('same', 'reorder', 'lossy')), out)
 	with open(os.path.join(folder, 'lossy', 'calc.py'), 'w') as handle:
 		handle.write('def result():\n\treturn [1, 2, 4]\n')
+
+	threshold = [AUTOOPT, 'config', search, '--reason', 'test', '--set']
+	call(threshold + ['gates.identical.threshold=2'])
+	rejected = subprocess.run([sys.executable, AUTOOPT, 'prove', search],
+		capture_output=True, text=True)
+	detail = rejected.stdout + rejected.stderr
+	suite.check('prove refuses a failing A0 gate and reports its value',
+		rejected.returncode == 1 and 'A0 failed the gate proof' in detail
+		and 'identical 1 FAIL' in detail, detail)
+	suite.check('a failing A0 gate stops before either copy runs',
+		not any(os.path.exists(os.path.join(folder, 'out-' + name))
+			for name in ('same', 'lossy')), detail)
+	call(threshold + ['gates.identical.threshold=1'])
+
 	# A folder the benchmark writes in the scratch reference, not a copy.
 	os.makedirs(os.path.join(folder, 'gates'))
 	with open(os.path.join(staging, 'time_one.py'), 'w') as handle:
@@ -2913,6 +2989,19 @@ def setup_tools(suite, base):
 	call([AUTOOPT, 'config', search, '--set', 'checks.time=python3 {} '
 		'{{src}}'.format(os.path.join(staging, 'time_one.py')), '--reason',
 		'test'])
+
+	compare = 'python3 {} {{src}} {{reference}}'.format(os.path.join(
+		staging, 'compare.py'))
+	for code in (1, 2):
+		broken = ('if [ "$AUTOOPT_WRITE_REFERENCE" = 1 ]; then {}; '
+			'else echo broken-comparison; exit {}; fi').format(compare, code)
+		done = subprocess.run([sys.executable, AUTOOPT, 'prove', search,
+			'lossy', '--compare', broken], capture_output=True, text=True)
+		suite.check('prove stops before the fault when A0 compare exits {}'
+			.format(code), done.returncode == 1 and 'A0 does not pass' in
+			done.stderr and 'broken-comparison' in done.stderr and not
+			os.path.exists(os.path.join(folder, 'out-lossy')), done.stdout
+			+ done.stderr)
 
 	out = call([AUTOOPT, 'prove', search, '--compare', 'python3 {} {{src}} '
 		'{{reference}}'.format(os.path.join(staging, 'compare.py'))],
@@ -4409,10 +4498,28 @@ def main(argv=None):
 		suite.check('and its re-run does not announce it again',
 			'NEW FRONTIER' not in out, out[-300:])
 
+		print('\nresuming after a benchmark failed after writing metrics')
+		directory = autoopt.iteration_dir(search, 8)
+		call([AUTOOPT, 'new', search, '--id', '8', '--title', 'iteration 8',
+			'--category', 'MISC'])
+		bench(directory, 0.95)
+		with open(os.path.join(directory, 'bench.py'), 'a') as handle:
+			handle.write('\nif args.seed == 1:\n\traise SystemExit(7)\n')
+		call([RUNNER, directory], expect=(2,))
+		out = call([RUNNER, directory])
+		result = autoopt.load_result(search, 8)
+		suite.equal('retry records the failure again', result['status'], 'error')
+		suite.equal('retry reports the failing seed and exit code',
+			[(failure['seed'], failure['error']) for failure in result['failures']],
+			[(1, 'exit code 7')])
+		suite.check('retry reuses the successful seed only',
+			'seed 0: already done' in out and 'seed 1: already done' not in out,
+			out)
+
 		# Leave the files interrupted serial and parallel runners would
 		# have saved. Both candidates are now below the frontier.
-		add(search, 8, 0.70, stage='confirm')
-		for identifier, missing in ((1, (4, 5)), (8, (3, 5))):
+		add(search, 9, 0.70, stage='confirm')
+		for identifier, missing in ((1, (4, 5)), (9, (3, 5))):
 			directory = autoopt.iteration_dir(search, identifier)
 			saved = os.path.join(base, 'saved-{}'.format(identifier))
 			os.mkdir(saved)
@@ -4805,6 +4912,7 @@ def main(argv=None):
 
 		print('\ntask checks')
 		task_checks(suite, base)
+		cold_command_change(suite, base)
 
 		print('\nautomatic promotion')
 		auto_promotion(suite, base)
@@ -4868,6 +4976,7 @@ def main(argv=None):
 
 		print('\npromoting off the root')
 		off_root_promote(suite, base)
+		changed_branch_promote(suite, base)
 
 		print('\nthe unit-test suite is one commit')
 		suite_squashed(suite, base)
