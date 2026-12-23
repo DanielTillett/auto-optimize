@@ -32,6 +32,7 @@ import os
 import sys
 import glob
 import json
+import math
 import re
 import time
 import fcntl
@@ -88,6 +89,13 @@ OPS = {
 	'>': lambda value, threshold, tol: value > threshold - (tol or 0.0),
 	'==': lambda value, threshold, tol: abs(value - threshold) <= (tol or 0.0),
 }
+
+
+def finite_number(value):
+	"""An int or float that is neither a bool nor NaN/Infinity."""
+
+	return (not isinstance(value, bool) and isinstance(value, (int, float))
+		and math.isfinite(value))
 
 
 def cache_dir(iteration, commit):
@@ -844,8 +852,13 @@ def check_config(config):
 		if gate.get('op') not in OPS:
 			fail('gate {} needs "op" in {}'.format(gate.get('name'),
 				sorted(OPS)))
-		if not isinstance(gate.get('threshold'), (int, float)):
-			fail('gate {} needs a numeric "threshold"'.format(gate['name']))
+		if not finite_number(gate.get('threshold')):
+			fail('gate {} needs a finite numeric "threshold"'.format(
+				gate['name']))
+		tol = gate.get('tol')
+		if tol is not None and not finite_number(tol):
+			fail('gate {} "tol" is {!r}; a finite number or null'.format(
+				gate['name'], tol))
 
 	for observer in config.get('observers', []):
 		if not observer.get('name'):

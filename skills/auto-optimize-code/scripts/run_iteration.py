@@ -119,11 +119,16 @@ def load_metrics(run_dir, config):
 	if not isinstance(metrics, dict):
 		return None, 'metrics.json is not an object'
 
+	for name in ('gates', 'observers'):
+		field = metrics.get(name)
+		if field is not None and not isinstance(field, dict):
+			return None, 'metrics.json "{}" is not an object'.format(name)
+
 	value = metrics.get('objective')
 
-	if not isinstance(value, (int, float)) or value != value:
-		return None, 'metrics.json has no numeric "objective" (got {!r})'.format(
-			value)
+	if not autoopt.finite_number(value):
+		return None, 'metrics.json has no finite numeric "objective" (got ' \
+			'{!r})'.format(value)
 
 	record = {'objective': float(value), 'gates': {}, 'observers': {}}
 
@@ -131,9 +136,9 @@ def load_metrics(run_dir, config):
 		found = (metrics.get('gates') or {}).get(gate['name'],
 			metrics.get(gate['name']))
 
-		if not isinstance(found, (int, float)) or found != found:
-			return None, 'metrics.json has no numeric value for the gate ' \
-				'"{}"'.format(gate['name'])
+		if not autoopt.finite_number(found):
+			return None, 'metrics.json has no finite numeric value for the ' \
+				'gate "{}" (got {!r})'.format(gate['name'], found)
 
 		record['gates'][gate['name']] = float(found)
 
@@ -142,7 +147,7 @@ def load_metrics(run_dir, config):
 			metrics.get(observer['name']))
 
 		record['observers'][observer['name']] = (float(found)
-			if isinstance(found, (int, float)) and found == found else None)
+			if autoopt.finite_number(found) else None)
 
 	record['note'] = metrics.get('note') or ''
 

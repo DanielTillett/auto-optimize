@@ -241,13 +241,16 @@ between the benchmark and the scripts.
 }
 ```
 
-- `objective` is required and must be a finite number.
+- `objective` is required and must be a finite number: not a boolean, NaN or
+  Infinity. A gate value is held to the same rule.
 - **Every configured gate must appear.** A run that does not measure a gate
-  fails: `metrics.json has no numeric value for the gate "n_mismatch_vs_base"`. Fix
-  the benchmark, then `--rerun`.
-- A missing observer is recorded as null and does not fail the run.
+  fails: `metrics.json has no finite numeric value for the gate
+  "n_mismatch_vs_base"`. Fix the benchmark, then `--rerun`.
+- A missing observer is recorded as null, as is a non-finite or boolean one,
+  and does not fail the run.
 - A flat key (`{"n_mismatch_vs_base": 0}` at the top level) is accepted as a
-  fallback; nest under `gates` and `observers`.
+  fallback; nest under `gates` and `observers`. Each of the two, when present
+  and not null, must be an object, or the run fails.
 
 ## result.json — what the runner writes
 

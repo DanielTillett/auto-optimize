@@ -99,9 +99,9 @@ def _round(value, digits=5):
 	"""
 
 	if isinstance(value, float):
-		if value != value:
+		if not math.isfinite(value):
 			return None
-		if value in (float('inf'), float('-inf')) or value == 0:
+		if value == 0:
 			return value
 
 		magnitude = math.floor(math.log10(abs(value)))
