@@ -6890,6 +6890,14 @@ def resume_lines(root, config, state):
 		verdicts.append('  {} ({}): {}'.format(name, meta.get('title') or '',
 			verdict))
 
+	for identifier in sorted(pending_briefs(root)):
+		creation = read_json(os.path.join(root, 'briefs', '{}.json'.format(
+			identifier))) or {}
+		verdicts.append('  {} ({}): briefed, not started: unless its subagent '
+			'is still alive, spawn a new one with the prompt `autoopt.py brief '
+			'<work> --prompt {}` prints'.format(label(root, identifier),
+				creation.get('title') or '', identifier))
+
 	lines += ['', '## Unfinished iterations', '']
 	lines += verdicts or ['  none']
 

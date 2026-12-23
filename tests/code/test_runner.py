@@ -4287,6 +4287,13 @@ def orchestrator_phases(suite, base):
 	suite.check('once the phase is closed, brief --next briefs again',
 		os.path.exists(os.path.join(search, 'briefs', '4.md'))
 		and 'orchestrator subagent: phase' not in out, out[-600:])
+	out = call([AUTOOPT, 'status', search, '--resume'])
+	suite.check('status --resume names a brief no subagent has started',
+		'): briefed, not started' in out and '--prompt 4`' in out, out[-1500:])
+	call([AUTOOPT, 'new', search, '--brief', '4'])
+	out = call([AUTOOPT, 'status', search, '--resume'])
+	suite.check('and not once its iteration exists', 'briefed, not started'
+		not in out, out[-1500:])
 
 
 def tree_reference(suite, base):
