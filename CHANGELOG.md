@@ -28,6 +28,13 @@ checker is registered only after a new `prove --id`, and the compare runs again
 - The optimization PR's tables take the paired timing from `final.json` when
   it is the shipped winner's, so a winner promoted after `end` has its timing
   in the PR instead of none (#31). Thanks @rpinho!
+- `end` refuses a winner that shipping would refuse, before it writes or
+  deletes anything, and shipping also requires a compare that passed on the
+  current inputs. A search that has already ended may need one
+  `autoopt.py check --id <winner>` before it ships (#44).
+- `promote` checks the gates before the tests and the compare, so one plain
+  re-run answers all three after a gate changes, and promoting the current root
+  again changes nothing whatever the settings (#44).
 
 ### Running iterations
 
@@ -55,6 +62,13 @@ checker is registered only after a new `prove --id`, and the compare runs again
 - The worst value reported for a `<` or `>` gate is the one closest to failing.
   It was the one furthest from it; whether the gate passed was right (#15).
   Thanks @rpinho!
+- Lowering `runs_per_iteration` in a staged search no longer confirms an
+  iteration that was screened out; `result.json` keeps the screening depth as
+  `screen_runs` (#44).
+- A first-call check that failed is measured again on the next run, so raising
+  `timeout_seconds` takes effect (#44).
+- A compare that writes under `checks/` is refused with the reason. Each write
+  made every stored compare out of date (#44).
 
 ### Proofs and setup
 
