@@ -7023,14 +7023,18 @@ def validate(args):
 			round_number), label(root, identifier)))
 	print('  ' + command)
 
+	# Only a payload this run writes describes its result: a validator that
+	# crashes must not be recorded with an earlier run's.
+	emitted = os.path.join(out, 'validation.json')
+
+	if os.path.lexists(emitted):
+		os.remove(emitted)
+
 	started = time.time()
 	code, _ = run_shell(command, directory)
 	seconds = time.time() - started
 
-	payload, emitted = {}, os.path.join(out, 'validation.json')
-
-	if os.path.exists(emitted):
-		payload = read_json(emitted)
+	payload = read_json(emitted) if os.path.exists(emitted) else {}
 
 	record = {
 		'round': round_number,

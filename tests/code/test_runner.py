@@ -4850,6 +4850,26 @@ def main(argv=None):
 		out = call([AUTOOPT, 'validate', ext, '--out', mine], expect=(1,))
 		suite.check('--out without --id refuses', '--id' in out, out)
 
+		# Retrying a validation must report this run's output, even if the
+		# validator fails before writing anything to the same directory.
+		with open(check, 'w') as handle:
+			handle.write('import sys\nsys.exit(7)\n')
+
+		call([AUTOOPT, 'validate', ext, '--round', '1', '--id', '0'],
+			expect=(0,))
+		retry = autoopt.load_validation(ext, 1)
+		suite.equal('the retry records the new iteration and exit code',
+			(retry['iteration'], retry['exit_code']), (0, 7))
+		suite.equal('the failed retry does not reuse the old verdict or data',
+			(retry['ok'], retry['measures'], retry['note']), (False, {}, ''))
+
+		call([AUTOOPT, 'validate', ext, '--id', '2', '--out', mine],
+			expect=(0,))
+		with open(os.path.join(mine, 'record.json')) as handle:
+			retry = json.load(handle)
+		suite.equal('a failed retry with --out also uses only new results',
+			(retry['exit_code'], retry['ok'], retry['measures']), (7, False, {}))
+
 		print('\npredictions')
 		pred = make_search(os.path.join(base, 'predict'))
 		call([AUTOOPT, 'new', pred, '--id', '1', '--title', 'guess',
