@@ -5924,7 +5924,7 @@ def profile_root(root, config, identifier):
 			else 'no measured commit'
 
 	folder = os.path.join(iteration_dir(root, identifier), 'profile')
-	tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
+	tree = export_tree(root, commit, build_tree_path(folder, commit, config))
 	problem = build_code(config, tree)
 
 	if problem:
@@ -8126,6 +8126,16 @@ def current_tree(checkout):
 			os.remove(private)
 
 
+def build_tree_path(folder, revision, config):
+	"""Keep exported files and build results with the command that built them."""
+
+	command = (config.get('checks') or {}).get('build')
+	if command:
+		folder = os.path.join(folder, hashlib.sha256(command.encode())
+			.hexdigest()[:12])
+	return os.path.join(folder, revision[:12])
+
+
 def build_code(config, target):
 	"""Build an exported tree in place with `checks.build`, once: its log is
 	`<target>.build.log`, ending `exit <code>`. Returns None when it built
@@ -8165,7 +8175,7 @@ def checker_trees(root, config, identifier, measured=False):
 	"""`(parent, child)`: the two trees a checker of iteration `identifier`
 	runs on. In a search with `checks.build`, exported copies of the
 	parent's commit and this iteration's current edit (with `measured`, the
-	commit the runner measured), built with it, under `probe/trees/<tree>/`
+	commit the runner measured), built with it, under `probe/trees/`
 	(once per tree); otherwise the two worktrees."""
 
 	meta = load_meta(root, identifier) or {}
@@ -8184,7 +8194,7 @@ def checker_trees(root, config, identifier, measured=False):
 
 	for treeish in (git('-C', checkout, 'rev-parse', 'autoopt/{}^{{tree}}'
 			.format(parent)).strip(), child):
-		target = os.path.join(folder, treeish[:12])
+		target = build_tree_path(folder, treeish, config)
 		if not os.path.isdir(target):
 			export_code(checkout, treeish, target)
 		problem = build_code(config, target)

@@ -3747,9 +3747,21 @@ def variants_and_proofs(suite, base):
 	suite.check('checkers lists the library, marking one that guards a file '
 		'the edit changes', re.search(r'core-A1 +guards bench\.py; .*TOUCHED',
 			out) and 'A2 changes: bench.py' in out, out)
-	out = call([AUTOOPT, 'checkers', search, '--id', '2', '--touched'],
-		expect=(0,))
+	check = [AUTOOPT, 'checkers', search, '--id', '2', '--touched']
+	out = call(check, expect=(0,))
 	suite.check('--touched runs it on the parent and the edit, built',
+		re.search(r'core-A1 +pass in ', out), out)
+	call([AUTOOPT, 'config', search, '--set', 'checks.build=exit 7 # {src}',
+		'--reason', 'test'])
+	done = subprocess.run([sys.executable] + check, capture_output=True,
+		text=True)
+	suite.check('a changed build command must succeed before checking',
+		done.returncode == 1 and 'the build exits 7' in done.stderr
+		and 'core-A1' not in done.stdout, done.stdout + done.stderr)
+	call([AUTOOPT, 'config', search, '--set', 'checks.build=test ! -e '
+		'{src}/BUILT && touch {src}/BUILT', '--reason', 'test'])
+	out = call(check, expect=(0,))
+	suite.check('a new build starts with clean checker trees',
 		re.search(r'core-A1 +pass in ', out), out)
 	with open(os.path.join(second, 'bench.py')) as handle:
 		text = handle.read()
@@ -3811,12 +3823,27 @@ def profiling(suite, base):
 	call([AUTOOPT, 'config', search, '--set', 'checks.profile=python3 {} '
 		'{{src}} {{out}}'.format(script), '--reason', 'test'])
 
-	out = call([AUTOOPT, 'profile', search, '--id', '0'])
+	call([AUTOOPT, 'config', search, '--set', 'checks.build=touch {src}/BUILT',
+		'--reason', 'test'])
+	profile = [AUTOOPT, 'profile', search, '--id', '0']
+	out = call(profile)
 	text = open(os.path.join(autoopt.iteration_dir(search, 0),
 		'profile.txt')).read()
 	suite.check('profile writes A0\'s profile.txt from its committed tree',
 		text.startswith('# Profile of A0 (commit ') and '40.0%  bench.py:draw '
 		'(0.5)' in text and 'profile: ' in out, text + out)
+	call([AUTOOPT, 'config', search, '--set', 'checks.build=exit 7 # {src}',
+		'--reason', 'test'])
+	done = subprocess.run([sys.executable] + profile, capture_output=True,
+		text=True)
+	suite.check('profile reports a failed replacement build',
+		done.returncode == 1 and 'the build exits 7' in done.stderr,
+		done.stdout + done.stderr)
+	call([AUTOOPT, 'config', search, '--set', 'checks.build=test ! -e '
+		'{src}/BUILT && touch {src}/BUILT', '--reason', 'test'])
+	out = call(profile)
+	suite.check('a new build starts with a clean profile tree',
+		'profile: ' in out, out)
 
 	promoted = add(search, 1, 0.7)
 	report = open(os.path.join(autoopt.iteration_dir(search, 1),
