@@ -2480,6 +2480,105 @@ def changed_branch_promote(suite, base):
 		autoopt.load_result(search, 1)['status'], 'gate-failed')
 
 
+def changed_settings(suite, base):
+	"""What `promote`, `end`, shipping and a plain re-run do with a record
+	whose gates, compare, tests, run count or time limit changed since."""
+
+	def configure(search, setting):
+		call([AUTOOPT, 'config', search, '--set', setting, '--reason', 'test'])
+
+	search = make_search(os.path.join(base, 'changed-settings'), staged=False,
+		runs=1, tests='python3 -c "pass"')
+	folder = os.path.join(search, 'checks')
+	os.makedirs(folder, exist_ok=True)
+	compare = os.path.join(folder, 'compare.py')
+	with open(compare, 'w') as handle:
+		handle.write('import os, sys\n'
+			'if os.environ.get("AUTOOPT_WRITE_REFERENCE") == "1":\n'
+			'\topen(os.path.join(sys.argv[2], "out.txt"), "w").close()\n')
+	configure(search, 'checks.compare=python3 {} {{src}} {{reference}}'.format(
+		compare))
+	add(search, 1, 0.80, gate=0.9)
+	call([AUTOOPT, 'promote', search, '--id', '1'])
+	add(search, 2, 0.90, gate=0.9)
+	for identifier in (1, 2):
+		with open(os.path.join(autoopt.iteration_dir(search, identifier),
+				'README.md'), 'w') as handle:
+			handle.write('# done\n')
+
+	configure(search, 'tests.timeout_seconds=100')
+	suite.check('promoting the current root changes nothing, whatever the '
+		'settings', 'already the root' in call([AUTOOPT, 'promote', search,
+			'--id', '1']))
+
+	with open(compare, 'a') as handle:
+		handle.write('# changed\n')
+	config = autoopt.load_config(search)
+	suite.check('an iteration whose compare is stale is not shipped',
+		'no passing check for the current comparison' in (
+			autoopt.measured_problem(search, config, 1) or ''))
+	call([AUTOOPT, 'check', search, '--id', '1'])
+	suite.equal('and is once `check --id` passes',
+		autoopt.measured_problem(search, config, 1), None)
+
+	configure(search, 'gates.cost.threshold=0.8')
+	out = call([AUTOOPT, 'promote', search, '--id', '2'], expect=(1,))
+	suite.check('promote names a changed gate before the tests and the compare '
+		'that re-judging runs', 'current numeric gate' in out, out[-300:])
+	out = call([AUTOOPT, 'end', search, '--id', '1', '--reason', 'user'],
+		expect=(1,))
+	suite.check('end refuses a winner that fails the current gate, and writes '
+		'nothing', 'current numeric gate' in out
+		and autoopt.load_ended(search) is None, out[-300:])
+
+	# One re-judging run answers every refusal.
+	configure(search, 'gates.cost.threshold=0.95')
+	call([RUNNER, autoopt.iteration_dir(search, 2)])
+	call([AUTOOPT, 'promote', search, '--id', '2'])
+	suite.equal('one plain re-run makes a changed gate, test setting and '
+		'compare current', autoopt.load_state(search)['root'], 2)
+
+	# A compare that writes beside itself can never be current.
+	with open(compare, 'a') as handle:
+		handle.write('import time\nopen(os.path.join({!r}, "last.txt"), "w")'
+			'.write(str(time.time()))\n'.format(folder))
+	out = call([AUTOOPT, 'check', search, '--id', '2'], expect=(1,))
+	suite.check('a compare that writes under checks/ is refused by name',
+		'must write nothing under checks/' in out, out[-300:])
+	with open(compare) as handle:
+		source = handle.read()
+	with open(compare, 'w') as handle:
+		handle.write(source.replace('import time\n',
+			'if sys.argv[1].count("iterations/2/"):\n\timport time\n\t'))
+	out = call([AUTOOPT, 'check', search, '--id', '2'], expect=(1,))
+	suite.check('also when it writes only for an iteration', 'compare error'
+		in out and 'must write nothing under checks/' in out, out[-300:])
+
+	# A lower screening count is no decision to confirm.
+	search = make_search(os.path.join(base, 'lower-screen'), runs=5,
+		confirm_runs=8)
+	add(search, 1, 0.40)
+	configure(search, 'runs_per_iteration=3')
+	for again in ('', ', nor on a second re-run'):
+		call([RUNNER, autoopt.iteration_dir(search, 1)])
+		result = autoopt.load_result(search, 1)
+		suite.equal('a screened-out iteration is not confirmed when the '
+			'screening count is lowered' + again, (result['stage'],
+				result['n_runs']), ('screen', 5))
+
+	search = make_search(os.path.join(base, 'cold-timeout'), staged=False,
+		runs=1)
+	configure(search, 'timeout_seconds=1')
+	configure(search, 'checks.first_call=python3 -c "import time; '
+		'time.sleep(2); print(2)" {src}')
+	suite.equal('a cold first call past the time limit stops the iteration',
+		add(search, 1, 0.60)['status'], 'error')
+	configure(search, 'timeout_seconds=60')
+	call([RUNNER, autoopt.iteration_dir(search, 1)])
+	suite.equal('and is timed again on the next run',
+		autoopt.load_result(search, 1)['status'], 'ok')
+
+
 def suite_squashed(suite, base):
 	"""`init --repo` on the unit-test suite's branch wants it as one commit."""
 
@@ -5270,6 +5369,9 @@ def main(argv=None):
 		print('\npromoting off the root')
 		off_root_promote(suite, base)
 		changed_branch_promote(suite, base)
+
+		print('\nsettings changed after a measurement')
+		changed_settings(suite, base)
 
 		print('\nthe unit-test suite is one commit')
 		suite_squashed(suite, base)

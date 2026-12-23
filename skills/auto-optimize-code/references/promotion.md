@@ -44,12 +44,18 @@ and promote by hand on that rule
 python3 $AO/autoopt.py promote $WORK --id A7
 ```
 
-- `promote` refuses anything not `ok`; a same-code control; with a `{selected}` test command, one whose last test
-  pass was a subset (it prints the `run_iteration.py <dir> --full-tests`
-  command that fixes it); an iteration that does not descend from the current
-  root, whose promotion would drop the root's change; and, when the search has
-  checks, one with no passing compare, such as an iteration measured before
-  the checks existed (`autoopt.py check $WORK --id A7` runs it by hand).
+- `promote` refuses anything not `ok`; a same-code control; one whose branch
+  moved past the measured commit, or whose stored runs do not meet the gates
+  as they are now (`run_iteration.py <dir>` measures or re-judges it); one
+  with no full unit-test pass under the current test settings, because the
+  last pass was a subset or the settings changed since (it prints the
+  `run_iteration.py <dir> --full-tests` command that fixes it); when the
+  search has checks, one with no passing compare on the current inputs, such
+  as an iteration measured before the checks existed or before a gate or a
+  file under `checks/` changed (`autoopt.py check $WORK --id A7` runs it by
+  hand); and an iteration that does not descend from the current root, whose
+  promotion would drop the root's change. `end` and shipping check
+  the winner's status, branch, gates and compare the same way.
   Promoting the current root again changes nothing.
 - **The keep rule compares an iteration with the root it forked from**, its
   parent. A `NEW FRONTIER` inside the noise band is not a promotion.

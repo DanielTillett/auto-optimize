@@ -442,7 +442,8 @@ compare command, a file under `checks/` or the accepted harness files change,
 so an edited check is in force before the next iteration's compare;
 `autoopt.py check $WORK --reference` does the same by hand. Each cache is
 proven as it is written: A0 compared against its own outputs must pass, or
-the runner refuses to start.
+the runner refuses to start. The compare writes nothing under `checks/`: a
+file that changes there makes every compare stale.
 
 A package with compiled extensions is built inside each tree first, as the
 harness builds the worktree (`references/repo-mode.md`, *Setting it up*).

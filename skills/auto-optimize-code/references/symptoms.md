@@ -13,14 +13,15 @@
 | `refusing to start step 2` or `refusing to start the idea miner: the interview is not written down`; `step 2 is still with the setup subagent`; `step 2 is already with a setup subagent`; `no setup is open`; `setup (step 2): waiting for the user`; `first iteration: waiting for …` | `references/step0-interview.md`, *Handing off step 2*; for a question waiting, `references/main-session.md` |
 | `step 2 is not finished` | `references/step2-baseline.md`, *Closing step 2* |
 | `has no passing check`; a `check:` line reading `compare differ` or `error`; `failed_check` | `references/subagent.md`, *Checks beyond the runner* |
-| `compare could not cache A0's outputs`, `wrote nothing into`, `does not pass A0 against its own cached outputs` | `references/step2-baseline.md`, *Write the checks* |
+| `compare could not cache A0's outputs`, `wrote nothing into`, `must write nothing under checks/`, `does not pass A0 against its own cached outputs` | `references/step2-baseline.md`, *Write the checks* |
 | `refusing to fork an iteration` / `refusing to run A0: step 0 is not finished` | `references/step0-interview.md`, *Writing it down*; for `Gate proof` and `Width measured`, `references/step2-baseline.md`, *In this order* |
 | A question for the user while iterations are in flight; the search stops while the user is away | `references/step3-rounds.md`, *Questions while the search runs* |
 | `parent … is gate-failed` | `references/step3-rounds.md`, *Ids, parents and briefs* |
 | `brief` refuses: `is taken`, `` this search uses GPUs and records no `gpu_command`: pass --gpus `` | `references/writing-briefs.md` |
+| `finish` refuses: `the proof does not match this checker` | run `prove --id` again (`references/subagent.md`, *Checks beyond the runner*) |
 | `finish` or `readme` refuses: `placeholder`, `lacks`, `no …notes.md`, `a checker must pass`, `(corrects: …)" matches` | `references/subagent.md`, *Before you stop* |
 | `status` shows `STALLED`, `no README:` or `summary overdue`; `summary` says `no settled iteration … carries round N` | `references/step3-rounds.md`, *A subagent that goes quiet*; *The round summary* |
-| `promote` refuses: `is gate-failed`, `does not descend from the root`, `passed only the unit tests for the modules it changed` | `references/promotion.md`, *Promotion follows the keep rule* |
+| `promote` refuses: `is gate-failed`, `does not descend from the root`, `no full unit-test pass for the current test settings`; `no passing record for the current numeric gate`, `something was committed after the measurement` (`end` too) | `references/promotion.md`, *Promotion follows the keep rule* |
 | The frontier moved tenfold and the keep rule's margin cannot be met, or the timed call fell below 10 ms | `references/step3-rounds.md`, *When the objective moves by an order of magnitude* |
 | `validate` refuses: `has not been approved` | `references/external-validation.md` |
 | `iteration N has no result.json`, `has no meta.json` / an iteration never finished | `references/subagent.md`, *When a run fails* |
@@ -44,7 +45,7 @@
 | A change passes every run here but breaks the package | `references/subagent.md`, *Off-benchmark callers of the code you are changing* |
 | `has uncommitted changes to tracked files`, `detached HEAD` at `init --repo` | `references/repo-mode.md`, *Setting it up* |
 | Every iteration matches the baseline to the last digit | `references/repo-mode.md`, *Import from the worktree, never the installed package* |
-| `unit tests: FAIL`; a `tests` column reading `FAIL` or `pass sub`; `promote` refuses `passed only the unit tests for the modules it changed` | `references/repo-mode.md`, *The unit-test gate* |
+| `unit tests: FAIL`; a `tests` column reading `FAIL` or `pass sub`; `promote` refuses `no full unit-test pass for the current test settings` | `references/repo-mode.md`, *The unit-test gate* |
 | `fatal: … already registered worktree`, `a branch named autoopt/N already exists` | `references/repo-mode.md`, *Common errors* |
 | `init` refuses `commits ahead of its base: the unit-test suite is one commit` | `references/step1-unit-tests.md`, *Where it lives*, step 2 |
 | A unit test that passes here and fails in the repository's CI (`--runxfail`, macOS, another Python, an older Cython) | `references/step1-unit-tests.md` |

@@ -990,8 +990,14 @@ def main(argv=None):
 	# looks past gaps: a parallel run may have finished a later seed
 	# before it was interrupted. Saved confirmation seeds show that the
 	# decision was already made, even if the frontier has since moved.
+	# A seed within the deepest screening of this commit is no confirmation
+	# seed, even when `runs_per_iteration` has been lowered since.
 	already = 0
 	confirmation_started = False
+	screen_runs = 0 if args.stage == 'confirm' else screen
+
+	if not args.rerun and earlier.get('commit') == meta['commit']:
+		screen_runs = max(screen_runs, earlier.get('screen_runs') or 0)
 
 	if not args.rerun:
 		for index in range(confirm):
@@ -1005,7 +1011,7 @@ def main(argv=None):
 
 			if index == already:
 				already += 1
-			if index >= screen:
+			if index >= max(screen, screen_runs):
 				confirmation_started = True
 
 	# Only when a run could actually happen. Re-aggregating an iteration
@@ -1297,6 +1303,8 @@ def main(argv=None):
 
 	result = aggregate(root, config, meta, records, failures, stage,
 		frontier_value, band, tests)
+	if config['staged'] and screen_runs:
+		result['screen_runs'] = screen_runs
 	if config.get('workers'):
 		result['workers'] = workers_seen(iteration, records, config['workers'])
 
