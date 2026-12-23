@@ -14,7 +14,8 @@ skill this package ships.
 Claude Code reads user skills from ~/.claude/skills/ ($CLAUDE_CONFIG_DIR/skills
 when that is set) and project skills from <project>/.claude/skills/. Use
 --host codex after a command to select ~/.agents/skills or the project’s
-.agents/skills. Only the install command writes an installed skill.
+.agents/skills, or --host gemini for ~/.gemini/config/skills or the project’s
+.gemini/skills. Only the install command writes an installed skill.
 
 Python 3.9 or later. Native macOS searches require psutil.
 """
@@ -142,13 +143,26 @@ def config_dir():
 		os.path.expanduser('~'), '.claude')
 
 
+def gemini_config_dir():
+	"""~/.gemini/config, or $GEMINI_CONFIG_DIR when set."""
+
+	return os.environ.get('GEMINI_CONFIG_DIR') or os.path.join(
+		os.path.expanduser('~'), '.gemini', 'config')
+
+
 def skill_root(host):
-	return '.agents' if host == 'codex' else '.claude'
+	if host == 'codex':
+		return '.agents'
+	if host == 'gemini':
+		return '.gemini'
+	return '.claude'
 
 
 def user_skills_dir(host='claude'):
 	if host == 'codex':
 		return os.path.expanduser('~/.agents/skills')
+	if host == 'gemini':
+		return os.path.join(gemini_config_dir(), 'skills')
 	return os.path.join(config_dir(), 'skills')
 
 
@@ -368,6 +382,9 @@ def installations(start=None, host='claude'):
 		places.extend([('user', user), ('legacy user', os.path.abspath(
 			os.path.join(os.environ.get('CODEX_HOME') or
 				os.path.expanduser('~/.codex'), 'skills')))])
+	elif host == 'gemini':
+		places.extend([('user', user), ('user', os.path.abspath(
+			os.path.expanduser('~/.gemini/skills')))])
 	else:
 		places.insert(0, ('user', user))
 
@@ -568,8 +585,13 @@ def doctor(args):
 			if code != 0:
 				missing.append(package)
 
-	client = shutil.which(args.host)
-	report(bool(client), '`{}`: {}'.format(args.host, client or
+	if args.host == 'gemini':
+		client = shutil.which('gemini') or shutil.which('agy')
+		label = 'gemini`/`agy'
+	else:
+		client = shutil.which(args.host)
+		label = args.host
+	report(bool(client), '`{}`: {}'.format(label, client or
 		'not on PATH'), required=False)
 
 	found = installations(host=args.host)
@@ -648,7 +670,7 @@ def parser():
 
 
 	for command in (one, two, three, four, five):
-		command.add_argument('--host', choices=('claude', 'codex'),
+		command.add_argument('--host', choices=('claude', 'codex', 'gemini'),
 			default='claude', help='the coding agent (default: claude)')
 
 	return top

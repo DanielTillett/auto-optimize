@@ -371,3 +371,29 @@ def test_codex_install_discovery_and_uninstall(home, monkeypatch, capsys):
 	assert cli.main(['path', '--host', 'codex']) == 0
 	assert capsys.readouterr().out.splitlines()[-1] == str(legacy / 'skills' / name)
 	assert (home / 'config' / 'skills' / name / 'SKILL.md').is_file()
+
+
+def test_gemini_install_discovery_and_uninstall(home, monkeypatch, capsys):
+	gemini_cfg = home / 'gemini-config'
+	monkeypatch.setenv('GEMINI_CONFIG_DIR', str(gemini_cfg))
+	user = gemini_cfg / 'skills'
+	fallback = home / 'home' / '.gemini' / 'skills'
+	project = home / 'project' / '.gemini' / 'skills'
+	name = 'auto-optimize-code'
+
+	assert cli.main(['install', '--host', 'gemini']) == 0
+	assert (user / name / 'SKILL.md').is_file()
+	assert cli.main(['install', '--host', 'gemini', '--project', '--symlink']) == 0
+	assert (project / name).is_symlink()
+	assert cli.main(['install', '--host', 'gemini', '-d', str(fallback)]) == 0
+	assert cli.main(['path', '--host', 'gemini']) == 0
+	assert capsys.readouterr().out.splitlines()[-1] == str(project / name)
+	assert cli.main(['list', '--host', 'gemini']) == 0
+	listing = capsys.readouterr().out
+	assert 'installed more than once for gemini' in listing
+	assert str(fallback / name) in listing
+	assert str(home / 'config' / 'skills') not in listing
+	assert cli.main(['uninstall', '--host', 'gemini', '--project']) == 0
+	assert cli.main(['uninstall', '--host', 'gemini']) == 0
+	assert cli.main(['path', '--host', 'gemini']) == 0
+	assert capsys.readouterr().out.splitlines()[-1] == str(fallback / name)

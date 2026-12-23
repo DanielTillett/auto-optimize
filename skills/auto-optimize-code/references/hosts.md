@@ -5,6 +5,9 @@
 - Codex can dispatch directly with `spawn_agent` and use `wait_agent` or
   worker messaging when the client exposes those tools. Use
   structured user input where available.
+- Gemini (Antigravity / Gemini CLI) can dispatch a brief with `invoke_subagent`
+  (or `delegate_task` in T3 Code) and relay answers with `send_message` when
+  those tools are exposed. Use `ask_question` for structured choices.
 - With any host, dispatch only when allowed by the host and user. Otherwise
   perform setup, idea mining, each iteration, and document drafting directly
   from their generated briefs. For a required answer, ask in chat if needed,

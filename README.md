@@ -50,9 +50,10 @@ also comprehensive documentation of a non-trivial tool.
 
 ## Requirements
 
-- Claude Code or Codex CLI. The main session coordinates the search and can
-  delegate individual briefs where supported. Other Agent Skills hosts can
-  run the same workflow with interactive chat and shell access.
+- Claude Code, Codex CLI, or Gemini (Antigravity / Gemini CLI). The main
+  session coordinates the search and can delegate individual briefs where
+  supported. Other Agent Skills hosts can run the same workflow with
+  interactive chat and shell access.
 - Linux or macOS 15 and later, Python 3.9 or later as `python3`, Git and
   tar. macOS supports native CPU searches on Apple Silicon and Intel and
   requires `psutil` in the Python environment that runs the skill. GPU
