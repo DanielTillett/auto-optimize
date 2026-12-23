@@ -31,9 +31,10 @@ one run calls, with which inputs, is your brief's *What one run does* line. In
 repository mode the benchmark is `harness/`, which no iteration edits, and the
 brief lists its files and functions, which a probe or checker may import: read
 the harness only for what those leave out. When your brief notes a Vera index
-is available, you can query it (`vera -C <indexed-src> search|references`) to
-find callers and invariants before editing `$SRC`. For code compiled by numba,
-read `references/algorithm.md`, *Numba*, first.
+is available, you can query it (`vera -C <indexed-src> search "<query>"` or
+`vera -C <indexed-src> references <symbol>`) to find callers and invariants
+before editing `$SRC` (always verify findings against `$SRC`). For code
+compiled by numba, read `references/algorithm.md`, *Numba*, first.
 
 Change **one thing**. If the idea needs three changes to work at all, it is
 one idea; if it splits into three that each stand alone, it is three

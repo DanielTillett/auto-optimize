@@ -2790,11 +2790,14 @@ def mine(args):
 	lines += ['', '## The code ({}, `{}`)'.format(label(root, reviewed),
 		reviewed_checkout), ''] + code_inventory(
 			reviewed_checkout, profile_files(held))
-	if shutil.which('vera') and os.path.isdir(
-			os.path.join(reviewed_checkout, '.vera')):
-		lines += ['', 'A Vera index is available at `{0}`: prefer '
-			'`vera -C {0} overview|search|references|structural` for '
-			'cross-file navigation.'.format(reviewed_checkout)]
+	if shutil.which('vera') and has_vera_index(reviewed_checkout):
+		quoted = shlex.quote(reviewed_checkout)
+		lines += ['', 'A Vera index is available for {} at `{}`: use '
+			'`vera -C {} overview`, `vera -C {} search "<query>"`, or '
+			'`vera -C {} references <symbol>` for cross-file navigation '
+			'(verify findings against the actual files).'.format(
+				label(root, reviewed), reviewed_checkout, quoted, quoted,
+				quoted)]
 	if held:
 		with open(held) as handle:
 			shown = handle.read().strip().splitlines()
@@ -3416,7 +3419,7 @@ def baseline_tree(root, config, target):
 
 	source = checkout_dir(root, 0, config)
 	shutil.copytree(source, target, ignore=shutil.ignore_patterns('.git',
-		'__pycache__', '*.pyc'))
+		'.vera', '__pycache__', '*.pyc'))
 	return target
 
 
@@ -3427,7 +3430,7 @@ def tree_changes(left, right):
 		out = {}
 		for base, directories, names in os.walk(top):
 			directories[:] = [name for name in directories
-				if name not in ('.git', '__pycache__')]
+				if name not in ('.git', '.vera', '__pycache__')]
 			for name in names:
 				if not name.endswith('.pyc'):
 					path = os.path.join(base, name)
@@ -5923,14 +5926,21 @@ def brief(args):
 	if shutil.which('vera'):
 		parent_checkout = checkout_dir(root, parent, config)
 		base_checkout = checkout_dir(root, 0, config)
-		vera_src = parent_checkout if os.path.isdir(os.path.join(
-			parent_checkout, '.vera')) else (base_checkout if os.path.isdir(
-			os.path.join(base_checkout, '.vera')) else None)
+		vera_id, vera_src = (
+			(parent, parent_checkout) if has_vera_index(parent_checkout)
+			else ((0, base_checkout) if has_vera_index(base_checkout)
+				else (None, None)))
 		if vera_src:
-			notes.append('A Vera index is available at `{0}`: you can run '
-				'`vera -C {0} search|references|structural` to find callers '
-				'and related code without re-indexing your worktree.'.format(
-					vera_src))
+			quoted = shlex.quote(vera_src)
+			stale = ('' if vera_id == parent else
+				' (stale: indexed at {}, before promotions up to {} — '
+				'verify every finding against `$SRC`)'.format(
+					label(root, vera_id), label(root, parent)))
+			notes.append('A Vera index for {} is available at `{}`{}: you '
+				'can run `vera -C {} search "<query>"` or '
+				'`vera -C {} references <symbol>` without re-indexing your '
+				'worktree (always verify findings against `$SRC`).'.format(
+					label(root, vera_id), vera_src, stale, quoted, quoted))
 
 	if notes:
 		lines += ['', '## Notes', ''] + ['- ' + note for note in notes]
@@ -12469,6 +12479,37 @@ def wait(args):
 EXTRA_PARSERS = []
 
 
+def has_vera_index(directory):
+	"""True when `directory/.vera` exists and contains at least one file."""
+
+	vera_dir = os.path.join(directory, '.vera')
+	if not os.path.isdir(vera_dir):
+		return False
+	try:
+		return any(os.scandir(vera_dir))
+	except OSError:
+		return False
+
+
+def ensure_vera_exclude(root):
+	"""Ensure `repo.git/info/exclude` hides `.vera/` (covers searches created
+	before `.vera/` was added to EXCLUDES / EXCLUDES_REPO)."""
+
+	exclude = os.path.join(root, 'repo.git', 'info', 'exclude')
+	os.makedirs(os.path.dirname(exclude), exist_ok=True)
+	existing = ''
+	if os.path.isfile(exclude):
+		with open(exclude, encoding='utf-8') as handle:
+			existing = handle.read()
+	entries = {line.strip() for line in existing.splitlines()}
+	if '.vera/' in entries or '.vera' in entries:
+		return
+	with open(exclude, 'a', encoding='utf-8') as handle:
+		if existing and not existing.endswith('\n'):
+			handle.write('\n')
+		handle.write('.vera/\n')
+
+
 def vera_index(args):
 	"""Build or refresh a local Vera code index (`.vera/`) for an iteration's
 	checkout (default: current root). `.vera/` is excluded from git via
@@ -12481,13 +12522,24 @@ def vera_index(args):
 	root = resolve(args.root)
 	config = load_config(root)
 	state = load_state(root)
-	target_id = state['root'] if args.id is None else args.id
+	target_id = state['root'] if args.id is None else resolve_id(
+		root, config, args.id)
 	checkout = checkout_dir(root, target_id, config)
 
-	if not os.path.isdir(checkout):
-		fail('checkout directory does not exist: {}'.format(checkout))
+	if not os.path.isdir(checkout) or not os.path.exists(
+			os.path.join(checkout, '.git')):
+		fail('checkout worktree does not exist for {}: {} (if pruned, run '
+			'`autoopt.py restore {} --id {}` first)'.format(
+				label(root, target_id), checkout, os.path.dirname(root),
+				target_id))
 
-	has_index = os.path.isdir(os.path.join(checkout, '.vera'))
+	ensure_vera_exclude(root)
+
+	has_index = has_vera_index(checkout)
+	if has_index and args.full_text_only and not args.replace:
+		fail('--full-text-only requires --replace when a .vera/ index '
+			'already exists at {}'.format(checkout))
+
 	if has_index and not args.replace:
 		cmd = [vera, 'update', checkout]
 	else:
