@@ -148,10 +148,9 @@ def main(argv=None):
 				log.flush()
 
 		diffs.append(seconds['b'] - seconds['a'])
-		better = [d < 0 if args.direction == 'min' else d > 0 for d in diffs]
-		wins = sum(better)
-		ties = sum(d == 0 for d in diffs)
-		p = sign_test(wins, len(diffs) - wins - ties)
+		wins = sum(d < 0 if args.direction == 'min' else d > 0 for d in diffs)
+		losses = sum(d > 0 if args.direction == 'min' else d < 0 for d in diffs)
+		p = sign_test(wins, losses)
 
 		if len(diffs) >= args.min_pairs and p < args.alpha:
 			stopped = 'sign test'
@@ -160,12 +159,10 @@ def main(argv=None):
 	if log:
 		log.close()
 
-	wins = sum(d < 0 if args.direction == 'min' else d > 0 for d in diffs)
 	median = statistics.median(diffs)
 
 	if p < args.alpha:
-		verdict = 'B better' if (median < 0) == (args.direction == 'min') \
-			else 'B worse'
+		verdict = 'B better' if wins > losses else 'B worse'
 	else:
 		verdict = 'no difference resolved'
 
