@@ -29,6 +29,8 @@ const state = {
 	emphasised: new Set(),  // categories emphasised by clicking their chip
 	assetsStale: false,
 	pinned: null,         // iteration clicked: its runs are outlined in Every run
+	compareA: null,       // left iteration id in Compare iterations
+	compareB: null,       // right iteration id in Compare iterations
 	pinnedSeed: null,     // the run clicked, when it was a run's own dot
 	hideFailed: false,
 	showStair: true,
@@ -3258,10 +3260,171 @@ function renderCharts() {
 	renderIterationLog();
 }
 
+function renderCompare() {
+	const card = $('compare-card');
+	const selA = $('compare-a');
+	const selB = $('compare-b');
+	const body = $('compare-body');
+	if (!card || !selA || !selB || !body) return;
+
+	const snap = state.snapshot;
+	const iters = ((snap && snap.iterations) || []).filter(
+		(r) => r && r.id != null);
+	if (iters.length < 2) {
+		card.hidden = true;
+		return;
+	}
+	card.hidden = false;
+
+	const ids = iters.map((r) => r.id);
+	const rootId = (snap.state && snap.state.root != null)
+		? snap.state.root : ids[ids.length - 1];
+	if (state.compareA == null || !ids.includes(state.compareA)) {
+		state.compareA = ids.includes(0) ? 0 : ids[0];
+	}
+	if (state.compareB == null || !ids.includes(state.compareB)) {
+		state.compareB = (rootId !== state.compareA && ids.includes(rootId))
+			? rootId : ids[ids.length - 1];
+	}
+
+	const syncOptions = (select, current) => {
+		const want = iters.map((r) => `${r.id}:${r.label || r.id}`).join('|');
+		if (select.dataset.opts !== want) {
+			select.innerHTML = '';
+			for (const r of iters) {
+				const opt = document.createElement('option');
+				opt.value = String(r.id);
+				opt.textContent = `${r.label || r.id}`
+					+ (r.title ? ` — ${r.title.slice(0, 42)}` : '');
+				select.appendChild(opt);
+			}
+			select.dataset.opts = want;
+		}
+		select.value = String(current);
+	};
+	syncOptions(selA, state.compareA);
+	syncOptions(selB, state.compareB);
+
+	const rowA = iters.find((r) => r.id === state.compareA);
+	const rowB = iters.find((r) => r.id === state.compareB);
+	if (!rowA || !rowB) return;
+
+	const objMeta = (snap.config && snap.config.objective) || {};
+	const dir = objMeta.direction || 'min';
+	const unit = objMeta.unit ? ` ${objMeta.unit}` : '';
+	const medA = rowA.objective ? rowA.objective.median : null;
+	const medB = rowB.objective ? rowB.objective.median : null;
+	const delta = (medA != null && medB != null) ? (medB - medA) : null;
+	const pct = (delta != null && medA) ? (100 * delta / Math.abs(medA)) : null;
+	const improved = delta != null && (dir === 'min' ? delta < 0 : delta > 0);
+	const worsened = delta != null && (dir === 'min' ? delta > 0 : delta < 0);
+
+	const summary = el('div', { class: 'compare-summary' }, [
+		el('div', { class: 'compare-metric' }, [
+			el('span', { class: 'muted', text: `${rowA.label || rowA.id} median` }),
+			el('strong', { text: medA != null ? `${fmt.sig(medA)}${unit}` : '–' }),
+		]),
+		el('div', { class: 'compare-metric' }, [
+			el('span', { class: 'muted', text: `${rowB.label || rowB.id} median` }),
+			el('strong', { text: medB != null ? `${fmt.sig(medB)}${unit}` : '–' }),
+		]),
+		el('div', { class: 'compare-metric' }, [
+			el('span', { class: 'muted', text: 'Delta (B − A)' }),
+			el('strong', {
+				class: improved ? 'good' : worsened ? 'bad' : '',
+				text: delta != null
+					? `${delta >= 0 ? '+' : ''}${fmt.sig(delta)}${unit}`
+						+ (pct != null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : '')
+					: '–',
+			}),
+		]),
+		el('div', { class: 'compare-metric' }, [
+			el('span', { class: 'muted', text: 'Tests (A / B)' }),
+			el('strong', {
+				text: `${rowA.tests ? (rowA.tests.pass ? 'pass' : 'FAIL') : '–'} / `
+					+ `${rowB.tests ? (rowB.tests.pass ? 'pass' : 'FAIL') : '–'}`,
+			}),
+		]),
+	]);
+
+	const parts = [summary];
+
+	// Matched seeds table
+	const runsA = new Map((rowA.runs || []).map((r) => [r.seed, r]));
+	const runsB = new Map((rowB.runs || []).map((r) => [r.seed, r]));
+	const seeds = [...runsA.keys()].filter((s) => runsB.has(s)).sort((a, b) => a - b);
+	if (seeds.length) {
+		const tbody = el('tbody', {}, seeds.map((seed) => {
+			const va = runsA.get(seed).objective;
+			const vb = runsB.get(seed).objective;
+			const d = (va != null && vb != null) ? (vb - va) : null;
+			const good = d != null && (dir === 'min' ? d < 0 : d > 0);
+			const bad = d != null && (dir === 'min' ? d > 0 : d < 0);
+			return el('tr', {}, [
+				el('td', { class: 'num', text: String(seed) }),
+				el('td', { class: 'num', text: va != null ? fmt.sig(va) : '–' }),
+				el('td', { class: 'num', text: vb != null ? fmt.sig(vb) : '–' }),
+				el('td', {
+					class: 'num ' + (good ? 'good' : bad ? 'bad' : ''),
+					text: d != null ? `${d >= 0 ? '+' : ''}${fmt.sig(d)}` : '–',
+				}),
+			]);
+		}));
+		parts.push(el('div', { class: 'table-scroll compare-table' }, [
+			el('table', {}, [
+				el('thead', {}, [el('tr', {}, [
+					el('th', { class: 'num', text: 'Matched seed' }),
+					el('th', { class: 'num', text: rowA.label || String(rowA.id) }),
+					el('th', { class: 'num', text: rowB.label || String(rowB.id) }),
+					el('th', { class: 'num', text: 'B − A' }),
+				])]),
+				tbody,
+			]),
+		]));
+	}
+
+	// Gates comparison
+	const gateNames = [...new Set([
+		...Object.keys(rowA.gates || {}),
+		...Object.keys(rowB.gates || {}),
+	])].sort();
+	if (gateNames.length) {
+		const gtbody = el('tbody', {}, gateNames.map((name) => {
+			const ga = (rowA.gates || {})[name];
+			const gb = (rowB.gates || {})[name];
+			return el('tr', {}, [
+				el('td', { text: name }),
+				el('td', {
+					class: 'num ' + (ga ? (ga.pass ? 'good' : 'bad') : ''),
+					text: ga ? `${fmt.sig(ga.worst)} (${ga.pass ? 'pass' : 'FAIL'})` : '–',
+				}),
+				el('td', {
+					class: 'num ' + (gb ? (gb.pass ? 'good' : 'bad') : ''),
+					text: gb ? `${fmt.sig(gb.worst)} (${gb.pass ? 'pass' : 'FAIL'})` : '–',
+				}),
+			]);
+		}));
+		parts.push(el('div', { class: 'table-scroll compare-table' }, [
+			el('table', {}, [
+				el('thead', {}, [el('tr', {}, [
+					el('th', { text: 'Gate (worst run)' }),
+					el('th', { class: 'num', text: rowA.label || String(rowA.id) }),
+					el('th', { class: 'num', text: rowB.label || String(rowB.id) }),
+				])]),
+				gtbody,
+			]),
+		]));
+	}
+
+	body.innerHTML = '';
+	for (const node of parts) body.appendChild(node);
+}
+
 function renderAll() {
 	renderSummary();
 	renderCharts();
 	renderDiff();
+	renderCompare();
 	renderTree();
 	renderSidebar();
 }
@@ -3545,6 +3708,16 @@ function init() {
 
 	$('clear-selection').addEventListener('click', () => setSelection(null));
 	$('diff-close').addEventListener('click', () => { state.diffOpen = null; renderDiff(); });
+	if ($('compare-a') && $('compare-b')) {
+		$('compare-a').addEventListener('change', (ev) => {
+			state.compareA = Number(ev.target.value);
+			renderCompare();
+		});
+		$('compare-b').addEventListener('change', (ev) => {
+			state.compareB = Number(ev.target.value);
+			renderCompare();
+		});
+	}
 	toggle('toggle-live', setLive);
 	setLive(false);
 	toggle('toggle-runs', (on) => { state.showRuns = on; renderMain(); });
@@ -3595,7 +3768,7 @@ window.startAutoopt = function (root, transport, options) {
 
 	// The quickest way to tell a rendering problem from a data problem.
 	window.autooptDashboard = { state, setSelection, renderAll, renderMain,
-		renderTree, reorder, xOf, draw, markRowStarts, colour: { resolved, emphasis,
+		renderCompare, renderTree, reorder, xOf, draw, markRowStarts, colour: { resolved, emphasis,
 		verdictColour, groupSlot, contextMarker, markerKey, CATCH_ALL, CAT_SLOTS,
 		LINE_SLOTS } };
 

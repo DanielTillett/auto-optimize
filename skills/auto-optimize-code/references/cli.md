@@ -21,21 +21,21 @@ python3 $AO/autoopt.py tests-branch <original> --work <work> [--date YYYY-MM-DD]
 python3 $AO/autoopt.py tests-branch --work <work> --squash -m '<message>'
 python3 $AO/autoopt.py spec <work> --set FIELD VALUE …
 python3 $AO/autoopt.py config <work> [--set KEY=VALUE … --add-observer NAME … --reason '…']
-python3 $AO/autoopt.py setup <work> [--ask Q [--recommend A] | --answer A | --force | --done]
+python3 $AO/autoopt.py setup <work> [--ask Q [--recommend A] | --answer A | --force | --done] [--prompt-only]
 python3 $AO/autoopt.py prove <work> [copies …] [--make NAMES] [--dir DIR] [--compare CMD] [--background]   # copies: default every one in the scratch directory
 python3 $AO/autoopt.py prove <work> --id A7 --checker PATH --checker-row FILE --faults FILE [--timeout 240]
 python3 $AO/autoopt.py width <work> [--counts 1,2,4] [--reps N] [--write] [--background]
 python3 $AO/autoopt.py busy <work> [--seconds 2]
 python3 $AO/autoopt.py price <work>                       # after A0: what the later steps that run the base cost
 python3 $AO/autoopt.py harness <work> [--accept --reason '…']
-python3 $AO/autoopt.py mine <work> [--done] [--force] [--without-profile]
+python3 $AO/autoopt.py mine <work> [--done] [--force] [--without-profile] [--prompt-only]
 python3 $AO/autoopt.py drop <work> --idea-line N|TEXT --reason '…'
-python3 $AO/autoopt.py loop <work> [--force | --done | --stop]   # --stop: the open phase's next `brief --next` briefs nothing and tells the main session to close the phase
+python3 $AO/autoopt.py loop <work> [--force | --done | --stop] [--prompt-only]   # --stop: the open phase's next `brief --next` briefs nothing and tells the main session to close the phase
 python3 $AO/autoopt.py brief <work> --new-id A3 --title '…' --category CACHING --idea '…'|@file --tried none|'…'|@file --gpus '…'
                               [--idea-line N|TEXT] [--parent A0] [--topic T] [--predict D --predict-basis '…'] [--sections tags]
-                              [--checks '…'] [--note '…' …] [--validate] [--control] [--after-end] [--replace]
-python3 $AO/autoopt.py brief <work> --next [--count N]    # status --brief, new summaries, then a brief when the one slot is free
-python3 $AO/autoopt.py brief <work> --prompt A3           # an existing brief's spawn prompt again
+                              [--checks '…'] [--note '…' …] [--validate] [--control] [--after-end] [--replace] [--prompt-only]
+python3 $AO/autoopt.py brief <work> --next [--count N] [--prompt-only]   # status --brief, new summaries, then a brief when the one slot is free
+python3 $AO/autoopt.py brief <work> --prompt A3 [--prompt-only]          # an existing brief's spawn prompt again
 python3 $AO/autoopt.py new <work> --brief A3              # the iteration a brief describes
 python3 $AO/autoopt.py new <work> --new-id A3 --title '…' --category CACHING [--parent A0] [--topic T]
                               [--predict D --predict-basis '…'] [--control] [--idea-key KEY] [--after-end]
@@ -49,6 +49,8 @@ python3 $AO/autoopt.py variant <work> --id A7 NAME [--parent] [--no-build]
 python3 $AO/autoopt.py status <work> [--round N] [--json] [--brief|--header [--last N]] [--resume]
 python3 $AO/autoopt.py summary <work> --round N
 python3 $AO/autoopt.py promote <work> --id A7
+python3 $AO/autoopt.py rebase <work> --id A7 [--new-id N] [--title '…']  # repo mode: fork from current root and cherry-pick A7's commits
+python3 $AO/autoopt.py doctor <work> [--json]                            # read-only search health and recovery diagnostic
 python3 $AO/autoopt.py validate <work> [--round N] [--id A7] [--approve] [--dry-run] [--out DIR] [--background]
 python3 $AO/autoopt.py watch <work> [--cap 10800] [--every 60]
 python3 $AO/autoopt.py bg <work> <log> '<command>'       # a long command of the main session, detached, with its log
@@ -56,7 +58,7 @@ python3 $AO/autoopt.py wait LOG [--pid N] [--max 200]
 python3 $AO/autoopt.py tokens <work> [--since T] [--subagents-only] [--session ID …] [--exclude-session ID …] [--projects DIR] [--all-projects] [--json]
 # reads the transcripts of the search's own project folders (config.json `origin`, the work directory and its parents), written since shortly before A0; --all-projects reads every one
 python3 $AO/autoopt.py final <work> [--id best] [--json] [--background]
-python3 $AO/autoopt.py end <work> [--reason WORD|TEXT] [--id N] [--background | --reopen]
+python3 $AO/autoopt.py end <work> [--reason WORD|TEXT] [--id N] [--accept-worse] [--background | --reopen]
 python3 $AO/autoopt.py path <work> [--id N|best] [--markdown|--json]
 python3 $AO/autoopt.py table <work> [--fields a,b|all] [--status S,…] [--category C,…] [--round N] [--parent A5]
                               [--frontier] [--promoted] [--sort [-]FIELD|best] [--limit N] [--tsv|--json]   # read-only
@@ -75,7 +77,7 @@ python3 $AO/autoopt.py reset <work> [--keep 0,7] [--new-root 7] [--force] [--app
 ```bash
 python3 $AO/stages.py status $WORK        # the six stages: interview, setup, search, final, ship, finish
 python3 $AO/stages.py render $WORK        # the same table, written to $WORK/NOTES.md
-python3 $AO/stages.py next $WORK [--run]  # the one command or question that is next
+python3 $AO/stages.py next $WORK [--run | --json] [--explain]  # the one command or question that is next
 ```
 
 Each stage is `not started`, `running` or `complete`, read from `state.json`,
@@ -164,11 +166,11 @@ unless `--keep`. What to do about each verdict:
 ## `paired.py` — paired separate-process timing, with a stopping rule
 
 ```bash
-python3 $AO/paired.py --a DIR_A --b DIR_B --cmd "python3 probe.py --src {src}" [--env K=V …] [--min-pairs 8] [--max-pairs 24] [--alpha 0.005]
-                       [--direction min|max] [--regex PATTERN] [--cap-hours H] [--run-timeout S] [--log FILE] [--json]
+python3 $AO/paired.py --a DIR_A --b DIR_B --cmd "python3 probe.py --src {src}" [--env K=V …] [--min-pairs 8] [--max-pairs 24] [--alpha 0.005] [--uncalibrated]
+                       [--direction min|max] [--regex PATTERN] [--cap-hours H] [--deadline-hours H] [--run-timeout S] [--log FILE] [--json]
 ```
 
-`--regex` is a pattern whose first group is the seconds on the command's last line, for output whose last number is not the time. `--cap-hours` exits 3 before the first pair when `--min-pairs` would take longer; a recorded run past `--run-timeout` seconds (default: ten times that side's unrecorded run, plus 60) is killed, and that exits 4. `--cmd` runs once per timing in a fresh shell with `{src}` and `{side}` (`a`/`b`) substituted; it prints the seconds as the last number on its last line and exits non-zero when its output is wrong. Each side gets `<dir>/.paired-cache` as its compiler cache. The stop rule is the exact two-sided sign test.
+`--regex` is a pattern whose first group is the seconds on the command's last line, for output whose last number is not the time. `--cap-hours` exits 3 before the first pair when `--min-pairs` would take longer; a recorded run past `--run-timeout` seconds (default: ten times that side's unrecorded run, plus 60) is killed, and that exits 4; `--deadline-hours` enforces a hard monotonic wall-clock budget, stopping cleanly with `no difference resolved` (or exiting 5 if zero pairs finished). `--cmd` runs once per timing in a fresh shell with `{src}` and `{side}` (`a`/`b`) substituted; it prints the seconds as the last number on its last line and exits non-zero when its output is wrong. Each side gets `<dir>/.paired-cache` as its compiler cache. The stop rule is the exact two-sided sign test, checked once `wins + losses >= --min-pairs` against a per-look threshold calibrated so the sequential family-wise error rate stays at or below `--alpha` (pass `--uncalibrated` to use `--alpha` directly at every look).
 
 `verdict` is `B better`, `B worse`, or `no difference resolved` when 24 pairs
 end with p ≥ alpha. It exits non-zero, having decided nothing, if any run

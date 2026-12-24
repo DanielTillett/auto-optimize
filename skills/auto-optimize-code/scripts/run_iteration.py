@@ -47,7 +47,9 @@ import fcntl
 import queue
 import shutil
 import signal
+import hashlib
 import argparse
+import platform
 import contextlib
 import statistics
 import subprocess
@@ -443,6 +445,35 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 	return record
 
 
+def env_fingerprint(config):
+	"""Stable SHA-256 prefix capturing the execution environment so cached
+	seed runs are invalidated when the command, build_env, GPU mode, Python
+	runtime, or platform changes."""
+
+	payload = {
+		'command': config.get('command'),
+		'build_env': config.get('build_env') or {},
+		'gpu': bool(config.get('gpu', True)),
+		'python': sys.version.split()[0],
+		'machine': platform.machine(),
+		'system': platform.system(),
+	}
+	return hashlib.sha256(
+		json.dumps(payload, sort_keys=True).encode('utf-8')
+	).hexdigest()[:16]
+
+
+def measured_fingerprint(run_dir):
+	"""The environment fingerprint recorded for a stored run, or None when
+	the run was created before fingerprinting existed."""
+
+	try:
+		with open(os.path.join(run_dir, 'env_fingerprint')) as infile:
+			return infile.read().strip() or None
+	except OSError:
+		return None
+
+
 def measured_commit(run_dir):
 	"""The commit a stored run measured, or None when the run directory has
 	no `commit` file."""
@@ -467,11 +498,16 @@ def start_load(run_dir, name='load'):
 
 
 def reusable(run_dir, config, commit):
-	"""A stored run's record, if it completed successfully on this commit."""
+	"""A stored run's record, if it completed successfully on this commit
+	under a matching execution environment fingerprint."""
 
 	# The runner writes the commit marker only after the command exits
 	# successfully. A failed or interrupted run can still leave metrics.
 	if measured_commit(run_dir) != commit:
+		return None
+
+	stored_fp = measured_fingerprint(run_dir)
+	if stored_fp is not None and stored_fp != env_fingerprint(config):
 		return None
 
 	record = load_metrics(run_dir, config)[0]
@@ -481,6 +517,8 @@ def reusable(run_dir, config, commit):
 
 	record['idle'] = start_load(run_dir, 'idle')
 	record['load'] = start_load(run_dir)
+	if stored_fp is not None:
+		record['env_fingerprint'] = stored_fp
 
 	return record
 
@@ -1251,6 +1289,9 @@ def _run_main_body(argv, stack):
 
 		with open(os.path.join(run_dir, 'commit'), 'w') as out:
 			out.write(meta['commit'] + '\n')
+
+		with open(os.path.join(run_dir, 'env_fingerprint'), 'w') as out:
+			out.write(env_fingerprint(config) + '\n')
 
 		if idle is not None:
 			with open(os.path.join(run_dir, 'idle'), 'w') as out:

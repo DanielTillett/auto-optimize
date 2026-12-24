@@ -23,7 +23,7 @@ it.
 |---|---|
 | a fresh process per timing, alternating which side runs first | the side run first in a pair is slower, so a fixed order hands the second a win |
 | a compiler cache per side, warmed before the first pair | no pair times a compile, and neither side loads the other's code |
-| stops on an exact sign test, checked after every pair from `--min-pairs` | a unanimous result stops at 9 pairs and a close call runs to `--max-pairs`. Looking after every pair raises the false-positive rate above `--alpha`: 1.2% at the defaults, under no real difference (`paired.py --help` gives the simulation) |
+| stops on a calibrated exact sign test, checked after every pair once `wins + losses >= --min-pairs` | the per-look threshold is calibrated via exact DP so the sequential family-wise false-positive rate stays at or below `--alpha` (0.43% at the defaults, vs. 1.18% uncalibrated). A unanimous result stops at 11 pairs and a close call runs to `--max-pairs` (pass `--uncalibrated` for the uncalibrated per-look threshold) |
 | aborts on a non-zero exit | the probe exits non-zero when its output differs from the reference, so a wrong variant is never timed as a fast one |
 
 The probe (`checks/time_one.py`) imports the package from `{src}`, asserts
@@ -33,9 +33,13 @@ at full size, times one call, compares its output with the reference bytes,
 and prints the seconds as the last number on its last line. `final` runs it
 again at `checks.threads`, with every common thread-pool variable set to it.
 
-Report the verdict, the median paired difference and the count, labeled
+Report the verdict, the median paired difference (with approximate 95% CI when ≥ 6 pairs) and the count, labeled
 "paired", beside the runner's median, which stays the number in
-`result.json`: "paired: B better, −0.037 s, 9/9, p = 0.0039".
+`result.json`: "paired: B better, −0.037 s, 11/11, p = 0.00098".
+
+To require paired confirmation against the parent before automatic promotion on
+a time objective, opt in with `autoopt.py config $WORK --set keep.confirm=paired
+--reason '…'`.
 
 A subagent choosing between two of its own variants can pair them the same
 way, on two exported trees: `paired.py --a $DIR/probe/v1 --b $DIR/probe/v2

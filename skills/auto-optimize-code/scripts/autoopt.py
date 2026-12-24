@@ -6627,6 +6627,187 @@ def numeric_gate_problem(root, config, result):
 	return None
 
 
+def _dir_size_bytes(path):
+	total = 0
+	for top, _, files in os.walk(path):
+		for name in files:
+			try:
+				total += os.path.getsize(os.path.join(top, name))
+			except OSError:
+				pass
+	return total
+
+
+def doctor(args):
+	"""Read-only search health and recovery diagnostic. Checks config/state,
+	iteration records, missing checkouts, unresolved git conflicts, stale or
+	unfinished iterations, pending briefs, and disk space without mutating
+	anything."""
+
+	root = resolve(args.root)
+	work = os.path.dirname(root)
+	issues = []
+
+	def add_issue(severity, area, message, recovery=None):
+		issues.append({
+			'severity': severity,
+			'area': area,
+			'message': message,
+			'recovery': recovery,
+		})
+
+	config = None
+	try:
+		config = load_config(root)
+	except SystemExit as exc:
+		add_issue('error', 'config', 'config.json invalid: {}'.format(exc),
+			'inspect {}/config.json'.format(root))
+
+	state = None
+	try:
+		state = load_state(root)
+	except (Exception, SystemExit) as exc:
+		add_issue('error', 'state', 'state.json unreadable: {}'.format(exc),
+			'inspect {}/state.json'.format(root))
+
+	if not os.path.isdir(os.path.join(root, 'repo.git')):
+		add_issue('error', 'git', 'repo.git is missing under {}'.format(root),
+			'check whether this directory is a valid auto-optimize search')
+
+	spec = spec_path(root)
+	if not os.path.exists(spec):
+		add_issue('warn', 'spec', 'spec.md is missing',
+			'complete step 0 interview and write spec.md')
+	else:
+		try:
+			with open(spec) as infile:
+				todos = [ln.strip() for ln in infile if 'TODO' in ln]
+			if todos:
+				add_issue('warn', 'spec',
+					'spec.md still has {} TODO line(s)'.format(len(todos)),
+					'fill remaining spec.md fields via `autoopt.py spec --set`')
+		except OSError:
+			pass
+
+	runners = live_runners(root) if config is not None else {}
+	ids = iteration_ids(root)
+	settled = 0
+	for identifier in ids:
+		idir = iteration_dir(root, identifier)
+		lbl = label(root, identifier)
+		meta_path = os.path.join(idir, 'meta.json')
+		if not os.path.exists(meta_path):
+			add_issue('error', 'iteration',
+				'{} is missing meta.json'.format(lbl),
+				'inspect {}'.format(idir))
+		else:
+			try:
+				with open(meta_path) as handle:
+					json.load(handle)
+			except (OSError, ValueError) as exc:
+				add_issue('error', 'iteration',
+					'{} has corrupt meta.json: {}'.format(lbl, exc),
+					'inspect {}'.format(meta_path))
+
+		res = None
+		res_path = os.path.join(idir, 'result.json')
+		if os.path.exists(res_path):
+			try:
+				with open(res_path) as handle:
+					res = json.load(handle)
+			except (OSError, ValueError) as exc:
+				add_issue('error', 'iteration',
+					'{} has corrupt result.json: {}'.format(lbl, exc),
+					're-run `run_iteration.py {}` to regenerate'.format(idir))
+
+		has_readme = os.path.exists(os.path.join(idir, 'README.md'))
+		if has_readme:
+			settled += 1
+		elif identifier > 0 and identifier not in runners:
+			if res is None:
+				add_issue('warn', 'iteration',
+					'{} has no result.json and no live runner'.format(lbl),
+					'resume with `run_iteration.py {}` or inspect'.format(idir))
+			else:
+				add_issue('warn', 'iteration',
+					'{} has result.json but no README.md'.format(lbl),
+					'finish with `autoopt.py finish {} --id {}`'.format(
+						work, lbl))
+
+		if config is not None:
+			cdir = checkout_dir(root, identifier, config)
+			if os.path.isdir(cdir) and os.path.exists(os.path.join(cdir, '.git')):
+				unmerged = [ln.strip() for ln in subprocess.run(
+					['git', '-C', cdir, 'diff', '--name-only',
+						'--diff-filter=U'],
+					capture_output=True, text=True).stdout.splitlines()
+					if ln.strip()]
+				in_prog = any(subprocess.run(
+					['git', '-C', cdir, 'rev-parse', '-q', '--verify', ref],
+					capture_output=True).returncode == 0
+					for ref in ('CHERRY_PICK_HEAD', 'MERGE_HEAD', 'REBASE_HEAD'))
+				if unmerged or in_prog:
+					add_issue('error', 'git',
+						'{} has unresolved git conflict/cherry-pick{}'.format(
+							lbl, ' (' + ', '.join(unmerged) + ')'
+							if unmerged else ''),
+						'resolve conflicts in {} and continue/abort'.format(cdir))
+			elif state is not None and identifier == state.get('root'):
+				add_issue('error', 'worktree',
+					'current root {} checkout is missing at {}'.format(
+						lbl, cdir),
+					'restore with `autoopt.py restore {} --id {}`'.format(
+						work, lbl))
+
+	disk_bytes = _dir_size_bytes(root)
+	try:
+		free_bytes = shutil.disk_usage(root).free
+	except OSError:
+		free_bytes = None
+	if free_bytes is not None and free_bytes < 1024 ** 3:
+		add_issue('warn', 'disk',
+			'low free disk space: {:.2f} GiB free'.format(
+				free_bytes / (1024 ** 3)),
+			'run `autoopt.py prune {} --apply` to free regenerable files'
+			.format(work))
+
+	pending = sorted(pending_briefs(root))
+	errors = [i for i in issues if i['severity'] == 'error']
+	report = {
+		'ok': len(errors) == 0,
+		'work': work,
+		'summary': {
+			'iterations': len(ids),
+			'settled': settled,
+			'pending_briefs': pending,
+			'live_runners': sorted(runners.keys()),
+			'disk_bytes': disk_bytes,
+			'free_bytes': free_bytes,
+		},
+		'issues': issues,
+	}
+
+	if args.json:
+		print(json.dumps(report, indent='\t'))
+	else:
+		print('doctor: {} ({} iterations, {} settled, {} live runner(s), '
+			'{:.1f} MiB used{})'.format(
+				'OK' if report['ok'] else 'ISSUES FOUND',
+				len(ids), settled, len(runners),
+				disk_bytes / (1024 * 1024),
+				', {:.1f} GiB free'.format(free_bytes / (1024 ** 3))
+				if free_bytes is not None else ''))
+		if not issues:
+			print('  no issues found')
+		for item in issues:
+			print('  [{}] {}: {}'.format(item['severity'].upper(),
+				item['area'], item['message']))
+			if item.get('recovery'):
+				print('         -> {}'.format(item['recovery']))
+
+	return 0 if report['ok'] else 1
+
+
 def rebase(args):
 	"""Repository mode: fork a new iteration from the current root and
 	cherry-pick an earlier iteration's commit range onto it so a stale
@@ -13376,6 +13557,13 @@ def build_parser():
 		'next free id)')
 	rebaser.add_argument('--title', help='override the rebased iteration title')
 	rebaser.set_defaults(func=rebase)
+
+	doc_parser = subparsers.add_parser('doctor', help='read-only search '
+		'health and recovery diagnostic (stale runners, missing checkouts, '
+		'corrupt records, git conflicts, disk space)')
+	doc_parser.add_argument('root')
+	doc_parser.add_argument('--json', action='store_true')
+	doc_parser.set_defaults(func=doctor)
 
 	val = subparsers.add_parser('validate', help='run the external '
 		'validation once against the root; recorded, never gated on')

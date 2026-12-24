@@ -26,7 +26,10 @@ python3 $AO/autoopt.py wait $WORK/autooptimize/end.log   # again, until it print
 - the selected iteration has no passing result, fails a gate as it is now, has
   no passing compare on the current inputs, or its branch or checkout changed
   after the measurement (`references/promotion.md`);
-- `--id 0` while a change was kept: A0 is never chosen over one.
+- `--id 0` while a change was kept: A0 is never chosen over one;
+- on a time objective, paired timing returns `B worse` (stops before cleanup
+  unless `--accept-worse` is passed; non-time objectives print a warning and
+  continue).
 
 A search that kept nothing ends on A0: there is no paired timing, `ended.md`
 says "No change was kept", and step 5 has nothing to ship (`stages.py`

@@ -773,3 +773,44 @@
 .autoopt-root .md .md-table th { color: var(--text-faint); font-weight: 400; }
 @media (max-width: 900px) { .autoopt-root .tree-node-body { grid-template-columns: 1fr; } }
 
+
+/* ==== SECTION: compare ==== */
+.compare-controls {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.compare-select {
+	font: inherit;
+	font-size: 12px;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 2px 6px;
+	max-width: 220px;
+}
+
+.compare-summary {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: 10px;
+	padding: 10px 14px;
+	border-bottom: 1px solid var(--border);
+}
+
+.compare-metric {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	font-size: 12px;
+}
+
+.compare-metric strong {
+	font-size: 14px;
+}
+
+.compare-table {
+	padding: 6px 14px 10px;
+}

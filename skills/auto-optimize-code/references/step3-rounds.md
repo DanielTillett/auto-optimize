@@ -115,6 +115,16 @@ frontier was measured in. Never `--rerun` the root itself: that overwrites
 the measurement the frontier rests on. The control stays in the table, never
 holds the frontier however it reads, and cannot be promoted.
 
+To schedule drift controls automatically, set `control_every` (`autoopt.py
+config $WORK --set control_every=N --reason '…'`): `brief --next` then emits a
+same-code control brief once `N` settled non-control iterations have completed
+since the last control.
+
+If a winning branch forked from an earlier root and cannot be promoted directly
+in repository mode, use `autoopt.py rebase $WORK --id <id>` to fork a new
+iteration from the current root and cherry-pick `<id>`'s commit range onto it
+for fresh re-measurement.
+
 **The machine is busy** when, on a CPU benchmark, any process outside this
 search runs above `busy_percent` (110% of one core by default), or the control's median falls outside the
 noise band. **When it is busy before the first iteration**, put the choice to the
