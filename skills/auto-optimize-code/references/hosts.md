@@ -20,6 +20,10 @@ one that does the same. Where this file and another differ, this one holds.
 - **In Antigravity, spawn with `TypeName: "self"`**, a copy of the calling
   agent with the same tools. A `research` subagent cannot edit files or spawn
   its own.
+- **The `spawn with the Agent tool: …` line** that `autoopt.py` writes to
+  stderr is not part of the prompt. Where the shell tool merges stderr into the
+  output, as Antigravity's does, take the description and model from that line
+  and leave it out of the prompt.
 - **Ask before delegating, in Codex.** It spawns subagents when the user asks
   for them, so ask at step 0 whether it may use them for the whole search, and
   record the answer in `spec.md`.
