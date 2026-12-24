@@ -1325,6 +1325,7 @@ cold.json
 *.npz
 __pycache__/
 .vera/
+.runner.lock
 """
 
 # Repository mode keeps the records beside the worktree rather than in it, so
@@ -4048,6 +4049,28 @@ def compare_problem(root, config, result):
 			result['id'])))
 
 
+def _run_child_forward_termination(command):
+	"""Run a helper script (paired.py / cold.py) capturing output, forwarding
+	SIGTERM on interruption so the helper kills its own probe process group."""
+
+	process = subprocess.Popen(command, stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, text=True)
+	try:
+		stdout, stderr = process.communicate()
+		return process.returncode, stdout, stderr
+	except BaseException:
+		try:
+			process.terminate()
+			process.wait(timeout=5)
+		except (OSError, subprocess.TimeoutExpired):
+			try:
+				process.kill()
+				process.wait(timeout=5)
+			except (OSError, subprocess.TimeoutExpired):
+				pass
+		raise
+
+
 def run_paired(config, a, b, log, threads=None):
 	"""paired.py on the task's timing probe; at `threads`, every common
 	thread-pool variable is set to it. A comparison that `after.
@@ -4062,18 +4085,21 @@ def run_paired(config, a, b, log, threads=None):
 	if after.get('pair_cap_hours'):
 		command += ['--cap-hours', str(after['pair_cap_hours'])]
 
+	for key, value in (config.get('build_env') or {}).items():
+		command += ['--env', '{}={}'.format(key, value)]
+
 	for name in THREAD_VARIABLES if threads else ():
 		command += ['--env', '{}={}'.format(name, threads)]
 
-	done = subprocess.run(command, capture_output=True, text=True)
+	returncode, stdout, stderr = _run_child_forward_termination(command)
 
-	if done.returncode != 0:
-		return {'verdict': {3: 'over cap', 4: 'timed out'}.get(done.returncode,
+	if returncode != 0:
+		return {'verdict': {3: 'over cap', 4: 'timed out'}.get(returncode,
 			'error'),
 			'threads': threads,
-			'summary': (done.stderr or done.stdout).strip()[-240:]}
+			'summary': (stderr or stdout).strip()[-240:]}
 
-	data = json.loads(done.stdout)
+	data = json.loads(stdout)
 	return {'verdict': data['verdict'], 'median': data['median_b_minus_a'],
 		'pairs': data['pairs'], 'wins': data['b_better_in'], 'p': data['p'],
 		'threads': threads}
@@ -4087,21 +4113,23 @@ def run_cold(config, src, folder, reps=2):
 		'iteration=' + src, '--cmd', config['checks']['first_call'],
 		'--scratch', os.path.join(folder, 'cold'), '--reps', str(reps),
 		'--json']
+	for key, value in (config.get('build_env') or {}).items():
+		command += ['--env', '{}={}'.format(key, value)]
 	if config.get('timeout_seconds'):
 		command += ['--run-timeout', str(config['timeout_seconds'])]
-	done = subprocess.run(command, capture_output=True, text=True)
+	returncode, stdout, stderr = _run_child_forward_termination(command)
 
-	if done.returncode != 0:
+	if returncode != 0:
 		return {'verdict': 'error',
-			'summary': (done.stderr or done.stdout).strip()[-240:]}
+			'summary': (stderr or stdout).strip()[-240:]}
 
 	# cold.py prints a line per repetition before the JSON.
-	lines = done.stdout.splitlines()
+	lines = stdout.splitlines()
 	start = next((index for index, line in enumerate(lines)
 		if line.startswith('{')), None)
 
 	if start is None:
-		return {'verdict': 'error', 'summary': done.stdout.strip()[-240:]}
+		return {'verdict': 'error', 'summary': stdout.strip()[-240:]}
 
 	data = json.loads('\n'.join(lines[start:]))['iteration']
 	return {'verdict': 'measured', 'seconds': data['median'],

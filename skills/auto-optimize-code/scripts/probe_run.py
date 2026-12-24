@@ -12,7 +12,26 @@ import shlex
 import signal
 import subprocess
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+	sys.path.insert(0, HERE)
+
+import autoopt
+
 NUMBER = re.compile(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?')
+
+
+def _kill_group(process):
+	"""Kill a probe's whole process group and reap it."""
+
+	try:
+		os.killpg(process.pid, signal.SIGKILL)
+	except ProcessLookupError:
+		pass
+	try:
+		process.communicate(timeout=5)
+	except (OSError, subprocess.TimeoutExpired):
+		pass
 
 
 def run_probe(template, directory, side, cache, extra=(), pattern=None,
@@ -27,7 +46,8 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 	`timeout` seconds is killed with everything it started, and exits 4.
 	"""
 
-	env = dict(os.environ, NUMBA_CACHE_DIR=cache,
+	env = autoopt.clean_env(os.environ)
+	env.update(NUMBA_CACHE_DIR=cache,
 		TRITON_CACHE_DIR=os.path.join(cache, 'triton'),
 		TORCHINDUCTOR_CACHE_DIR=os.path.join(cache, 'inductor'))
 
@@ -44,15 +64,13 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 		out, err = process.communicate(timeout=timeout or None)
 	except subprocess.TimeoutExpired:
 		# The shell's children too: a hung tool outlives a killed shell.
-		try:
-			os.killpg(process.pid, signal.SIGKILL)
-		except ProcessLookupError:
-			pass
-
-		process.communicate()
+		_kill_group(process)
 		print('side {} timed out after {:.0f} s and was killed: {}'.format(side,
 			timeout, command), file=sys.stderr)
 		sys.exit(4)
+	except BaseException:
+		_kill_group(process)
+		raise
 
 	if process.returncode != 0:
 		sys.exit('side {} failed (exit {}): {}\n{}'.format(side,

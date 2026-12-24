@@ -510,8 +510,8 @@ def search_action(work, root, state, config, after, rows):
 			'its prompt'.format(ao, work))
 
 	if after['stop'] == 'auto' and word != 'floor':
-		return 'run', 'python3 {} end {} --reason {} --background'.format(
-			ao, work, word)
+		argv = ['python3', ao, 'end', work, '--reason', word, '--background']
+		return 'run', argv
 
 	if word == 'floor':
 		return 'stop', ('the root reached the floor the user set ({0}): this '
@@ -527,10 +527,16 @@ def search_action(work, root, state, config, after, rows):
 		'--background'.format(word, ao, work, word))
 
 
-def next_action(work, rows):
-	"""`(stage, kind, text)`: `run` is a command `--run` may start, `agent`
-	is for the session to do, `wait` is a command still running, `stop` is a
-	decision the step 0 interview did not make."""
+def _format_action(kind, value):
+	if kind == 'run' and isinstance(value, list):
+		import shlex
+		return shlex.join(value), value
+	return value, None
+
+
+def next_action_spec(work, rows):
+	"""`(stage, kind, text, argv)`: like `next_action`, plus the exact argv
+	list for mechanical `run` actions so paths with spaces are never split."""
 
 	after = after_of(work)
 	root = os.path.join(work, 'autooptimize')
@@ -539,16 +545,17 @@ def next_action(work, rows):
 	ended = autoopt.load_ended(root)
 
 	if not ended:
-		kind, text = search_action(work, root, state, config, after, rows)
+		kind, value = search_action(work, root, state, config, after, rows)
+		text, argv = _format_action(kind, value)
 		stage = 'search' if (state.get('setup') or {}).get('status') == \
 			'done' else ('interview' if kind == 'agent' and text.startswith(
 			'finish the') else 'setup')
-		return stage, kind, text
+		return stage, kind, text, argv
 
 	# `end` wrote ended.json and is still cleaning up.
 	if log_running(os.path.join(root, 'end.log')):
 		return 'final', 'wait', '`end` is finishing ({})'.format(os.path.join(
-			root, 'end.log'))
+			root, 'end.log')), None
 
 	for name, status, text, _ in rows:
 		if status == COMPLETE:
@@ -557,20 +564,31 @@ def next_action(work, rows):
 		if name == 'ship' and status != NOT_STARTED and after.get('ship') in \
 				SHIP_NEXT:
 			return name, 'agent', SHIP_NEXT[after['ship']].format(ao=HERE,
-				w=work)
+				w=work), None
 
 		if name == 'ship' and status != NOT_STARTED and after.get('ship') == \
 				'github':
-			return name, 'agent', github_move(work, after)
+			return name, 'agent', github_move(work, after), None
 
 		if name == 'finish' and not config.get('repo') and not exists(
 				autoopt.work_path(work, 'finish', 'archive', 'idea.patch')):
-			return name, 'run', 'python3 {} archive {}'.format(os.path.join(
-				HERE, 'autoopt.py'), work)
+			argv = ['python3', os.path.join(HERE, 'autoopt.py'), 'archive',
+				work]
+			text, argv = _format_action('run', argv)
+			return name, 'run', text, argv
 
-		return name, 'agent', NEXT[name].format(ao=HERE, w=work)
+		return name, 'agent', NEXT[name].format(ao=HERE, w=work), None
 
-	return None, 'done', 'every stage is complete'
+	return None, 'done', 'every stage is complete', None
+
+
+def next_action(work, rows):
+	"""`(stage, kind, text)`: `run` is a command `--run` may start, `agent`
+	is for the session to do, `wait` is a command still running, `stop` is a
+	decision the step 0 interview did not make."""
+
+	stage, kind, text, _ = next_action_spec(work, rows)
+	return stage, kind, text
 
 
 def next_text(work, rows):
@@ -632,12 +650,13 @@ def main(argv=None):
 
 	if args.command == 'next':
 		print(next_text(work, rows))
-		name, kind, text = next_action(work, rows)
+		name, kind, text, argv = next_action_spec(work, rows)
 
 		if args.run and kind == 'run':
 			import shlex
 			import subprocess
-			code = subprocess.run(shlex.split(text)).returncode
+			code = subprocess.run(argv if argv is not None else
+				shlex.split(text)).returncode
 			render(work)
 			return code
 

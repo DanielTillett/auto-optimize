@@ -43,9 +43,12 @@ import os
 import sys
 import json
 import time
-import shutil
+import fcntl
 import queue
+import shutil
+import signal
 import argparse
+import contextlib
 import statistics
 import subprocess
 import concurrent.futures
@@ -60,6 +63,42 @@ from autoopt import OPS, fail, git, fmt, cache_dir
 # first run of a call waits for it, later ones measure the gap since the
 # run before.
 RUN_IDLE_SAMPLE = 0.2
+
+
+def _on_sigterm(signum, frame):
+	raise KeyboardInterrupt('terminated by signal {}'.format(signum))
+
+
+@contextlib.contextmanager
+def iteration_lock(iteration, name):
+	"""Non-blocking exclusive flock for one iteration's runner lifetime.
+
+	Acquired after any `gpu_command` re-launch so the child does not block on
+	its parent, and held until exit so a concurrent runner on the same
+	iteration refuses immediately rather than corrupting runs.
+	"""
+
+	lock_path = os.path.join(iteration, '.runner.lock')
+	handle = open(lock_path, 'a+')
+	try:
+		try:
+			fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except OSError:
+			handle.seek(0)
+			owner = handle.read().strip() or 'unknown'
+			fail('another runner is already active on {} (pid {}); wait for '
+				'it to finish'.format(name, owner))
+		handle.seek(0)
+		handle.truncate()
+		handle.write('{}\n'.format(os.getpid()))
+		handle.flush()
+		yield
+	finally:
+		try:
+			fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+		except OSError:
+			pass
+		handle.close()
 
 
 def check_lease(config):
@@ -859,6 +898,19 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 
 
 def main(argv=None):
+	previous_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+	try:
+		return _run_main(argv)
+	finally:
+		signal.signal(signal.SIGTERM, previous_sigterm)
+
+
+def _run_main(argv=None):
+	with contextlib.ExitStack() as stack:
+		return _run_main_body(argv, stack)
+
+
+def _run_main_body(argv, stack):
 	parser = argparse.ArgumentParser(description=__doc__,
 		formatter_class=argparse.RawDescriptionHelpFormatter)
 
@@ -1023,6 +1075,9 @@ def main(argv=None):
 	# means queueing behind other GPU jobs to re-read a directory.
 	if already < confirm:
 		check_lease(config)
+
+	stack.enter_context(iteration_lock(iteration,
+		autoopt.label(root, meta['id'])))
 
 	# The baseline sets the frontier and the noise band: measured beside
 	# another job, it makes every later iteration look like a win once that

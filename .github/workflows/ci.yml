@@ -19,6 +19,21 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Ruff lint
+        run: |
+          python -m pip install ruff
+          ruff check src skills tests
+
   scripts:
     runs-on: ${{ matrix.os }}
     strategy:
