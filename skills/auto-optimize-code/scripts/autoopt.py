@@ -917,6 +917,12 @@ def check_config(config):
 	config.setdefault('gpus_per_agent', 1)
 	config.setdefault('timeout_seconds', 0)
 
+	control_every = config.get('control_every')
+	if control_every is not None and (isinstance(control_every, bool)
+			or not isinstance(control_every, int) or control_every < 0):
+		fail('config.json "control_every" is {!r}; a non-negative integer '
+			'(0 disables automatic drift controls)'.format(control_every))
+
 	check_validation(config.get('external_validation'))
 	check_keep(config.get('keep'))
 
@@ -947,15 +953,17 @@ def check_config(config):
 
 # The keep rule's settings (`config.json` `keep`) and their defaults, which
 # are the rule as it has always been: a median beyond one noise band of the
-# parent's, with no minimum gain.
-KEEP_DEFAULTS = {'band_k': 1.0, 'min_gain_pct': 0.0}
+# parent's, with no minimum gain, and no paired confirmation before promote.
+KEEP_CONFIRM_MODES = ('none', 'paired')
+KEEP_DEFAULTS = {'band_k': 1.0, 'min_gain_pct': 0.0, 'confirm': 'none'}
 
 
 def check_keep(block):
 	"""`keep` is optional: `band_k`, a number above 0, the noise bands a
 	median must beat its parent's by; `min_gain_pct`, 0 or more, the least
-	gain, in percent of the parent's median, that keeps it. Null is the
-	default."""
+	gain, in percent of the parent's median, that keeps it; `confirm`,
+	'none' (default) or 'paired' (run paired.py against the parent before
+	auto-promoting on time objectives). Null is the default."""
 
 	if block is None:
 		return
@@ -969,6 +977,11 @@ def check_keep(block):
 			fail('config.json "keep" has {!r}; it takes {}'.format(key,
 				' and '.join(sorted(KEEP_DEFAULTS))))
 		if value is None:
+			continue
+		if key == 'confirm':
+			if not isinstance(value, str) or value not in KEEP_CONFIRM_MODES:
+				fail('config.json "keep.confirm" is {!r}; one of {}'.format(
+					value, ', '.join(KEEP_CONFIRM_MODES)))
 			continue
 		if isinstance(value, bool) or not isinstance(value, (int, float)) \
 				or value < 0 or (key == 'band_k' and value == 0):
@@ -984,6 +997,13 @@ def keep_settings(config):
 
 	return tuple(float(KEEP_DEFAULTS[key] if block.get(key) is None
 		else block[key]) for key in ('band_k', 'min_gain_pct'))
+
+
+def keep_confirm_mode(config):
+	"""`keep.confirm` mode: `'none'` (default) or `'paired'`."""
+
+	block = config.get('keep') or {}
+	return block.get('confirm') or KEEP_DEFAULTS['confirm']
 
 
 def check_validation(block):
@@ -2838,8 +2858,9 @@ def mine(args):
 			(os.path.join(root, 'ideas.md'), 'the ideas so far')],
 		closing='Then follow your prompt and the protocol.', root=root), end='')
 	sys.stdout.flush()
-	sys.stderr.write(spawn_line('Idea miner: stage S{}'.format(stage), config,
-		model=False))
+	if not getattr(args, 'prompt_only', False):
+		sys.stderr.write(spawn_line('Idea miner: stage S{}'.format(stage), config,
+			model=False))
 	return 0
 
 
@@ -3362,7 +3383,8 @@ def setup(args):
 				last['question'], last['answer']))
 	print(prompt, end='')
 	sys.stdout.flush()
-	sys.stderr.write(spawn_line('Setup subagent: step 2', config))
+	if not getattr(args, 'prompt_only', False):
+		sys.stderr.write(spawn_line('Setup subagent: step 2', config))
 	return 0
 
 
@@ -4094,15 +4116,21 @@ def run_paired(config, a, b, log, threads=None):
 	returncode, stdout, stderr = _run_child_forward_termination(command)
 
 	if returncode != 0:
-		return {'verdict': {3: 'over cap', 4: 'timed out'}.get(returncode,
-			'error'),
+		return {'verdict': {3: 'over cap', 4: 'timed out',
+			5: 'deadline'}.get(returncode, 'error'),
 			'threads': threads,
 			'summary': (stderr or stdout).strip()[-240:]}
 
 	data = json.loads(stdout)
-	return {'verdict': data['verdict'], 'median': data['median_b_minus_a'],
+	record = {'verdict': data['verdict'], 'median': data['median_b_minus_a'],
 		'pairs': data['pairs'], 'wins': data['b_better_in'], 'p': data['p'],
 		'threads': threads}
+	for key in ('median_a', 'median_b', 'pct_change', 'speedup',
+			'diff_ci_low', 'diff_ci_high', 'stopped_by', 'per_look_alpha',
+			'calibrated'):
+		if key in data:
+			record[key] = data[key]
+	return record
 
 
 def run_cold(config, src, folder, reps=2):
@@ -4614,13 +4642,21 @@ def ended_markdown(root, config, ended):
 		entry = paired['paired']
 		timed = (objective.get('unit') or '').strip().lower() in ('s', 'sec',
 			'seconds')
+		detail = ''
+		if 'median' in entry:
+			detail = ', {:+.3g}'.format(entry['median'])
+			if entry.get('diff_ci_low') is not None and entry.get(
+					'diff_ci_high') is not None:
+				detail += ' (approx 95% CI [{:+.3g}, {:+.3g}])'.format(
+					entry['diff_ci_low'], entry['diff_ci_high'])
+			if entry.get('speedup') is not None and timed:
+				detail += ', {:.3g}x'.format(entry['speedup'])
+			detail += ', {}/{}, p = {:.2g}'.format(entry['wins'],
+				entry['pairs'], entry['p'])
 		line = '- Paired{}, on the search\'s own input: {} vs A0, {}{}'.format(
 			'' if timed else ' timing (seconds per call, from the timing probe, '
 			'not `{}`)'.format(objective['name']),
-			label(root, paired['winner']), entry['verdict'],
-			', {:+.3g}, {}/{}, p = {:.2g}'.format(entry['median'],
-			entry['wins'], entry['pairs'], entry['p']) if 'median' in entry
-			else '')
+			label(root, paired['winner']), entry['verdict'], detail)
 
 		if paired.get('threads'):
 			t = paired['threads']
@@ -4752,6 +4788,26 @@ def end(args):
 				'nothing was written or deleted'.format(code))
 
 		paired = read_json(os.path.join(root, 'final.json'))
+		p_entry = (paired or {}).get('paired') or {}
+		if p_entry.get('verdict') == 'B worse':
+			objective = config.get('objective') or {}
+			unit = (objective.get('unit') or '').strip().lower()
+			name_low = (objective.get('name') or '').lower()
+			timed = objective.get('direction') == 'min' and (
+				unit in ('s', 'sec', 'seconds', 'ms', 'us', 'ns')
+				or 'time' in name_low or 'sec' in name_low)
+			summary_bits = (' ({:+.3g}, {}/{}, p = {:.2g})'.format(
+				p_entry['median'], p_entry['wins'], p_entry['pairs'],
+				p_entry['p']) if 'median' in p_entry else '')
+			if timed and not getattr(args, 'accept_worse', False):
+				fail('paired timing found {} is worse than A0{}; stopping '
+					'before cleanup. Re-run with --accept-worse to end on it '
+					'anyway, or choose another winner with --id'.format(
+						label(root, winner), summary_bits))
+			sys.stderr.write('WARNING: paired timing found {} is worse than '
+				'A0{}; proceeding because {}\n'.format(label(root, winner),
+					summary_bits, '--accept-worse was passed' if timed
+					else 'the objective is not time'))
 
 	round_number = state.get('round', 1)
 	summary_path = None
@@ -5505,6 +5561,38 @@ def standing(root, config, state, results=None):
 	return text
 
 
+def needs_control(root, config):
+	"""True when `control_every > 0` and at least that many non-control
+	iterations have settled since the last control (and no control brief is
+	already pending)."""
+
+	every = int(config.get('control_every') or 0)
+	if every <= 0:
+		return False
+
+	for identifier in pending_briefs(root):
+		try:
+			rec = read_json(os.path.join(root, 'briefs', '{}.json'.format(
+				identifier)))
+			if rec.get('control'):
+				return False
+		except OSError:
+			pass
+
+	since = 0
+	for identifier in sorted(i for i in iteration_ids(root) if i > 0):
+		meta = load_meta(root, identifier) or {}
+		if meta.get('control'):
+			since = 0
+			continue
+		res = load_result(root, identifier)
+		if res is not None and res.get('status') in ('ok', 'gate-failed',
+				'error'):
+			since += 1
+
+	return since >= every
+
+
 def free_slots(root, config):
 	"""One slot minus the iterations still being worked on and the
 	briefs not yet started. A STALLED one keeps its slot: it goes to a new
@@ -5619,6 +5707,24 @@ def brief_next(args):
 			'brief one slot at a time with its own, or give the command that '
 			'allocates them'.format(args.gpus))
 
+	if not args.idea_line and not args.replace and needs_control(root, config):
+		_, taken = taken_ids(root)
+		one = argparse.Namespace(**vars(args))
+		one.next = False
+		one.id = max(taken) + 1 if taken else 1
+		one.control = True
+		one.idea_line = None
+		one.title = args.title or 'Scheduled drift control'
+		one.category = args.category or 'MISC'
+		one.idea = ('Same-code drift control (scheduled by control_every={}): '
+			'make no code edits; run the benchmark on the current root to '
+			'verify the noise band and machine stability.'.format(
+				config.get('control_every')))
+		one.tried = args.tried or 'none'
+		one.sections = args.sections or None
+		print()
+		return brief(one)
+
 	if args.idea_line is not None:
 		number, line = idea_line(root, args.idea_line)
 		fields = idea_fields(line)
@@ -5717,9 +5823,10 @@ def brief(args):
 		print(iteration_prompt(root, identifier, exists=identifier
 			in iteration_ids(root)), end='')
 		sys.stdout.flush()
-		sys.stderr.write(spawn_line('{}: {}'.format(label(root, identifier),
-			(load_meta(root, identifier) or {}).get('title') or 'take over'),
-			config))
+		if not getattr(args, 'prompt_only', False):
+			sys.stderr.write(spawn_line('{}: {}'.format(label(root, identifier),
+				(load_meta(root, identifier) or {}).get('title') or 'take over'),
+				config))
 		return 0
 
 	missing = [flag for flag, value in (('--id', args.id), ('--title',
@@ -5984,7 +6091,8 @@ def brief(args):
 	print(iteration_prompt(root, identifier), end='')
 	# Dispatch metadata belongs on stderr, outside the worker prompt.
 	sys.stdout.flush()
-	sys.stderr.write(spawn_line('{}: {}'.format(me, args.title), config))
+	if not getattr(args, 'prompt_only', False):
+		sys.stderr.write(spawn_line('{}: {}'.format(me, args.title), config))
 
 	return 0
 
@@ -6480,6 +6588,111 @@ def numeric_gate_problem(root, config, result):
 	return None
 
 
+def rebase(args):
+	"""Repository mode: fork a new iteration from the current root and
+	cherry-pick an earlier iteration's commit onto it so a stale winning
+	branch can be re-tested against the new root. Conflicts (if any) are
+	left in the new worktree for the subagent to resolve before running
+	`run_iteration.py`."""
+
+	root = resolve(args.root)
+	config = load_config(root)
+
+	if not config.get('repo'):
+		fail('rebase requires repository mode (config "repo")')
+
+	require_open(root, 'rebase an iteration')
+	require_spec(root, 'rebase an iteration')
+
+	source_id = resolve_id(root, config, args.id)
+	if source_id == 0:
+		fail('cannot rebase A0 (the baseline)')
+
+	bare = os.path.join(root, 'repo.git')
+	if subprocess.run(['git', '-C', bare, 'rev-parse', '--verify', '-q',
+			'autoopt/{}^{{commit}}'.format(source_id)],
+			capture_output=True).returncode != 0:
+		fail('{} has no commit to rebase'.format(label(root, source_id)))
+
+	source_meta = load_meta(root, source_id) or {}
+	source_title = args.title or 'Rebase {}: {}'.format(
+		label(root, source_id), source_meta.get('title') or 'change')
+	category = source_meta.get('category') or 'MISC'
+	if category not in CATEGORIES:
+		category = 'MISC'
+
+	with Lock(root):
+		state = load_state(root)
+		existing = iteration_ids(root)
+		branches, taken = taken_ids(root)
+		identifier = (to_id(root, args.new_id, '--new-id')
+			if args.new_id is not None else (max(taken) + 1 if taken else 1))
+
+		if identifier in existing:
+			fail('iteration {} already exists at {}'.format(identifier,
+				iteration_dir(root, identifier)))
+		if identifier in branches:
+			fail('a branch named autoopt/{} already exists in {}'.format(
+				identifier, bare))
+
+		parent = state['root']
+		if source_id == parent:
+			fail('{} is already the current root'.format(label(root, source_id)))
+
+		target = iteration_dir(root, identifier)
+		checkout = checkout_dir(root, identifier, config)
+
+		if checkout != target:
+			os.makedirs(target)
+
+		try:
+			git('-C', bare, 'worktree', 'add', '-q', '-b',
+				'autoopt/{}'.format(identifier), checkout,
+				'autoopt/{}'.format(parent))
+		except RuntimeError as error:
+			if checkout != target:
+				os.rmdir(target)
+			fail('could not create iteration {}: {}'.format(identifier, error))
+
+		pick = subprocess.run(['git', '-C', checkout, 'cherry-pick',
+			'autoopt/{}'.format(source_id)], capture_output=True, text=True)
+		conflicts = []
+		if pick.returncode != 0:
+			diff_u = subprocess.run(['git', '-C', checkout, 'diff',
+				'--name-only', '--diff-filter=U'], capture_output=True,
+				text=True)
+			conflicts = [line.strip() for line in diff_u.stdout.splitlines()
+				if line.strip()]
+
+		meta = {
+			'id': identifier, 'parent': parent,
+			'rebased_from': source_id,
+			'round': state['round'], 'title': source_title,
+			'category': category, 'topic': source_meta.get('topic') or '',
+			'branch': 'autoopt/{}'.format(identifier),
+			'created': now(),
+		}
+		write_json(os.path.join(target, 'meta.json'), meta)
+		refresh_notes(root)
+
+	print('rebased {} onto {} -> {} ({})'.format(
+		label(root, source_id), label(root, parent), label(root, identifier),
+		checkout))
+	if conflicts:
+		print('conflicts to resolve before running run_iteration.py: {}'.format(
+			', '.join(conflicts)))
+		print('resolve the conflicts in {}, then `git -C {} cherry-pick '
+			'--continue` and run `run_iteration.py` to re-measure.'.format(
+				checkout, checkout))
+	elif pick.returncode != 0:
+		print('cherry-pick exited {}: {}'.format(pick.returncode,
+			(pick.stderr or pick.stdout).strip()))
+	else:
+		print('cherry-pick succeeded cleanly; run `run_iteration.py` on {} to '
+			're-measure against {}.'.format(target, label(root, parent)))
+	return 0
+
+
 def promote(args):
 	root = resolve(args.root)
 	state = load_state(root)
@@ -6590,7 +6803,8 @@ SETTABLE = {
 	'task': str, 'gpus_per_agent': int, 'runs_per_iteration': int, 'confirm_runs': int,
 	'staged': bool, 'timeout_seconds': float, 'gpu': bool, 'gpu_command': str,
 	'floor': float, 'workers': int, 'busy_percent': float,
-	'keep.band_k': float, 'keep.min_gain_pct': float,
+	'control_every': int,
+	'keep.band_k': float, 'keep.min_gain_pct': float, 'keep.confirm': str,
 	'tests.command': str, 'tests.timeout_seconds': float, 'tests.path': str,
 	'external_validation.note': str, 'subagent_model': str, 'promote': str,
 	'loop_handback': int, 'allow_build_changes': bool,
@@ -6705,8 +6919,10 @@ def config_change(args):
 			except ValueError:
 				fail('{} takes a {}; got {!r}'.format(key, kind.__name__, text))
 
-			if kind is int and value is not None and value < 1:
-				fail('{} must be at least 1; got {}'.format(key, value))
+			if kind is int and value is not None and value < (
+					0 if key == 'control_every' else 1):
+				fail('{} must be at least {}; got {}'.format(key,
+					0 if key == 'control_every' else 1, value))
 
 			if key == 'promote' and value not in PROMOTE_MODES:
 				fail('promote is one of {}; got {!r}'.format(
@@ -9995,6 +10211,12 @@ def keep_verdict(config, result, parent_result):
 
 	gain = base - median if direction == 'min' else median - base
 	band_k, minimum = keep_settings(config)
+	n_runs = result.get('n_runs')
+	if n_runs is not None and n_runs < 3 and minimum <= KEEP_DEFAULTS[
+			'min_gain_pct']:
+		return False, ('only {} run(s) completed (< 3) with no '
+			'keep.min_gain_pct set; use at least 3 runs or set '
+			'keep.min_gain_pct to keep low-run iterations'.format(n_runs))
 	needed = None if band is None else band_k * band
 	bands = 'the noise band {}'.format(fmt(band)) if band_k == KEEP_DEFAULTS[
 		'band_k'] else '{:g} x the noise band {} = {}'.format(band_k, fmt(band),
@@ -12781,6 +13003,9 @@ def build_parser():
 		'idea comes from, by number (1-based) or by text only that untried '
 		'line contains: its text is the idea when --idea is not given, and '
 		'the subagent\'s finish strikes the line')
+	brief_parser.add_argument('--prompt-only', action='store_true',
+		help='print only the prompt on stdout; suppress the Agent-tool spawn '
+		'line on stderr')
 	brief_parser.add_argument('--tried', help='the iterations '
 		'that already touched this code and what each measured, or "none"; '
 		'text, or @file')
@@ -12848,6 +13073,9 @@ def build_parser():
 		'for a new subagent that continues after one died')
 	group.add_argument('--done', action='store_true', help='the setup '
 		'subagent: close step 2; refuses, naming what is missing')
+	setter.add_argument('--prompt-only', action='store_true',
+		help='print only the prompt on stdout; suppress the Agent-tool spawn '
+		'line on stderr')
 	setter.set_defaults(func=setup)
 
 	dropper = subparsers.add_parser('drop', help='strike an untried '
@@ -12871,6 +13099,9 @@ def build_parser():
 	miner.add_argument('--without-profile', action='store_true', help='open '
 		'stage S1 although A0 has no profile yet (the ideas are then priced '
 		'blind)')
+	miner.add_argument('--prompt-only', action='store_true',
+		help='print only the prompt on stdout; suppress the Agent-tool spawn '
+		'line on stderr')
 	miner.set_defaults(func=mine)
 
 	prover = subparsers.add_parser('prove', help='step 2: copies of A0 for '
@@ -12968,6 +13199,9 @@ def build_parser():
 	looper.add_argument('--stop', action='store_true', help='ask the open '
 		'phase to stop: its next `brief --next` briefs nothing and tells it '
 		'to close after outstanding work settles')
+	looper.add_argument('--prompt-only', action='store_true',
+		help='print only the prompt on stdout; suppress any Agent-tool spawn '
+		'line on stderr')
 	looper.set_defaults(func=loop)
 
 	profiler = subparsers.add_parser('profile', help='run checks.profile on '
@@ -13041,6 +13275,16 @@ def build_parser():
 	five.add_argument('root')
 	five.add_argument('--id', required=True)
 	five.set_defaults(func=promote)
+
+	rebaser = subparsers.add_parser('rebase', help='repository mode: fork a '
+		'new iteration from the current root and cherry-pick an earlier '
+		'iteration onto it for fresh re-measurement')
+	rebaser.add_argument('root')
+	rebaser.add_argument('--id', required=True, help='iteration to cherry-pick')
+	rebaser.add_argument('--new-id', help='id for the new iteration (default: '
+		'next free id)')
+	rebaser.add_argument('--title', help='override the rebased iteration title')
+	rebaser.set_defaults(func=rebase)
 
 	val = subparsers.add_parser('validate', help='run the external '
 		'validation once against the root; recorded, never gated on')
@@ -13132,6 +13376,9 @@ def build_parser():
 		'ending: archive ended.json as ended-<n>.json, restart the '
 		'publisher; refused once step 5 has shipped the winner '
 		'(reopen-lock.json). The clean-up stays')
+	ender.add_argument('--accept-worse', action='store_true',
+		help='allow ending on a winner whose paired timing verdict is '
+		'`B worse` on a time objective')
 	ender.set_defaults(func=end)
 
 	path_parser = subparsers.add_parser('path', help='the path to an '

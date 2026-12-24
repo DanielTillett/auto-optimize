@@ -591,6 +591,34 @@ def next_action(work, rows):
 	return stage, kind, text
 
 
+def explain_next(work, rows):
+	"""Structured explanation of the next action for `--json` / `--explain`."""
+
+	stage, kind, text, argv = next_action_spec(work, rows)
+	prerequisites = [name for name, status, _, _ in rows if status == COMPLETE]
+	blocking = [
+		{'stage': name, 'status': status, 'summary': summary}
+		for name, status, summary, _ in rows
+		if status != COMPLETE
+	]
+	reasons = {
+		'run': 'mechanical step ready to run under step 0 settings',
+		'agent': 'requires agent/session judgment or subagent dispatch',
+		'wait': 'background command is currently running',
+		'stop': 'requires a user decision not pre-authorized in step 0',
+		'done': 'all stages are complete',
+	}
+	return {
+		'stage': stage,
+		'kind': kind,
+		'text': text,
+		'argv': argv,
+		'reason': reasons.get(kind, kind),
+		'prerequisites': prerequisites,
+		'blocking': blocking,
+	}
+
+
 def next_text(work, rows):
 	name, kind, text = next_action(work, rows)
 
@@ -622,6 +650,10 @@ def main(argv=None):
 	parser.add_argument('--run', action='store_true', help='with `next`: '
 		'run the command when the stage\'s command is mechanical and the '
 		'step 0 answers allow it')
+	parser.add_argument('--json', action='store_true', help='with `next`: '
+		'print the next action and explanation as JSON')
+	parser.add_argument('--explain', action='store_true', help='with `next`: '
+		'include reason, completed prerequisites, and remaining blockers')
 	args = parser.parse_args(argv)
 	work = os.path.abspath(os.path.expanduser(args.work))
 
@@ -646,11 +678,25 @@ def main(argv=None):
 			mark=args.command == 'next')
 
 		if notice:
-			print(notice)
+			if args.command == 'next' and args.json:
+				sys.stderr.write(notice + '\n')
+			else:
+				print(notice)
 
 	if args.command == 'next':
-		print(next_text(work, rows))
-		name, kind, text, argv = next_action_spec(work, rows)
+		info = explain_next(work, rows)
+		if args.json:
+			print(json.dumps(info, indent='\t'))
+		else:
+			print(next_text(work, rows))
+			if args.explain:
+				print('reason: {}'.format(info['reason']))
+				print('prerequisites: {}'.format(', '.join(
+					info['prerequisites']) or 'none'))
+				print('blocking: {}'.format(', '.join(
+					'{} ({})'.format(b['stage'], b['status'])
+					for b in info['blocking']) or 'none'))
+		kind, text, argv = info['kind'], info['text'], info['argv']
 
 		if args.run and kind == 'run':
 			import shlex

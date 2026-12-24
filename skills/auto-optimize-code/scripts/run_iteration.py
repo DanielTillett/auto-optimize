@@ -847,6 +847,34 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 	if meta['id'] in autoopt.lineage(root, head):
 		return ['keep: passes; already on the root\'s path']
 
+	if (autoopt.keep_confirm_mode(config) == 'paired'
+			and (config.get('checks') or {}).get('time')
+			and config['objective']['direction'] == 'min'):
+		parent_id = meta.get('parent')
+		parent_commit = (autoopt.load_result(root, parent_id) or {}).get(
+			'commit') if parent_id is not None else None
+		own_commit = result.get('commit')
+		if parent_commit and own_commit:
+			folder = os.path.join(autoopt.iteration_dir(root, meta['id']),
+				'confirm_paired')
+			a_dir = autoopt.export_tree(root, parent_commit, os.path.join(
+				folder, parent_commit[:12]))
+			b_dir = autoopt.export_tree(root, own_commit, os.path.join(
+				folder, own_commit[:12]))
+			paired_rec = autoopt.run_paired(config, a_dir, b_dir,
+				os.path.join(folder, 'paired.log'))
+			keep['paired'] = paired_rec
+			if paired_rec.get('verdict') != 'B better':
+				keep['promoted'] = False
+				autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+					meta['id']), 'result.json'), result)
+				return ['keep: passes ({}); paired confirmation against {} '
+					'was {} (not promoted)'.format(keep['why'],
+						autoopt.label(root, parent_id),
+						paired_rec.get('verdict'))]
+			autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+				meta['id']), 'result.json'), result)
+
 	done = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
 		'promote', root, '--id', str(meta['id'])], capture_output=True,
 		text=True)

@@ -827,13 +827,32 @@ def inputs_digest(work, documents, after, names=None):
 	"""A digest of everything the chosen documents are rendered and pushed
 	from: every file in their folders except what is rendered or posted from
 	them, the unit-test branch's tip commit, the `after` answers of
-	DIGEST_AFTER, the `--branch` names, and the winner, so a promotion after
+	DIGEST_AFTER, the `--branch` names, the resolved GitHub destination slug,
+	and the winner id and commit, so a promotion or destination change after
 	the rehearsal makes it stale."""
 
-	ended = autoopt.load_ended(os.path.join(work, 'autooptimize')) or {}
+	root = os.path.join(work, 'autooptimize')
+	ended = autoopt.load_ended(root) or {}
+	winner = ended.get('winner') or {}
+	winner_id = winner.get('id')
+	winner_commit = winner.get('commit')
+	if not winner_commit and winner_id is not None:
+		try:
+			winner_commit = (autoopt.load_result(root, winner_id) or {}).get(
+				'commit')
+		except Exception:
+			winner_commit = None
+	slug = None
+	try:
+		config = autoopt.load_config(root)
+		original = autoopt.original_of(work, config)
+		slug = autoopt.github_slug(original.get('remote_url'))
+	except Exception:
+		slug = None
+
 	hasher = hashlib.sha256()
 	hasher.update(json.dumps([{key: after.get(key) for key in DIGEST_AFTER},
-		names or {}, (ended.get('winner') or {}).get('id')], sort_keys=True
+		names or {}, winner_id, winner_commit, slug], sort_keys=True
 		).encode() + b'\0')
 
 	for document in documents:
@@ -1085,8 +1104,9 @@ def post(args):
 
 	if inputs_digest(work, documents, after, names) != args.digest:
 		fail('the documents\' inputs changed since the rehearsal the user '
-			'reviewed (their files, or after.branch_prefix, after.pr_remote or '
-			'after.pr_head_owner): rehearse again and show them the new batch')
+			'reviewed (their files, the target repository or winner commit, '
+			'or after.branch_prefix, after.pr_remote or after.pr_head_owner): '
+			'rehearse again and show them the new batch')
 
 	if record.get('documents') != documents:
 		fail('the chosen documents changed since the rehearsal: rehearse again')
