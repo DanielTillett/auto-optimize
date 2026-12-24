@@ -3309,7 +3309,7 @@ function renderCompare() {
 	const rowB = iters.find((r) => r.id === state.compareB);
 	if (!rowA || !rowB) return;
 
-	const objMeta = (snap.config && snap.config.objective) || {};
+	const objMeta = snap.objective || (snap.config && snap.config.objective) || {};
 	const dir = objMeta.direction || 'min';
 	const unit = objMeta.unit ? ` ${objMeta.unit}` : '';
 	const medA = rowA.objective ? rowA.objective.median : null;
@@ -3318,6 +3318,8 @@ function renderCompare() {
 	const pct = (delta != null && medA) ? (100 * delta / Math.abs(medA)) : null;
 	const improved = delta != null && (dir === 'min' ? delta < 0 : delta > 0);
 	const worsened = delta != null && (dir === 'min' ? delta > 0 : delta < 0);
+	const fmtTests = (t) => (t === true || (t && t.pass === true)) ? 'pass'
+		: (t === false || (t && t.pass === false)) ? 'FAIL' : '–';
 
 	const summary = el('div', { class: 'compare-summary' }, [
 		el('div', { class: 'compare-metric' }, [
@@ -3341,8 +3343,7 @@ function renderCompare() {
 		el('div', { class: 'compare-metric' }, [
 			el('span', { class: 'muted', text: 'Tests (A / B)' }),
 			el('strong', {
-				text: `${rowA.tests ? (rowA.tests.pass ? 'pass' : 'FAIL') : '–'} / `
-					+ `${rowB.tests ? (rowB.tests.pass ? 'pass' : 'FAIL') : '–'}`,
+				text: `${fmtTests(rowA.tests)} / ${fmtTests(rowB.tests)}`,
 			}),
 		]),
 	]);

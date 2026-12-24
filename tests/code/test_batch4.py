@@ -124,7 +124,37 @@ def main():
 				for i in rep_bad['issues']),
 			str(rep_bad))
 
-	# 3. Dashboard iteration comparison view markup & JS syntax
+		# Missing current root directory -> doctor reports error (never ok=True)
+		state_data = autoopt.load_state(root)
+		state_data['root'] = 7
+		autoopt.save_state(root, state_data)
+		done_missing_root = subprocess.run([
+			sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
+			'doctor', work, '--json',
+		], capture_output=True, text=True)
+		suite.equal('doctor on missing root exits 1',
+			done_missing_root.returncode, 1)
+		rep_mroot = json.loads(done_missing_root.stdout)
+		suite.check('doctor flags missing current root A7',
+			rep_mroot['ok'] is False
+			and any('A7' in i['message'] for i in rep_mroot['issues']),
+			str(rep_mroot))
+
+		# Missing config.json -> doctor still emits structured JSON report
+		os.remove(os.path.join(root, 'config.json'))
+		done_nocfg = subprocess.run([
+			sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
+			'doctor', work, '--json',
+		], capture_output=True, text=True)
+		suite.equal('doctor on missing config.json exits 1',
+			done_nocfg.returncode, 1)
+		rep_nocfg = json.loads(done_nocfg.stdout)
+		suite.check('doctor emits structured JSON error for missing config.json',
+			rep_nocfg['ok'] is False
+			and any(i['area'] == 'config' for i in rep_nocfg['issues']),
+			str(rep_nocfg))
+
+	# 3. Dashboard iteration comparison view markup, JS syntax & behavior
 	static_dir = os.path.join(SCRIPTS, 'dashboard', 'static')
 	html = open(os.path.join(static_dir, 'index.html')).read()
 	js = open(os.path.join(static_dir, 'dashboard.js')).read()
@@ -140,6 +170,70 @@ def main():
 			['node', '--check', os.path.join(static_dir, 'dashboard.js')],
 			capture_output=True, text=True)
 		suite.equal('dashboard.js passes node --check', js_check.returncode, 0)
+
+		# Behavioral test: execute renderCompare against actual scan.py schema
+		# (top-level snap.objective + nullable boolean row.tests).
+		start = js.index('function renderCompare()')
+		end = js.index('\nfunction renderAll()')
+		render_compare_src = js[start:end]
+		node_harness = """
+const makeEl = (tag, props = {}, children = []) => ({
+  tag, props, children, dataset: {}, style: {}, hidden: false, value: '',
+  set innerHTML(v) { if (v === '') this.children = []; },
+  appendChild(c) { this.children.push(c); },
+  get text() { return this.props.text || ''; },
+});
+const el = (tag, props = {}, children = []) => makeEl(tag, props, children);
+const fmt = { sig: (v) => String(v) };
+const nodes = {
+  'compare-card': makeEl('figure'),
+  'compare-a': makeEl('select'),
+  'compare-b': makeEl('select'),
+  'compare-body': makeEl('div'),
+};
+const $ = (id) => nodes[id] || null;
+global.document = { createElement: (tag) => makeEl(tag) };
+const state = {
+  compareA: 0, compareB: 1,
+  snapshot: {
+    objective: { name: 'throughput', direction: 'max', unit: 'ops/s' },
+    state: { root: 1 },
+    iterations: [
+      { id: 0, label: 'A0', title: 'base', objective: { median: 10 }, tests: true, runs: [{ seed: 1, objective: 10 }], gates: {} },
+      { id: 1, label: 'A1', title: 'fast', objective: { median: 12 }, tests: false, runs: [{ seed: 1, objective: 12 }], gates: {} },
+      { id: 2, label: 'A2', title: 'none', objective: { median: 11 }, tests: null, runs: [], gates: {} },
+    ],
+  },
+};
+""" + render_compare_src + """
+renderCompare();
+const metrics = nodes['compare-body'].children[0].children;
+const deltaNode = metrics[2].children[1];
+const testsNode = metrics[3].children[1];
+const out = {
+  deltaClass: deltaNode.props.class,
+  deltaText: deltaNode.props.text,
+  testsText: testsNode.props.text,
+};
+state.compareB = 2;
+renderCompare();
+out.testsNull = nodes['compare-body'].children[0].children[3].children[1].props.text;
+console.log(JSON.stringify(out));
+"""
+		node_run = subprocess.run(['node', '-e', node_harness],
+			capture_output=True, text=True)
+		suite.equal('renderCompare node harness exits 0',
+			node_run.returncode, 0)
+		if node_run.returncode == 0:
+			res_js = json.loads(node_run.stdout)
+			suite.equal('max-direction improvement gets good class',
+				res_js['deltaClass'], 'good')
+			suite.check('delta includes unit ops/s',
+				'ops/s' in res_js['deltaText'], res_js['deltaText'])
+			suite.equal('boolean tests true/false renders pass / FAIL',
+				res_js['testsText'], 'pass / FAIL')
+			suite.equal('nullable tests true/null renders pass / –',
+				res_js['testsNull'], 'pass / –')
 
 	# 4. CI workflow wiring
 	ci_text = open(os.path.join(REPO, '.github', 'workflows', 'ci.yml')).read()

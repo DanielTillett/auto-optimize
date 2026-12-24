@@ -184,14 +184,43 @@ def main():
 			checks={'time': 'echo 1.0'})
 		meta1 = autoopt.load_meta(root, 1)
 		res1 = autoopt.load_result(root, 1)
+
+		# Interrupted paired confirmation leaves pending-confirm (never eligible for best_id)
+		res1_pending = dict(res1, keep={'verdict': 'pending-confirm',
+			'screen_verdict': 'pass', 'why': 'better'})
+		autoopt.write_json(os.path.join(autoopt.iteration_dir(root, 1),
+			'result.json'), res1_pending)
+		with mock.patch.object(autoopt, 'export_tree',
+				side_effect=RuntimeError('simulated export crash')):
+			try:
+				run_iteration.promote_on_keep(root, cfg_paired, meta1,
+					res1_pending)
+			except RuntimeError:
+				pass
+		suite.equal('interrupted paired confirmation stays pending-confirm',
+			autoopt.load_result(root, 1)['keep']['verdict'], 'pending-confirm')
+		suite.equal('best_id ignores pending-confirm candidate',
+			autoopt.best_id(root, cfg_paired), 2)
+
 		with mock.patch.object(autoopt, 'run_paired', return_value={
 			'verdict': 'no difference resolved', 'median': 0.0,
 			'pairs': 24, 'wins': 12, 'p': 1.0,
 		}) as mocked_paired:
-			lines = run_iteration.promote_on_keep(root, cfg_paired, meta1, res1)
-			# Re-running without rerun=True must reuse cached paired verdict
-			run_iteration.promote_on_keep(root, cfg_paired, meta1,
+			lines = run_iteration.promote_on_keep(root, cfg_paired, meta1,
 				autoopt.load_result(root, 1))
+			# Reconstruct re-aggregation with pending-confirm + cached paired record
+			reagg = autoopt.load_result(root, 1)
+			reagg['keep'] = {'verdict': 'pending-confirm',
+				'screen_verdict': 'pass', 'why': 'better',
+				'paired': reagg['keep']['paired']}
+			run_iteration.promote_on_keep(root, cfg_paired, meta1, reagg)
+			# Changing build_env invalidates cached paired confirmation
+			cfg_paired_env2 = dict(cfg_paired, build_env={'CC': 'clang'})
+			reagg2 = autoopt.load_result(root, 1)
+			reagg2['keep'] = {'verdict': 'pending-confirm',
+				'screen_verdict': 'pass', 'why': 'better',
+				'paired': reagg2['keep']['paired']}
+			run_iteration.promote_on_keep(root, cfg_paired_env2, meta1, reagg2)
 		suite.check('keep.confirm=paired blocks promotion on inconclusive',
 			any('not promoted' in ln for ln in lines)
 			and autoopt.load_state(root)['root'] == 0,
@@ -200,8 +229,8 @@ def main():
 			autoopt.load_result(root, 1)['keep']['verdict'], 'fail')
 		suite.equal('best_id does not select iteration that failed paired confirm',
 			autoopt.best_id(root, cfg_paired), 2)
-		suite.equal('cached paired confirmation is not re-rolled on re-run',
-			mocked_paired.call_count, 1)
+		suite.equal('paired cache reused on same env and invalidated on build_env change',
+			mocked_paired.call_count, 2)
 		suite.check('paired confirmation exports under check/confirm, not confirm_paired',
 			os.path.isdir(os.path.join(autoopt.iteration_dir(root, 1), 'check', 'confirm'))
 			and not os.path.exists(os.path.join(autoopt.iteration_dir(root, 1), 'confirm_paired')))

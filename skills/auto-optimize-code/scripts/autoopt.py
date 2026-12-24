@@ -6644,8 +6644,15 @@ def doctor(args):
 	unfinished iterations, pending briefs, and disk space without mutating
 	anything."""
 
-	root = resolve(args.root)
-	work = os.path.dirname(root)
+	given = os.path.abspath(os.path.expanduser(args.root))
+	if os.path.basename(given) == 'autooptimize':
+		root = given
+	elif os.path.isdir(os.path.join(given, 'autooptimize')):
+		root = os.path.join(given, 'autooptimize')
+	else:
+		root = given
+	work = os.path.dirname(root) if os.path.basename(root) == 'autooptimize' \
+		else root
 	issues = []
 
 	def add_issue(severity, area, message, recovery=None):
@@ -6657,11 +6664,17 @@ def doctor(args):
 		})
 
 	config = None
-	try:
-		config = load_config(root)
-	except SystemExit as exc:
-		add_issue('error', 'config', 'config.json invalid: {}'.format(exc),
-			'inspect {}/config.json'.format(root))
+	cfg_path = os.path.join(root, 'config.json')
+	if not os.path.exists(cfg_path):
+		add_issue('error', 'config',
+			'config.json is missing under {}'.format(root),
+			'initialize a search with `autoopt.py init` or check the path')
+	else:
+		try:
+			config = load_config(root)
+		except (Exception, SystemExit) as exc:
+			add_issue('error', 'config', 'config.json invalid: {}'.format(exc),
+				'inspect {}'.format(cfg_path))
 
 	state = None
 	try:
@@ -6691,6 +6704,14 @@ def doctor(args):
 
 	runners = live_runners(root) if config is not None else {}
 	ids = iteration_ids(root)
+	if state is not None and state.get('root') is not None \
+			and state['root'] not in ids:
+		root_lbl = label(root, state['root'])
+		add_issue('error', 'worktree',
+			'current root {} directory is missing under iterations/'.format(
+				root_lbl),
+			'restore with `autoopt.py restore {} --id {}`'.format(
+				work, root_lbl))
 	settled = 0
 	for identifier in ids:
 		idir = iteration_dir(root, identifier)

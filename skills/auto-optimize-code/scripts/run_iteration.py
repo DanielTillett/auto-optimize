@@ -880,7 +880,7 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 
 	if not keep:
 		return []
-	if keep['verdict'] != 'pass':
+	if keep['verdict'] not in ('pass', 'pending-confirm'):
 		return ['keep: no, ' + keep['why']]
 	if no_promote:
 		return ['keep: passes ({}); not promoted (--no-promote)'.format(
@@ -899,6 +899,8 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 		return ['keep: passes; already on the root\'s path']
 
 	if meta.get('parent') != head:
+		if keep['verdict'] == 'pending-confirm':
+			keep['verdict'] = 'fail'
 		keep['promoted'] = False
 		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 			meta['id']), 'result.json'), result)
@@ -913,6 +915,7 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 		parent_commit = (autoopt.load_result(root, parent_id) or {}).get(
 			'commit') if parent_id is not None else None
 		own_commit = result.get('commit')
+		fp = env_fingerprint(config)
 
 		if not autoopt.is_time_objective(config) or not time_cmd \
 				or not parent_commit or not own_commit:
@@ -936,9 +939,15 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 		if (not rerun and cached.get('parent_commit') == parent_commit
 				and cached.get('commit') == own_commit
 				and cached.get('command') == time_cmd
+				and cached.get('env_fingerprint') == fp
 				and 'verdict' in cached):
 			paired_rec = cached
 		else:
+			if keep['verdict'] != 'pending-confirm':
+				keep['screen_verdict'] = 'pass'
+				keep['verdict'] = 'pending-confirm'
+				autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+					meta['id']), 'result.json'), result)
 			folder = os.path.join(autoopt.iteration_dir(root, meta['id']),
 				'check', 'confirm')
 			a_dir = autoopt.export_tree(root, parent_commit, os.path.join(
@@ -948,7 +957,7 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 			paired_rec = dict(autoopt.run_paired(config, a_dir, b_dir,
 				os.path.join(folder, 'paired.log')),
 				parent_commit=parent_commit, commit=own_commit,
-				command=time_cmd)
+				command=time_cmd, env_fingerprint=fp)
 			keep['paired'] = paired_rec
 
 		if paired_rec.get('verdict') != 'B better':
@@ -962,6 +971,7 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 			return ['keep: passes screening; paired confirmation against {} '
 				'was {} (not promoted)'.format(autoopt.label(root, parent_id),
 					paired_rec.get('verdict'))]
+		keep['verdict'] = 'pass'
 		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 			meta['id']), 'result.json'), result)
 
@@ -1522,7 +1532,18 @@ def _run_main_body(argv, stack):
 		and not meta.get('control') and not meta.get('split')):
 		passes, why = autoopt.keep_verdict(config, result,
 			autoopt.load_result(root, meta['parent']))
-		result['keep'] = {'verdict': 'pass' if passes else 'fail', 'why': why}
+		needs_confirm = (
+			passes and autoopt.keep_confirm_mode(config) == 'paired'
+			and config.get('promote', 'orchestrator') == 'auto'
+			and not args.no_promote and not meta.get('after_end')
+		)
+		result['keep'] = {
+			'verdict': 'pending-confirm' if needs_confirm
+				else ('pass' if passes else 'fail'),
+			'why': why,
+		}
+		if needs_confirm:
+			result['keep']['screen_verdict'] = 'pass'
 		if not args.rerun and prior_keep.get('paired'):
 			result['keep']['paired'] = prior_keep['paired']
 
