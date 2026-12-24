@@ -14,22 +14,21 @@ line of stdout, and exits non-zero if its output is wrong; any failure stops
 the comparison. `{src}` is the side's directory and `{side}` its name, `a` or
 `b`.
 
-After `--min-pairs` pairs, and after each pair from then on, an exact
-two-sided sign test on the paired differences is checked; the comparison
-stops as soon as p < `--alpha`, and otherwise runs to `--max-pairs`. With the
-defaults a unanimous result stops at 9 pairs and a close call runs all 24.
+After `--min-pairs` non-tied pairs, and after each pair from then on, an exact
+two-sided sign test on the paired differences is checked against a calibrated
+per-look threshold whose family-wise false-positive rate over
+`--min-pairs..--max-pairs` is at most `--alpha` (pass `--uncalibrated` to use
+`--alpha` directly at each look). With the defaults (`--min-pairs 8`,
+`--max-pairs 24`, `--alpha 0.005`), a unanimous result stops at 11 pairs
+(family-wise false-positive rate 0.43%) and a close call runs all 24.
 
 The two unrecorded runs also price the comparison: `priced` in the log gives
 a pair's seconds and the hours `--min-pairs` and `--max-pairs` take. With
 `--cap-hours`, a comparison whose `--min-pairs` would pass the cap exits 3
 before the first pair. Every later run is killed past `--run-timeout` seconds
 (default: ten times that side's unrecorded run, plus 60), and that exits 4.
-
-Looking after every pair raises the chance of a false difference above the
-per-look alpha. With alpha 0.005 and looks from pair 8 to 24 it is 1.2%
-under no real difference (simulated, 200,000 trials); at alpha 0.01 it would
-be 2.2%. Deciding by eye on 10 wins of 12 pairs has a 3.9% false-positive
-rate.
+With `--deadline-hours`, a hard wall-clock budget stops cleanly between runs
+with an inconclusive verdict (or exits 5 if zero pairs finished).
 """
 
 import os
@@ -62,10 +61,10 @@ def sign_test(wins, losses):
 	return min(1.0, 2 * tail)
 
 
-def exact_sequential_fpr(min_pairs, max_pairs, per_look_alpha):
+def exact_sequential_fpr(min_pairs, max_pairs, per_look_alpha, _p_table=None):
 	"""Exact family-wise false-positive rate of the two-sided sign test when
-	checked after every pair from `min_pairs` to `max_pairs` under p = 0.5
-	(continuous null, no ties)."""
+	checked after every non-tied pair from `min_pairs` to `max_pairs` under
+	p = 0.5."""
 
 	probs = {0: 1.0}
 	stopped = 0.0
@@ -78,8 +77,10 @@ def exact_sequential_fpr(min_pairs, max_pairs, per_look_alpha):
 			nxt[w + 1] = nxt.get(w + 1, 0.0) + half
 		if n >= min_pairs:
 			keep = {}
+			row = _p_table[n] if _p_table is not None else None
 			for w, pr in nxt.items():
-				if sign_test(w, n - w) < per_look_alpha:
+				p_val = row[w] if row is not None else sign_test(w, n - w)
+				if p_val < per_look_alpha:
 					stopped += pr
 				else:
 					keep[w] = pr
@@ -90,21 +91,31 @@ def exact_sequential_fpr(min_pairs, max_pairs, per_look_alpha):
 	return stopped
 
 
-def calibrated_per_look_alpha(min_pairs, max_pairs, target_alpha):
+def calibrated_per_look_alpha(min_pairs, max_pairs, target_alpha, deadline=None):
 	"""Largest per-look threshold <= `target_alpha` whose exact sequential
-	family-wise false-positive rate over `min_pairs..max_pairs` is at most
-	`target_alpha`."""
+	family-wise false-positive rate over `min_pairs..max_pairs` non-tied pairs
+	is at most `target_alpha`."""
 
 	if target_alpha <= 0.0:
 		return 0.0
 
-	if exact_sequential_fpr(min_pairs, max_pairs, target_alpha) <= target_alpha:
+	p_table = {}
+	for n in range(min_pairs, max_pairs + 1):
+		if deadline is not None and time.monotonic() >= deadline:
+			return None
+		p_table[n] = [sign_test(w, n - w) for w in range(n + 1)]
+
+	if exact_sequential_fpr(min_pairs, max_pairs, target_alpha,
+			_p_table=p_table) <= target_alpha:
 		return target_alpha
 
 	low, high = 0.0, target_alpha
 	for _ in range(60):
+		if deadline is not None and time.monotonic() >= deadline:
+			return None
 		mid = 0.5 * (low + high)
-		if exact_sequential_fpr(min_pairs, max_pairs, mid) <= target_alpha:
+		if exact_sequential_fpr(min_pairs, max_pairs, mid,
+				_p_table=p_table) <= target_alpha:
 			low = mid
 		else:
 			high = mid
@@ -114,15 +125,15 @@ def calibrated_per_look_alpha(min_pairs, max_pairs, target_alpha):
 
 def median_diff_ci(diffs, alpha=0.05):
 	"""Approximate (1 - alpha) order-statistic confidence interval for the
-	median of `diffs` (unadjusted for sequential stopping)."""
+	median of `diffs` (unadjusted for sequential stopping). Returns
+	`(low, high, coverage)` or `(None, None, None)` when `n` is too small to
+	achieve at least `1 - alpha` nominal coverage (n < 6 for 95%)."""
 
 	n = len(diffs)
-	if n == 0:
-		return None, None
-	ordered = sorted(diffs)
-	if n == 1:
-		return ordered[0], ordered[0]
+	if n < 2:
+		return None, None, None
 
+	ordered = sorted(diffs)
 	half = alpha / 2.0
 	k = -1
 	cum = 0.0
@@ -135,8 +146,11 @@ def median_diff_ci(diffs, alpha=0.05):
 			break
 
 	if k < 0:
-		return ordered[0], ordered[-1]
-	return ordered[k], ordered[n - 1 - k]
+		return None, None, None
+
+	tail = sum(math.comb(n, i) for i in range(k + 1)) / denom
+	coverage = 1.0 - 2.0 * tail
+	return ordered[k], ordered[n - 1 - k], coverage
 
 
 def run_once(args, side, directory, timeout=None):
@@ -197,14 +211,25 @@ def _run_main(argv=None):
 		parser.error('--max-pairs ({}) must be at least 1 and at least '
 			'--min-pairs ({})'.format(args.max_pairs, args.min_pairs))
 
-	if args.deadline_hours is not None and args.deadline_hours <= 0:
-		parser.error('--deadline-hours ({}) must be positive'.format(
-			args.deadline_hours))
+	if args.deadline_hours is not None and (
+			not math.isfinite(args.deadline_hours) or args.deadline_hours <= 0):
+		parser.error('--deadline-hours ({}) must be a finite positive number'
+			.format(args.deadline_hours))
 
-	per_look_alpha = args.alpha if args.uncalibrated else \
-		calibrated_per_look_alpha(args.min_pairs, args.max_pairs, args.alpha)
 	deadline = (time.monotonic() + args.deadline_hours * 3600.0) \
 		if args.deadline_hours is not None else None
+	per_look_alpha = args.alpha if args.uncalibrated else \
+		calibrated_per_look_alpha(args.min_pairs, args.max_pairs, args.alpha,
+			deadline=deadline)
+	if per_look_alpha is None:
+		print('deadline of {:g} h reached before warm-up'.format(
+			args.deadline_hours), file=sys.stderr)
+		return 5
+
+	if sign_test(args.max_pairs, 0) >= per_look_alpha:
+		print('warning: even {0}/{0} unanimous pairs (p = {1:.3g}) cannot '
+			'reach per-look alpha {2:.3g}'.format(args.max_pairs,
+				sign_test(args.max_pairs, 0), per_look_alpha), file=sys.stderr)
 
 	def _effective_timeout(base_timeout):
 		if deadline is None:
@@ -303,7 +328,7 @@ def _run_main(argv=None):
 			losses = sum(d > 0 if args.direction == 'min' else d < 0 for d in diffs)
 			p = sign_test(wins, losses)
 
-			if len(diffs) >= args.min_pairs and p < per_look_alpha:
+			if wins + losses >= args.min_pairs and p < per_look_alpha:
 				stopped = 'sign test'
 				break
 	finally:
@@ -320,11 +345,14 @@ def _run_main(argv=None):
 	median_b = statistics.median(b_times)
 	pct_change = (100.0 * (median_b - median_a) / abs(median_a)) \
 		if median_a else None
-	speedup = (median_a / median_b) if (median_a > 0 and median_b > 0) \
-		else None
-	ci_low, ci_high = median_diff_ci(diffs)
+	if median_a > 0 and median_b > 0:
+		speedup = (median_a / median_b) if args.direction == 'min' \
+			else (median_b / median_a)
+	else:
+		speedup = None
+	ci_low, ci_high, ci_coverage = median_diff_ci(diffs)
 
-	if len(diffs) >= args.min_pairs and p < per_look_alpha:
+	if wins + losses >= args.min_pairs and p < per_look_alpha:
 		verdict = 'B better' if wins > losses else 'B worse'
 	else:
 		verdict = 'no difference resolved'
@@ -334,8 +362,10 @@ def _run_main(argv=None):
 		'median_a': median_a, 'median_b': median_b,
 		'pct_change': pct_change, 'speedup': speedup,
 		'diff_ci_low': ci_low, 'diff_ci_high': ci_high,
-		'ci_note': 'approximate 95% order-statistic CI (unadjusted for '
-			'sequential stopping)',
+		'diff_ci_coverage': ci_coverage,
+		'ci_note': ('approximate {:.1f}% order-statistic CI (unadjusted for '
+			'sequential stopping)'.format(ci_coverage * 100.0)
+			if ci_coverage is not None else 'unavailable (< 6 pairs for 95% CI)'),
 		'p': p, 'alpha': args.alpha, 'per_look_alpha': per_look_alpha,
 		'calibrated': not args.uncalibrated, 'stopped_by': stopped,
 		'verdict': verdict, 'diffs': diffs, 'a_times': a_times,

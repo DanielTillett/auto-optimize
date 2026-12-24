@@ -1527,9 +1527,9 @@ def measuring_scripts(suite, base):
 				probe, kind_a, kind_b)], expect=expect)
 
 	clear = json.loads(run('a', 'b', 'fast'))
-	suite.equal('a unanimous difference stops at 9 pairs, as B better',
+	suite.equal('a unanimous difference stops at 11 pairs, as B better',
 		(clear['pairs'], clear['verdict'], clear['stopped_by']),
-		(9, 'B better', 'sign test'))
+		(11, 'B better', 'sign test'))
 	lines = [line.split() for line in open(os.path.join(root, 'log-ab.txt'))
 		if line.startswith('pair ')]
 	firsts = [row[2] for row in lines[0::2]]
@@ -3968,7 +3968,7 @@ mismatches = 7 if Path(sys.argv[1]).name == '1' else 0
     'ok': mismatches == 0, 'measures': {'mismatches': mismatches},
 }))
 """)
-	search = make_search(folder, promote='auto', staged=False, runs=2,
+	search = make_search(folder, promote='auto', staged=False, runs=3,
 		validation_command='python3 {} {{iteration}} {{out}}'.format(check),
 		validation_measures='mismatches')
 	call([AUTOOPT, 'validate', search, '--approve'])
@@ -4009,7 +4009,7 @@ def profiling(suite, base):
 	`promote`; quoted in the miner's prompt and, for the idea's function, in
 	each brief."""
 
-	search = make_search(os.path.join(base, 'profiling'), promote='auto', staged=False, runs=2)
+	search = make_search(os.path.join(base, 'profiling'), promote='auto', staged=False, runs=3)
 	script = os.path.join(base, 'profiling', 'profile.py')
 	with open(script, 'w') as handle:
 		handle.write(PROFILER)
@@ -4151,7 +4151,7 @@ def quiet_check(suite, base):
 	the baseline's runner records them and never refuses; the runner's
 	--background detaches it."""
 
-	search = make_search(os.path.join(base, 'quiet'), staged=False, runs=2)
+	search = make_search(os.path.join(base, 'quiet'), staged=False, runs=3)
 	burner = subprocess.Popen([sys.executable, '-c', 'while True: pass'],
 		cwd=base)
 	inside = subprocess.Popen([sys.executable, '-c', 'while True: pass'],
@@ -4296,7 +4296,7 @@ def tree_reference(suite, base):
 	rule's reference, and a better median outside the root's path as best,
 	not in the root."""
 
-	search = make_search(os.path.join(base, 'tree-reference'), promote='auto', staged=False, runs=2)
+	search = make_search(os.path.join(base, 'tree-reference'), promote='auto', staged=False, runs=3)
 	add(search, 1, 0.9)
 	call([AUTOOPT, 'new', search, '--id', '2', '--parent', '1', '--title',
 		'a hair better', '--category', 'MISC'])

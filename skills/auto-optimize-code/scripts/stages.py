@@ -684,6 +684,8 @@ def main(argv=None):
 				print(notice)
 
 	if args.command == 'next':
+		if args.json and args.run:
+			parser.error('--json and --run cannot be combined')
 		info = explain_next(work, rows)
 		if args.json:
 			print(json.dumps(info, indent='\t'))

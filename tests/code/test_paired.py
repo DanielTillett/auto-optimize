@@ -88,16 +88,48 @@ def main():
 		suite.check('calibrated FWER <= {} (got {:.6f})'.format(target, fpr),
 			fpr <= target + 1e-12 and per_look <= target)
 
-	# Effect-size and approximate CI fields.
+	# Independent brute-force enumeration with a tied first pair (min=10, max=14):
+	# requiring wins + losses >= min_pairs keeps FWER <= target alpha.
+	per_look_tie = paired_mod.calibrated_per_look_alpha(10, 14, 0.005)
+	rejected = 0
+	total_seq = 1 << 13  # 13 non-tied pairs after 1 leading tie (14 total)
+	for bits in range(total_seq):
+		w = 0
+		l = 0
+		for step in range(13):
+			if (bits >> step) & 1:
+				w += 1
+			else:
+				l += 1
+			if w + l >= 10 and paired_mod.sign_test(w, l) < per_look_tie:
+				rejected += 1
+				break
+	tie_fpr = rejected / total_seq
+	suite.check('tie-pattern FWER <= 0.005 (got {:.6f})'.format(tie_fpr),
+		tie_fpr <= 0.005 + 1e-12)
+
+	# Small-sample CI (< 6 pairs) returns None instead of overstating 95% CI.
+	suite.equal('median_diff_ci unavailable at n=5',
+		paired_mod.median_diff_ci([-1.0] * 5), (None, None, None))
+	lo6, hi6, cov6 = paired_mod.median_diff_ci([-1.0] * 6)
+	suite.check('median_diff_ci available at n=6 with >=95% coverage',
+		lo6 == -1.0 and hi6 == -1.0 and cov6 >= 0.95)
+
+	# Effect-size and approximate CI fields (min and max directions).
 	code, rec = paired_record([2.0] * 11, [1.0] * 11)
 	suite.equal('effect-size record exit 0', code, 0)
 	suite.equal('median_a', rec['median_a'], 2.0)
 	suite.equal('median_b', rec['median_b'], 1.0)
 	suite.equal('pct_change', rec['pct_change'], -50.0)
-	suite.equal('speedup', rec['speedup'], 2.0)
+	suite.equal('speedup (min)', rec['speedup'], 2.0)
 	suite.equal('diff_ci_low', rec['diff_ci_low'], -1.0)
 	suite.equal('diff_ci_high', rec['diff_ci_high'], -1.0)
 	suite.check('calibrated flag true', rec['calibrated'] is True)
+
+	code_max, rec_max = paired_record([1.0] * 11, [2.0] * 11,
+		'--direction', 'max')
+	suite.equal('speedup (max) > 1 when B is better',
+		(code_max, rec_max['speedup']), (0, 2.0))
 
 	# Hard deadline stops cleanly after >= 1 pair with inconclusive verdict.
 	slow_probe = (

@@ -999,6 +999,31 @@ def keep_settings(config):
 		else block[key]) for key in ('band_k', 'min_gain_pct'))
 
 
+TIME_UNITS = frozenset((
+	's', 'sec', 'secs', 'second', 'seconds',
+	'ms', 'msec', 'msecs', 'millisecond', 'milliseconds',
+	'us', 'usec', 'usecs', 'microsecond', 'microseconds',
+	'ns', 'nsec', 'nsecs', 'nanosecond', 'nanoseconds',
+	'min', 'mins', 'minute', 'minutes',
+))
+TIME_NAME_WORDS = re.compile(
+	r'\b(time|times|timing|sec|secs|second|seconds|latency|duration|runtime|'
+	r'elapsed|wall|walltime|wall_time)\b', re.I)
+
+
+def is_time_objective(config):
+	"""True when the search's objective is a minimized time/latency metric."""
+
+	objective = config.get('objective') or {}
+	if objective.get('direction') != 'min':
+		return False
+	unit = (objective.get('unit') or '').strip().lower()
+	if unit in TIME_UNITS:
+		return True
+	name = (objective.get('name') or '').replace('_', ' ')
+	return bool(TIME_NAME_WORDS.search(name))
+
+
 def keep_confirm_mode(config):
 	"""`keep.confirm` mode: `'none'` (default) or `'paired'`."""
 
@@ -4126,8 +4151,8 @@ def run_paired(config, a, b, log, threads=None):
 		'pairs': data['pairs'], 'wins': data['b_better_in'], 'p': data['p'],
 		'threads': threads}
 	for key in ('median_a', 'median_b', 'pct_change', 'speedup',
-			'diff_ci_low', 'diff_ci_high', 'stopped_by', 'per_look_alpha',
-			'calibrated'):
+			'diff_ci_low', 'diff_ci_high', 'diff_ci_coverage', 'ci_note',
+			'stopped_by', 'per_look_alpha', 'calibrated'):
 		if key in data:
 			record[key] = data[key]
 	return record
@@ -4355,7 +4380,7 @@ def run_final(root, config, winner):
 
 	# Not after a main comparison that was not made: it would cost as much.
 	if checks.get('threads') and record['paired']['verdict'] not in ('error',
-			'over cap', 'timed out'):
+			'over cap', 'timed out', 'deadline'):
 		record['threads'] = run_paired(config, a, b, os.path.join(folder,
 			'threads.log'), threads=checks['threads'])
 
@@ -4380,7 +4405,7 @@ def run_final(root, config, winner):
 			os.path.join(folder, 'paired.log')))
 
 	return 0 if record['paired']['verdict'] not in ('error', 'over cap',
-		'timed out') else 1
+		'timed out', 'deadline') else 1
 
 
 ###
@@ -4647,7 +4672,7 @@ def ended_markdown(root, config, ended):
 			detail = ', {:+.3g}'.format(entry['median'])
 			if entry.get('diff_ci_low') is not None and entry.get(
 					'diff_ci_high') is not None:
-				detail += ' (approx 95% CI [{:+.3g}, {:+.3g}])'.format(
+				detail += ' (approx 95% CI [{:+.3g}, {:+.3g}], unadjusted for sequential stopping)'.format(
 					entry['diff_ci_low'], entry['diff_ci_high'])
 			if entry.get('speedup') is not None and timed:
 				detail += ', {:.3g}x'.format(entry['speedup'])
@@ -4790,12 +4815,7 @@ def end(args):
 		paired = read_json(os.path.join(root, 'final.json'))
 		p_entry = (paired or {}).get('paired') or {}
 		if p_entry.get('verdict') == 'B worse':
-			objective = config.get('objective') or {}
-			unit = (objective.get('unit') or '').strip().lower()
-			name_low = (objective.get('name') or '').lower()
-			timed = objective.get('direction') == 'min' and (
-				unit in ('s', 'sec', 'seconds', 'ms', 'us', 'ns')
-				or 'time' in name_low or 'sec' in name_low)
+			timed = is_time_objective(config)
 			summary_bits = (' ({:+.3g}, {}/{}, p = {:.2g})'.format(
 				p_entry['median'], p_entry['wins'], p_entry['pairs'],
 				p_entry['p']) if 'median' in p_entry else '')
@@ -5553,18 +5573,24 @@ def standing(root, config, state, results=None):
 
 	if holder is not None and holder not in known_lineage(root, head):
 		keep = (load_result(root, holder) or {}).get('keep') or {}
+		why = keep.get('why') or ''
+		reason = (
+			('kept out by the noise band' if 'noise band' in why
+				else (why or 'kept out by the noise band'))
+			if keep.get('verdict') == 'fail' else
+			'passed the keep rule, not promoted' if keep.get('verdict') == 'pass'
+			else 'not kept'
+		)
 		text += '; best median, not in the root: {}, {} ({})'.format(
-			label(root, holder), fmt(value), 'kept out by the noise band'
-			if keep.get('verdict') == 'fail' else 'passed the keep rule, '
-			'not promoted' if keep.get('verdict') == 'pass' else 'not kept')
+			label(root, holder), fmt(value), reason)
 
 	return text
 
 
 def needs_control(root, config):
 	"""True when `control_every > 0` and at least that many non-control
-	iterations have settled since the last control (and no control brief is
-	already pending)."""
+	iterations have settled (README.md written) since the last control, with
+	no control currently pending or in flight."""
 
 	every = int(config.get('control_every') or 0)
 	if every <= 0:
@@ -5582,12 +5608,14 @@ def needs_control(root, config):
 	since = 0
 	for identifier in sorted(i for i in iteration_ids(root) if i > 0):
 		meta = load_meta(root, identifier) or {}
+		settled = os.path.exists(os.path.join(iteration_dir(root, identifier),
+			'README.md'))
 		if meta.get('control'):
+			if not settled:
+				return False
 			since = 0
 			continue
-		res = load_result(root, identifier)
-		if res is not None and res.get('status') in ('ok', 'gate-failed',
-				'error'):
+		if settled:
 			since += 1
 
 	return since >= every
@@ -5639,9 +5667,11 @@ def brief_next(args):
 	config = load_config(root)
 	require_open(root, 'brief the next iterations')
 
-	status(argparse.Namespace(root=args.root, round=None, json=False,
-		brief=True, resume=False, last=6))
-	show_new_summaries(root)
+	prompt_only = bool(getattr(args, 'prompt_only', False))
+	if not prompt_only:
+		status(argparse.Namespace(root=args.root, round=None, json=False,
+			brief=True, resume=False, last=6))
+		show_new_summaries(root)
 
 	count = args.count if args.count is not None else free_slots(root, config)
 	phase = loop_progress(root, config)
@@ -5722,8 +5752,16 @@ def brief_next(args):
 				config.get('control_every')))
 		one.tried = args.tried or 'none'
 		one.sections = args.sections or None
-		print()
-		return brief(one)
+		if not prompt_only:
+			print()
+		code = brief(one)
+		if code:
+			return code
+		if not prompt_only and live_watch(root) is None:
+			print('\nwatch: none running: start `autoopt.py watch <work>` in '
+				'the background before ending the turn '
+				'(references/step3-rounds.md, *The loop*)')
+		return 0
 
 	if args.idea_line is not None:
 		number, line = idea_line(root, args.idea_line)
@@ -5769,14 +5807,15 @@ def brief_next(args):
 			in ledger_text else []) + [tag for tag in ('harness', 'machine',
 				'closed') if '[{}]'.format(tag) in ledger_text]
 		one.sections = args.sections or ','.join(tags) or None
-		print()
+		if not prompt_only:
+			print()
 		code = brief(one)
 		if code:
 			return code
 
 	# The status above was printed before these briefs existed, so it may not
 	# have asked for a watch.
-	if live_watch(root) is None:
+	if not prompt_only and live_watch(root) is None:
 		print('\nwatch: none running: start `autoopt.py watch <work>` in the '
 			'background before ending the turn (references/step3-rounds.md, '
 			'*The loop*)')
@@ -6590,9 +6629,9 @@ def numeric_gate_problem(root, config, result):
 
 def rebase(args):
 	"""Repository mode: fork a new iteration from the current root and
-	cherry-pick an earlier iteration's commit onto it so a stale winning
-	branch can be re-tested against the new root. Conflicts (if any) are
-	left in the new worktree for the subagent to resolve before running
+	cherry-pick an earlier iteration's commit range onto it so a stale
+	winning branch can be re-tested against the new root. Conflicts (if any)
+	are left in the new worktree for the subagent to resolve before running
 	`run_iteration.py`."""
 
 	root = resolve(args.root)
@@ -6609,12 +6648,28 @@ def rebase(args):
 		fail('cannot rebase A0 (the baseline)')
 
 	bare = os.path.join(root, 'repo.git')
+	source_ref = 'autoopt/{}'.format(source_id)
 	if subprocess.run(['git', '-C', bare, 'rev-parse', '--verify', '-q',
-			'autoopt/{}^{{commit}}'.format(source_id)],
-			capture_output=True).returncode != 0:
+			source_ref + '^{commit}'], capture_output=True).returncode != 0:
 		fail('{} has no commit to rebase'.format(label(root, source_id)))
 
 	source_meta = load_meta(root, source_id) or {}
+	source_parent = source_meta.get('parent')
+	parent_ref = (load_result(root, source_parent) or {}).get('commit') \
+		if source_parent is not None else None
+	if not parent_ref and source_parent is not None:
+		parent_ref = 'autoopt/{}'.format(source_parent)
+	if not parent_ref:
+		fail('{} has no recorded parent commit to compute its commit range'
+			.format(label(root, source_id)))
+
+	commit_range = '{}..{}'.format(parent_ref, source_ref)
+	count_proc = subprocess.run(['git', '-C', bare, 'rev-list', '--count',
+		commit_range], capture_output=True, text=True)
+	if count_proc.returncode != 0 or int(count_proc.stdout.strip() or '0') < 1:
+		fail('{} has no commits of its own above its parent ({}) to rebase'
+			.format(label(root, source_id), label(root, source_parent)))
+
 	source_title = args.title or 'Rebase {}: {}'.format(
 		label(root, source_id), source_meta.get('title') or 'change')
 	category = source_meta.get('category') or 'MISC'
@@ -6634,10 +6689,16 @@ def rebase(args):
 		if identifier in branches:
 			fail('a branch named autoopt/{} already exists in {}'.format(
 				identifier, bare))
+		if identifier in taken:
+			fail('id {} is already reserved (e.g. a pending brief or set-aside '
+				'directory); pick another --new-id or omit it'.format(
+					identifier))
 
 		parent = state['root']
-		if source_id == parent:
-			fail('{} is already the current root'.format(label(root, source_id)))
+		check_fork(root, config, state, parent)
+		if source_id in lineage(root, parent):
+			fail('{} is already in the current root\'s ({}) lineage'.format(
+				label(root, source_id), label(root, parent)))
 
 		target = iteration_dir(root, identifier)
 		checkout = checkout_dir(root, identifier, config)
@@ -6654,8 +6715,15 @@ def rebase(args):
 				os.rmdir(target)
 			fail('could not create iteration {}: {}'.format(identifier, error))
 
-		pick = subprocess.run(['git', '-C', checkout, 'cherry-pick',
-			'autoopt/{}'.format(source_id)], capture_output=True, text=True)
+		identity = []
+		for key, value in (('user.name', 'auto-optimize'),
+				('user.email', 'auto-optimize@localhost')):
+			if not subprocess.run(['git', '-C', checkout, 'config', key],
+					capture_output=True, text=True).stdout.strip():
+				identity += ['-c', '{}={}'.format(key, value)]
+
+		pick = subprocess.run(['git', '-C', checkout, *identity,
+			'cherry-pick', commit_range], capture_output=True, text=True)
 		conflicts = []
 		if pick.returncode != 0:
 			diff_u = subprocess.run(['git', '-C', checkout, 'diff',
@@ -6663,6 +6731,15 @@ def rebase(args):
 				text=True)
 			conflicts = [line.strip() for line in diff_u.stdout.splitlines()
 				if line.strip()]
+			if not conflicts:
+				subprocess.run(['git', '-C', bare, 'worktree', 'remove',
+					'--force', checkout], capture_output=True)
+				subprocess.run(['git', '-C', bare, 'branch', '-D',
+					'autoopt/{}'.format(identifier)], capture_output=True)
+				if os.path.isdir(target):
+					shutil.rmtree(target, ignore_errors=True)
+				fail('cherry-pick of {} failed: {}'.format(commit_range,
+					(pick.stderr or pick.stdout).strip()))
 
 		meta = {
 			'id': identifier, 'parent': parent,
@@ -6673,6 +6750,23 @@ def rebase(args):
 			'created': now(),
 		}
 		write_json(os.path.join(target, 'meta.json'), meta)
+		briefs_dir = os.path.join(root, 'briefs')
+		os.makedirs(briefs_dir, exist_ok=True)
+		write_json(os.path.join(briefs_dir, '{}.json'.format(identifier)), {
+			'id': identifier, 'parent': parent, 'title': source_title,
+			'category': category, 'topic': source_meta.get('topic') or '',
+			'rebased_from': source_id, 'control': False,
+		})
+		with open(os.path.join(briefs_dir, '{}.md'.format(identifier)),
+				'w') as out:
+			out.write('# {}: {}\n\nRebased from {} onto {}.\n'
+				'Worktree: `{}`\n'.format(label(root, identifier), source_title,
+					label(root, source_id), label(root, parent), checkout))
+			if conflicts:
+				out.write('\nResolve cherry-pick conflicts in: {}\n'
+					'Then run `git -C {} cherry-pick --continue` before '
+					'running `run_iteration.py`.\n'.format(
+						', '.join(conflicts), checkout))
 		refresh_notes(root)
 
 	print('rebased {} onto {} -> {} ({})'.format(
@@ -6684,9 +6778,6 @@ def rebase(args):
 		print('resolve the conflicts in {}, then `git -C {} cherry-pick '
 			'--continue` and run `run_iteration.py` to re-measure.'.format(
 				checkout, checkout))
-	elif pick.returncode != 0:
-		print('cherry-pick exited {}: {}'.format(pick.returncode,
-			(pick.stderr or pick.stdout).strip()))
 	else:
 		print('cherry-pick succeeded cleanly; run `run_iteration.py` on {} to '
 			're-measure against {}.'.format(target, label(root, parent)))

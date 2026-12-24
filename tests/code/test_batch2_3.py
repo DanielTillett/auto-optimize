@@ -187,22 +187,62 @@ def main():
 		with mock.patch.object(autoopt, 'run_paired', return_value={
 			'verdict': 'no difference resolved', 'median': 0.0,
 			'pairs': 24, 'wins': 12, 'p': 1.0,
-		}):
+		}) as mocked_paired:
 			lines = run_iteration.promote_on_keep(root, cfg_paired, meta1, res1)
+			# Re-running without rerun=True must reuse cached paired verdict
+			run_iteration.promote_on_keep(root, cfg_paired, meta1,
+				autoopt.load_result(root, 1))
 		suite.check('keep.confirm=paired blocks promotion on inconclusive',
 			any('not promoted' in ln for ln in lines)
 			and autoopt.load_state(root)['root'] == 0,
 			str(lines))
+		suite.equal('failed paired confirmation sets keep.verdict=fail',
+			autoopt.load_result(root, 1)['keep']['verdict'], 'fail')
+		suite.equal('best_id does not select iteration that failed paired confirm',
+			autoopt.best_id(root, cfg_paired), 2)
+		suite.equal('cached paired confirmation is not re-rolled on re-run',
+			mocked_paired.call_count, 1)
+		suite.check('paired confirmation exports under check/confirm, not confirm_paired',
+			os.path.isdir(os.path.join(autoopt.iteration_dir(root, 1), 'check', 'confirm'))
+			and not os.path.exists(os.path.join(autoopt.iteration_dir(root, 1), 'confirm_paired')))
 
+		# Restore iter 1 keep verdict to pass so rerun=True can confirm & promote
+		res1_reset = autoopt.load_result(root, 1)
+		res1_reset['keep'] = {'verdict': 'pass', 'why': 'better'}
+		autoopt.write_json(os.path.join(autoopt.iteration_dir(root, 1),
+			'result.json'), res1_reset)
+
+		# Missing checks.time fails closed instead of silently promoting
+		cfg_no_probe = dict(cfg_paired, checks={})
+		lines_unavail = run_iteration.promote_on_keep(root, cfg_no_probe,
+			meta1, dict(res1_reset, keep={'verdict': 'pass', 'why': 'better'}))
+		suite.check('keep.confirm=paired fails closed when checks.time is missing',
+			any('unavailable' in ln for ln in lines_unavail)
+			and autoopt.load_state(root)['root'] == 0,
+			str(lines_unavail))
+
+		res1_reset['keep'] = {'verdict': 'pass', 'why': 'better'}
+		autoopt.write_json(os.path.join(autoopt.iteration_dir(root, 1),
+			'result.json'), res1_reset)
 		with mock.patch.object(autoopt, 'run_paired', return_value={
 			'verdict': 'B better', 'median': -0.5,
 			'pairs': 11, 'wins': 11, 'p': 0.0009,
 		}):
-			lines = run_iteration.promote_on_keep(root, cfg_paired, meta1, res1)
+			lines = run_iteration.promote_on_keep(root, cfg_paired, meta1,
+				res1_reset, rerun=True)
 		suite.check('keep.confirm=paired promotes when B better',
 			autoopt.load_state(root)['root'] == 1, str(lines))
 
 		# 7. autoopt.py rebase --id (iter 2 was forked from A0; root is now A1!)
+		# Refuses --new-id reserved by pending brief 3
+		done_reserved = subprocess.run([
+			sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
+			'rebase', work, '--id', '2', '--new-id', '3',
+		], capture_output=True, text=True)
+		suite.check('rebase refuses --new-id reserved by pending brief',
+			done_reserved.returncode != 0 and 'reserved' in done_reserved.stderr,
+			done_reserved.stderr)
+
 		# Both A1 and A2 edited work.py, so rebasing A2 onto A1 produces a conflict!
 		done_conflict = subprocess.run([
 			sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
@@ -218,32 +258,48 @@ def main():
 		suite.equal('rebase records rebased_from=2 and parent=1',
 			(meta4.get('rebased_from'), meta4.get('parent')), (2, 1))
 
-		# Also test clean rebase: create iter 5 off A0 touching a new file, rebase onto A1
+		# commit_worktree must refuse unresolved cherry-pick conflicts
+		c4 = autoopt.checkout_dir(root, 4, autoopt.load_config(root))
+		conflict_refused = False
+		try:
+			run_iteration.commit_worktree(c4, meta4)
+		except RuntimeError as exc:
+			conflict_refused = 'unresolved' in str(exc)
+		suite.check('commit_worktree refuses unresolved cherry-pick conflicts',
+			conflict_refused)
+
+		# Multi-commit clean rebase: iter 5 off A0 with 2 commits (h1.py, h2.py)
 		subprocess.run([
 			sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
 			'new', work, '--id', '5', '--parent', '0',
-			'--title', 'clean helper', '--category', 'MICRO',
+			'--title', 'multi-commit helper', '--category', 'MICRO',
 		], check=True, capture_output=True, text=True)
 		c5 = autoopt.checkout_dir(root, 5, autoopt.load_config(root))
-		with open(os.path.join(c5, 'helper.py'), 'w') as out:
-			out.write('HELPER = True\n')
-		git(c5, 'add', 'helper.py')
-		git(c5, 'commit', '-m', 'add helper')
+		with open(os.path.join(c5, 'h1.py'), 'w') as out:
+			out.write('H1 = True\n')
+		git(c5, 'add', 'h1.py')
+		git(c5, 'commit', '-m', 'add h1')
+		with open(os.path.join(c5, 'h2.py'), 'w') as out:
+			out.write('H2 = True\n')
+		git(c5, 'add', 'h2.py')
+		git(c5, 'commit', '-m', 'add h2')
 
 		done_clean = subprocess.run([
 			sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
 			'rebase', work, '--id', '5',
 		], capture_output=True, text=True)
-		suite.equal('clean rebase exits 0', done_clean.returncode, 0)
-		suite.check('clean rebase reports success',
+		suite.equal('multi-commit clean rebase exits 0',
+			done_clean.returncode, 0)
+		suite.check('multi-commit clean rebase reports success',
 			'cherry-pick succeeded cleanly' in done_clean.stdout,
 			done_clean.stdout)
 		c6 = autoopt.checkout_dir(root, 6, autoopt.load_config(root))
-		suite.check('clean rebased worktree has both work.py (A1) and helper.py (A5)',
-			os.path.exists(os.path.join(c6, 'helper.py'))
+		suite.check('multi-commit rebased worktree has work.py (A1), h1.py, and h2.py',
+			os.path.exists(os.path.join(c6, 'h1.py'))
+			and os.path.exists(os.path.join(c6, 'h2.py'))
 			and 'VALUE = 2' in open(os.path.join(c6, 'work.py')).read())
 
-		# 8. stages.py next --json and --explain
+		# 8. stages.py next --json, --explain, and --json --run refusal
 		done_json = subprocess.run([
 			sys.executable, os.path.join(SCRIPTS, 'stages.py'),
 			'next', work, '--json',
@@ -254,6 +310,21 @@ def main():
 			all(k in info for k in ('stage', 'kind', 'text', 'argv',
 				'reason', 'prerequisites', 'blocking')),
 			str(info))
+
+		done_json_run = subprocess.run([
+			sys.executable, os.path.join(SCRIPTS, 'stages.py'),
+			'next', work, '--json', '--run',
+		], capture_output=True, text=True)
+		suite.check('stages.py next --json --run is refused',
+			done_json_run.returncode != 0, done_json_run.stderr)
+
+		# is_time_objective unit & whole-word matching
+		suite.check('is_time_objective matches msec latency',
+			autoopt.is_time_objective({'objective': {'name': 'latency',
+				'direction': 'min', 'unit': 'msec'}}))
+		suite.check('is_time_objective does not match sentiment',
+			not autoopt.is_time_objective({'objective': {'name': 'sentiment',
+				'direction': 'min', 'unit': 'score'}}))
 
 		done_exp = subprocess.run([
 			sys.executable, os.path.join(SCRIPTS, 'stages.py'),

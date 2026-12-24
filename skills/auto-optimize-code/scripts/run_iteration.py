@@ -639,6 +639,19 @@ def commit_worktree(iteration, meta):
 	trust.
 	"""
 
+	unmerged = [line.strip() for line in subprocess.run(
+		['git', '-C', iteration, 'diff', '--name-only', '--diff-filter=U'],
+		capture_output=True, text=True).stdout.splitlines() if line.strip()]
+	in_progress = any(subprocess.run(
+		['git', '-C', iteration, 'rev-parse', '-q', '--verify', ref],
+		capture_output=True).returncode == 0
+		for ref in ('CHERRY_PICK_HEAD', 'MERGE_HEAD', 'REBASE_HEAD'))
+	if unmerged or in_progress:
+		raise RuntimeError('unresolved git conflict/cherry-pick in {}: '
+			'resolve{} and finish the cherry-pick/merge before running '
+			'run_iteration.py'.format(iteration,
+				' (' + ', '.join(unmerged) + ')' if unmerged else ''))
+
 	skip = []
 	root = os.path.dirname(os.path.dirname(os.path.abspath(os.path.dirname(
 		iteration) if os.path.basename(iteration) == 'src' else iteration)))
@@ -819,7 +832,7 @@ def report(result, config, reason, parent=None, parent_label=None):
 	return '\n'.join(lines)
 
 
-def promote_on_keep(root, config, meta, result, no_promote=False):
+def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 	"""With `promote: auto`, promote an iteration that passes
 	the keep rule while its parent is still the root, then run the approved
 	external validation of the round that closed. Returns the report's
@@ -847,33 +860,72 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 	if meta['id'] in autoopt.lineage(root, head):
 		return ['keep: passes; already on the root\'s path']
 
-	if (autoopt.keep_confirm_mode(config) == 'paired'
-			and (config.get('checks') or {}).get('time')
-			and config['objective']['direction'] == 'min'):
+	if meta.get('parent') != head:
+		keep['promoted'] = False
+		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+			meta['id']), 'result.json'), result)
+		return ['keep: passes ({}); not promoted: root moved to {} since '
+			'this iteration forked from {}'.format(keep['why'],
+				autoopt.label(root, head),
+				autoopt.label(root, meta.get('parent')))]
+
+	if autoopt.keep_confirm_mode(config) == 'paired':
+		time_cmd = (config.get('checks') or {}).get('time')
 		parent_id = meta.get('parent')
 		parent_commit = (autoopt.load_result(root, parent_id) or {}).get(
 			'commit') if parent_id is not None else None
 		own_commit = result.get('commit')
-		if parent_commit and own_commit:
+
+		if not autoopt.is_time_objective(config) or not time_cmd \
+				or not parent_commit or not own_commit:
+			why_unavail = (
+				'objective is not a time metric'
+				if not autoopt.is_time_objective(config) else
+				'checks.time is not configured' if not time_cmd else
+				'parent or candidate commit is missing'
+			)
+			keep['screen_verdict'] = 'pass'
+			keep['verdict'] = 'fail'
+			keep['why'] = 'paired confirmation unavailable ({})'.format(
+				why_unavail)
+			keep['promoted'] = False
+			autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+				meta['id']), 'result.json'), result)
+			return ['keep: passes screening; not promoted: paired confirmation '
+				'unavailable ({})'.format(why_unavail)]
+
+		cached = keep.get('paired') or {}
+		if (not rerun and cached.get('parent_commit') == parent_commit
+				and cached.get('commit') == own_commit
+				and cached.get('command') == time_cmd
+				and 'verdict' in cached):
+			paired_rec = cached
+		else:
 			folder = os.path.join(autoopt.iteration_dir(root, meta['id']),
-				'confirm_paired')
+				'check', 'confirm')
 			a_dir = autoopt.export_tree(root, parent_commit, os.path.join(
 				folder, parent_commit[:12]))
 			b_dir = autoopt.export_tree(root, own_commit, os.path.join(
 				folder, own_commit[:12]))
-			paired_rec = autoopt.run_paired(config, a_dir, b_dir,
-				os.path.join(folder, 'paired.log'))
+			paired_rec = dict(autoopt.run_paired(config, a_dir, b_dir,
+				os.path.join(folder, 'paired.log')),
+				parent_commit=parent_commit, commit=own_commit,
+				command=time_cmd)
 			keep['paired'] = paired_rec
-			if paired_rec.get('verdict') != 'B better':
-				keep['promoted'] = False
-				autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
-					meta['id']), 'result.json'), result)
-				return ['keep: passes ({}); paired confirmation against {} '
-					'was {} (not promoted)'.format(keep['why'],
-						autoopt.label(root, parent_id),
-						paired_rec.get('verdict'))]
+
+		if paired_rec.get('verdict') != 'B better':
+			keep['screen_verdict'] = 'pass'
+			keep['verdict'] = 'fail'
+			keep['why'] = 'paired confirmation against {} was {}'.format(
+				autoopt.label(root, parent_id), paired_rec.get('verdict'))
+			keep['promoted'] = False
 			autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 				meta['id']), 'result.json'), result)
+			return ['keep: passes screening; paired confirmation against {} '
+				'was {} (not promoted)'.format(autoopt.label(root, parent_id),
+					paired_rec.get('verdict'))]
+		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+			meta['id']), 'result.json'), result)
 
 	done = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
 		'promote', root, '--id', str(meta['id'])], capture_output=True,
@@ -1101,7 +1153,13 @@ def _run_main_body(argv, stack):
 	# Only when a run could actually happen. Re-aggregating an iteration
 	# whose seeds are all on disk needs no GPU, and demanding a lease for it
 	# means queueing behind other GPU jobs to re-read a directory.
-	if already < confirm:
+	needs_paired_confirm = (
+		autoopt.keep_confirm_mode(config) == 'paired'
+		and config.get('promote', 'orchestrator') == 'auto'
+		and not args.no_promote and meta['id'] != 0
+		and not meta.get('control')
+	)
+	if already < confirm or needs_paired_confirm:
 		check_lease(config)
 
 	stack.enter_context(iteration_lock(iteration,
@@ -1377,6 +1435,7 @@ def _run_main_body(argv, stack):
 		if meta.get('control') or meta.get('parent') is None or not records:
 			return False
 		probe = {'status': 'ok', 'stage': stage, 'noise_band': band,
+			'n_runs': len(records),
 			'objective': {'median': statistics.median(
 				[r['objective'] for r in records])}}
 		return autoopt.keep_verdict(config, probe, autoopt.load_result(root,
@@ -1417,15 +1476,18 @@ def _run_main_body(argv, stack):
 
 	# The keep rule against the parent, recorded on every settled iteration
 	# so promotion and the status tables read it.
+	prior_keep = (autoopt.load_result(root, meta['id']) or {}).get('keep') or {}
 	if (meta.get('parent') is not None and result['status'] == 'ok'
 		and not meta.get('control') and not meta.get('split')):
 		passes, why = autoopt.keep_verdict(config, result,
 			autoopt.load_result(root, meta['parent']))
 		result['keep'] = {'verdict': 'pass' if passes else 'fail', 'why': why}
+		if not args.rerun and prior_keep.get('paired'):
+			result['keep']['paired'] = prior_keep['paired']
 
 	autoopt.write_json(os.path.join(iteration, 'result.json'), result)
 	keep_lines = promote_on_keep(root, config, meta, result,
-		args.no_promote)
+		args.no_promote, rerun=args.rerun)
 
 	text = report(result, config, reason, autoopt.load_result(root,
 		meta['parent']) if meta.get('parent') is not None else None,
