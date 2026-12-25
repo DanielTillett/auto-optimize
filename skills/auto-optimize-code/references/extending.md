@@ -20,12 +20,12 @@ them. When it refuses a key, it lists every key it accepts.
 | The run plan: runs, the time limit, the GPUs, the floor, the worker count, a gate's threshold, the build's variables, the task | `runs_per_iteration`, `timeout_seconds`, `gpu`, `gpus_per_agent`, `floor`, `workers`, `gates.<name>.threshold` (`.op`, `.tol`), `build_env.<VAR>`, `task` | `references/layout.md`, *config.json*; a gate: `references/changes.md`, *Changing a gate in place* |
 | What one run measures and how it is launched | the benchmark, which writes `metrics.json` (any objective, gates and observers); `command` until the baseline has run | `references/layout.md`, *metrics.json — the contract every benchmark meets* |
 | A number recorded from now on, never optimized | `config --add-observer NAME`; it gets its own dashboard chart | `references/changes.md` |
-| How outputs are compared, the timing probe, the first call, the build, the profile | `checks.compare`, `checks.time`, `checks.first_call`, `checks.build`, `checks.profile`, `checks.threads` | `references/step2-baseline.md`, *Write the checks* |
+| How outputs are compared, the timing probe, the first call, the build, the profile | `checks.compare`, `checks.time`, `checks.first_call`, `checks.build`, `checks.profile`, `checks.threads` | `references/step2-checks.md`, *Write the checks* |
 | The package's tests as a gate, a subset first | `tests`, with `{selected}` | `references/repo-mode.md`, *The unit-test gate* |
 | A wider margin, or a least gain, for keeping a change | `keep.band_k` (noise bands, default 1), `keep.min_gain_pct` (percent of the parent's median, default 0); the runner still promotes | `references/promotion.md` |
 | Any other keep rule (a tie rule, a second measure that must not regress) | `promote: orchestrator`, and the rule in `spec.md` | `references/promotion.md` |
-| The machine's GPU allocator | `gpu_command`, the words before a command that set `CUDA_VISIBLE_DEVICES` | `references/step2-baseline.md`, *GPU leases* |
-| When another process counts as busy | `busy_percent` (default 110, percent of one core) | `references/step2-baseline.md`, *Check the machine is quiet* |
+| The machine's GPU allocator | `gpu_command`, the words before a command that set `CUDA_VISIBLE_DEVICES` | `references/machine.md`, *GPU leases* |
+| When another process counts as busy | `busy_percent` (default 110, percent of one core) | `references/machine.md`, *Check the machine is quiet* |
 | A check on inputs the search never measures | `external_validation`, run only after the user approves | `references/external-validation.md` |
 | How long an orchestrator phase runs before it hands back | `loop_handback` (settled iterations, default 16) | `references/step3-rounds.md`, *The orchestrator subagent* |
 | The model the iteration and setup subagents run on | `subagent_model` | `references/step0-interview.md`, *The questions* |

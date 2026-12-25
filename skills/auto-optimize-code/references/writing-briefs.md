@@ -71,7 +71,7 @@ It makes `new`'s checks before writing anything (the parent exists and is
 |---|---|
 | `id N is taken (an iteration, a branch, or a directory set aside)` | use the next free id it names; `status` prints it too |
 | `id N is taken (a brief not yet started …)` | another brief holds that id: take the next one, or pass `--replace` to rewrite that brief |
-| `this search uses GPUs and records no gpu_command` | record it (`references/step2-baseline.md`, *GPU leases*) |
+| `this search uses GPUs and records no gpu_command` | record it (`references/machine.md`, *GPU leases*) |
 | `parent … is gate-failed` | `references/step3-rounds.md`, *Ids, parents and briefs* |
 | `refusing to brief an iteration: step 0 is not finished` | `references/step0-interview.md`, *Writing it down* |
 

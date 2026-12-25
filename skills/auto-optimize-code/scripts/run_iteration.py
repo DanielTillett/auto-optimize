@@ -962,7 +962,7 @@ def main(argv=None):
 		if busy_at_start:
 			print('  the machine is busy: {}. The baseline is measured under '
 				'this load: say so in A0\'s README and the ledger '
-				'(references/step2-baseline.md, *Check the machine is quiet*)'
+				'(references/machine.md, *Check the machine is quiet*)'
 				.format(autoopt.busy_words(busy_at_start[:8])), flush=True)
 
 	records, failures = [], []

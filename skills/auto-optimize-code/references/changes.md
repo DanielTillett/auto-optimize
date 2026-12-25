@@ -31,7 +31,7 @@ and run both:
   measure it here".
 - **Halve each search's runs at once** (`gpus_per_agent`), so the total
   concurrency is unchanged
-  (`references/step2-baseline.md`, *Measure what concurrency does to the
+  (`references/machine.md`, *Measure what concurrency does to the
   objective*).
 
 ## Changing the objective or a gate
