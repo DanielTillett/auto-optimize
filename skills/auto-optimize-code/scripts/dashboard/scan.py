@@ -403,9 +403,7 @@ class RunScanner:
 			'objective': config['objective'],
 			'gates': config['gates'],
 			'observers': config['observers'],
-			'plan': {'runs_per_iteration': config['runs_per_iteration'],
-				'confirm_runs': config['confirm_runs'],
-				'staged': config['staged']},
+			'plan': {'runs_per_iteration': config['runs_per_iteration']},
 			'state': state,
 			'iterations': iterations,
 			'counts': self.counts(iterations, state),
@@ -949,15 +947,6 @@ class RunScanner:
 			except ValueError:
 				wall = None
 
-		# What the staged evaluation did not spend: every iteration that
-		# stopped at the screening depth skipped the rest of the confirmation
-		# runs.
-		saved = 0
-		if config['staged']:
-			extra = config['confirm_runs'] - config['runs_per_iteration']
-			saved = extra * sum(1 for row in settled
-				if row.get('stage') == 'screen')
-
 		per_category = {}
 		for row in settled:
 			entry = per_category.setdefault(row['category'],
@@ -977,7 +966,6 @@ class RunScanner:
 			'n_partial': len(partial),
 			'n_frontier': len(path),
 			'runs': runs,
-			'runs_saved': saved if config['staged'] else None,
 			'compute_hours': total_seconds / 3600.0,
 			'wall_hours': (wall / 3600.0) if wall else None,
 			'iterations_per_hour': (len(settled) / (wall / 3600.0)
