@@ -2698,10 +2698,9 @@ def reporting(suite, base):
 	search = make_search(os.path.join(base, 'reporting'), runs=2,
 		confirm_runs=3)
 	suite.check('init creates reference/, ideas.md, knowledge.md and the '
-		'tools READMEs', os.path.isdir(os.path.join(search, 'reference'))
+		'tools README', os.path.isdir(os.path.join(search, 'reference'))
 		and all(os.path.exists(os.path.join(search, name)) for name in
-			('ideas.md', 'knowledge.md', os.path.join('tools', 'README.md'),
-				os.path.join('tools', 'checkers', 'README.md'))))
+			('ideas.md', 'knowledge.md', os.path.join('tools', 'README.md'))))
 	ledger = open(os.path.join(search, 'knowledge.md')).read()
 	suite.check('the ledger header gives the command that appends under its '
 		'lock', 'autoopt.py ledger $WORK --by' in ledger, ledger[:500])
@@ -3014,16 +3013,8 @@ None.
 Closed.
 """
 
-# A checker as a subagent writes one: two trees, exit 1 on a difference.
-CHECKER = """import sys
-a, b = (open(path + '/bench.py').read() for path in sys.argv[1:3])
-sys.exit(0 if ('QUALITY' in a and 'QUALITY' in b) else 1)
-"""
-
-
 def finishing(suite, base):
-	"""`finish`: the README, a checker registered and ledger entries in one
-	call, everything checked before anything is written."""
+	"""`finish`: the README and ledger entries in one call, everything checked before anything is written."""
 
 	search = make_search(os.path.join(base, 'finishing'))
 	ledger_path = os.path.join(search, 'knowledge.md')
@@ -3035,22 +3026,13 @@ def finishing(suite, base):
 	bench(directory, 0.6)
 	call([RUNNER, directory])
 	probe = os.path.join(directory, 'probe')
-	os.makedirs(os.path.join(probe, 'twin'))
-	with open(os.path.join(probe, 'twin', 'twin.py'), 'w') as handle:
-		handle.write(CHECKER)
-	row = os.path.join(probe, 'checker.txt')
-	with open(row, 'w') as handle:
-		handle.write('name: code:core\nfiles: bench.py\ncompares: bench.py of '
-			'two trees | by text\nbuilt: plain Python\nrun: python3 '
-			'{checker}/twin.py {parent} {child}\nfaults: none planted\ninputs: '
-			'in the script\n')
+	os.makedirs(probe, exist_ok=True)
 	entries = os.path.join(probe, 'ledger.txt')
 	with open(entries, 'w') as handle:
 		handle.write('- [code:core] f is called once per run (A1, root A0) '
 			'(corrects: called twice per run)\n- [harness] a new fact (A1, '
 			'root A0)\n')
-	arguments = [AUTOOPT, 'finish', search, '--id', '1', '--ledger', entries,
-		'--checker', os.path.join(probe, 'twin'), '--checker-row', row]
+	arguments = [AUTOOPT, 'finish', search, '--id', '1', '--ledger', entries]
 	before = open(ledger_path).read()
 
 	out = call(arguments, expect=(1,))
@@ -3061,45 +3043,20 @@ def finishing(suite, base):
 
 	with open(os.path.join(directory, 'notes.md'), 'w') as handle:
 		handle.write(NOTES)
-	with open(os.path.join(probe, 'twin', 'twin.py'), 'w') as handle:
-		handle.write(CHECKER.replace("'QUALITY' in b", "'NOWHERE' in b"))
-	out = call(arguments, expect=(1,))
-	suite.check('a checker that fails on its own iteration is refused, and '
-		'nothing is written', 'a checker must pass on the iteration that '
-		'wrote it' in out and open(ledger_path).read() == before
-		and not os.path.exists(os.path.join(directory, 'README.md'))
-		and not os.path.exists(os.path.join(search, 'tools', 'checkers',
-			'core-A1')), out[-400:])
-
-	with open(os.path.join(probe, 'twin', 'twin.py'), 'w') as handle:
-		handle.write(CHECKER)
 	out = call(arguments, expect=(0,))
 	text = open(ledger_path).read()
-	library = open(os.path.join(search, 'tools', 'checkers',
-		'README.md')).read()
 	report = open(os.path.join(directory, 'report.txt')).read().strip('\n')
-	suite.check('one call writes the README, the ledger and the checker',
+	suite.check('one call writes the README and the ledger',
 		os.path.exists(os.path.join(directory, 'README.md'))
 		and '- [harness] a new fact' in text
 		and '- ~~[code:core] f is called twice per run (A0, root A0)~~ '
-		'corrected by A1' in text and os.path.isfile(os.path.join(search,
-			'tools', 'checkers', 'core-A1', 'twin.py')), out[-800:])
-	suite.check('the checker\'s line is the index, with its run time measured',
-		re.search(r'\n\| core-A1 \| bench\.py \| bench\.py of two trees \\\| by '
-			r'text \| \d+ s \|\n', library), library[-500:])
-	row_md = open(os.path.join(search, 'tools', 'checkers', 'core-A1',
-		'ROW.md')).read()
-	suite.check('and its full row, with the run line to fill, is ROW.md',
-		'run: python3 {checker}/twin.py {parent} {child}\n' in row_md
-		and 'faults: none planted\n' in row_md and re.search(r'\ntime: \d+ s\n',
-			row_md), row_md)
+		'corrected by A1' in text, out[-800:])
 	suite.check('and it prints the block to report', out.rstrip('\n')
 		.endswith(report) and 'Report this block back' in out, out[-600:])
 
 	call(arguments, expect=(0,))
-	suite.check('a second call appends no entry twice and keeps one row',
-		open(ledger_path).read() == text and open(os.path.join(search,
-			'tools', 'checkers', 'README.md')).read().count('| core-A1 |') == 1)
+	suite.equal('a second call appends no entry twice',
+		open(ledger_path).read(), text)
 
 	with open(entries, 'w') as handle:
 		handle.write('- [harness] another (A1, root A0) (corrects: no such '
@@ -3716,40 +3673,9 @@ def watching(suite, base):
 		'ends it', 'A3 has no README after an hour' in said, said)
 
 
-# A checker that reads two trees: exit 1 when the child's bench.py was
-# broken, and, with --built, when either tree was not built.
-TREE_CHECKER = """import os, sys
-parent, child = sys.argv[1:3]
-text = open(os.path.join(child, 'bench.py')).read()
-bad = 'BROKEN' in text or 'random.seed' not in text
-if '--built' in sys.argv:
-	bad = bad or not all(os.path.exists(os.path.join(tree, 'BUILT'))
-		for tree in (parent, child))
-sys.exit(1 if bad else 0)
-"""
-
-FAULTS = """## broken: the seed is dropped
-file: bench.py
-<<<
-random.seed(args.seed)
-===
-pass  # BROKEN
->>>
-
-## comment: a change it cannot see
-file: bench.py
-<<<
-os.makedirs(args.out, exist_ok=True)
-===
-os.makedirs(args.out, exist_ok=True)  # harmless
->>>
-"""
-
-
-def variants_and_proofs(suite, base):
+def variants(suite, base):
 	"""`variant` exports an edit or the parent's code, built with
-	checks.build; `prove --id` runs an iteration's checker on planted faults,
-	and `finish` takes the row's faults from its table."""
+	checks.build."""
 
 	search = make_search(os.path.join(base, 'variants'), staged=False, runs=2)
 	call([AUTOOPT, 'new', search, '--id', '1', '--title', 'one',
@@ -3786,146 +3712,6 @@ def variants_and_proofs(suite, base):
 		'beside it', os.path.exists(os.path.join(directory, 'probe', 'v2',
 			'BUILT')) and open(os.path.join(directory, 'probe',
 			'v2.build.log')).read().rstrip().endswith('exit 0'), out)
-
-	probe = os.path.join(directory, 'probe')
-	os.makedirs(os.path.join(probe, 'guard'))
-	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
-		handle.write(TREE_CHECKER)
-	row = os.path.join(probe, 'checker.txt')
-	with open(row, 'w') as handle:
-		handle.write('name: core\nfiles: bench.py\ncompares: bench.py of two '
-			'trees\nbuilt: touch BUILT\nrun: python3 {checker}/check.py {parent} '
-			'{child} --built\ninputs: none\n')
-	faults = os.path.join(probe, 'faults.txt')
-	with open(faults, 'w') as handle:
-		handle.write(FAULTS)
-	arguments = [AUTOOPT, 'prove', search, '--id', '1', '--checker',
-		os.path.join(probe, 'guard'), '--checker-row', row, '--faults', faults]
-	out = call(arguments)
-	suite.check('prove --id: the checker passes on the clean edit, built, '
-		'and each fault is caught or missed', re.search(r'\n  clean +passes\n'
-		r'  broken +caught .*\n  comment +MISSED ', out), out)
-	proof = json.load(open(os.path.join(probe, 'checker-proof.json')))
-	suite.check('the table is kept for finish', proof['summary']
-		== 'broken: caught; comment: MISSED', proof)
-
-	with open(faults, 'w') as handle:
-		handle.write(FAULTS.replace('random.seed(args.seed)', 'nowhere()'))
-	out = call(arguments, expect=(1,))
-	suite.check('a fault whose old text is not in the file is refused',
-		'occurs 0 times' in out, out[-300:])
-	with open(faults, 'w') as handle:
-		handle.write(FAULTS)
-
-	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
-		handle.write('import sys\nsys.exit(1)\n')
-	out = call(arguments, expect=(1,))
-	suite.check('a checker that fails on the clean edit is refused',
-		'must pass there before a fault means anything' in out, out[-300:])
-	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
-		handle.write("open(__file__, 'a').write('# edited\\n')\n" +
-			TREE_CHECKER)
-	out = call(arguments, expect=(1,))
-	suite.check('a checker that changes while it is proven is refused, and '
-		'the earlier proof kept', 'changed while the proof ran' in out and
-		json.load(open(os.path.join(probe, 'checker-proof.json'))) == proof,
-		out[-300:])
-	with open(os.path.join(probe, 'guard', 'check.py'), 'w') as handle:
-		handle.write(TREE_CHECKER)
-
-	call([RUNNER, directory])
-	with open(os.path.join(directory, 'notes.md'), 'w') as handle:
-		handle.write(NOTES)
-	checker = os.path.join(probe, 'guard', 'check.py')
-	finish = [AUTOOPT, 'finish', search, '--id', '1', '--checker',
-		os.path.join(probe, 'guard'), '--checker-row', row]
-	with open(checker, 'w') as handle:
-		handle.write('import sys\nsys.exit(0)\n')
-	out = call(finish, expect=(0, 1))
-	registered = os.path.join(search, 'tools', 'checkers', 'core-A1')
-	suite.check('finish refuses the proof after the checker changes',
-		'run `prove --id` again' in out and not os.path.exists(registered),
-		out[-600:])
-	with open(checker, 'w') as handle:
-		handle.write(TREE_CHECKER)
-	with open(row) as handle:
-		original_row = handle.read()
-	with open(row, 'w') as handle:
-		handle.write(original_row.replace('--built', '--different-command'))
-	out = call(finish, expect=(0, 1))
-	suite.check('finish refuses the proof after the run command changes',
-		'run `prove --id` again' in out and not os.path.exists(registered),
-		out[-600:])
-	with open(row, 'w') as handle:
-		handle.write(original_row)
-	out = call(finish, expect=(0,))
-	library = open(os.path.join(search, 'tools', 'checkers',
-		'README.md')).read()
-	suite.check('finish takes the faults from the proof when the row has '
-		'none, and runs the checker on built trees', 'broken: caught; '
-		'comment: MISSED (prove --id)' in open(os.path.join(search, 'tools',
-			'checkers', 'core-A1', 'ROW.md')).read() and os.path.isdir(
-			os.path.join(probe, 'trees')), out[-600:] + library[-600:])
-
-	call([AUTOOPT, 'new', search, '--id', '2', '--parent', '1', '--title',
-		'two', '--category', 'MICRO'])
-	second = autoopt.iteration_dir(search, 2)
-	bench(second, 0.7)
-	out = call([AUTOOPT, 'checkers', search, '--id', '2'])
-	suite.check('checkers lists the library, marking one that guards a file '
-		'the edit changes', re.search(r'core-A1 +guards bench\.py; .*TOUCHED',
-			out) and 'A2 changes: bench.py' in out, out)
-	check = [AUTOOPT, 'checkers', search, '--id', '2', '--touched']
-	out = call(check, expect=(0,))
-	suite.check('--touched runs it on the parent and the edit, built',
-		re.search(r'core-A1 +pass in ', out), out)
-	call([AUTOOPT, 'config', search, '--set', 'checks.build=exit 7 # {src}',
-		'--reason', 'test'])
-	done = subprocess.run([sys.executable] + check, capture_output=True,
-		text=True)
-	suite.check('a changed build command must succeed before checking',
-		done.returncode == 1 and 'the build exits 7' in done.stderr
-		and 'core-A1' not in done.stdout, done.stdout + done.stderr)
-	call([AUTOOPT, 'config', search, '--set', 'checks.build=test ! -e '
-		'{src}/BUILT && touch {src}/BUILT', '--reason', 'test'])
-	out = call(check, expect=(0,))
-	suite.check('a new build starts with clean checker trees',
-		re.search(r'core-A1 +pass in ', out), out)
-	with open(os.path.join(second, 'bench.py')) as handle:
-		text = handle.read()
-	with open(os.path.join(second, 'bench.py'), 'w') as handle:
-		handle.write(text.replace('random.seed(args.seed)', 'pass  # BROKEN'))
-	out = call([AUTOOPT, 'checkers', search, '--id', '2', '--name',
-		'core-A1'], expect=(1,))
-	suite.check('and says FAIL, exiting 1, when the edit breaks what it '
-		'guards', re.search(r'core-A1 +FAIL \(exit 1\)', out), out)
-	out = call([AUTOOPT, 'checkers', search, '--id', '2', '--name', 'nope'],
-		expect=(1,))
-	suite.check('an unknown checker is refused, naming the library',
-		'no checker nope' in out and 'core-A1' in out, out)
-	with open(os.path.join(second, 'bench.py'), 'w') as handle:
-		handle.write(text)
-	call([AUTOOPT, 'new', search, '--id', '3', '--parent', '1', '--title',
-		'three', '--category', 'MICRO'])
-	with open(os.path.join(autoopt.iteration_dir(search, 3), 'other.py'),
-			'w') as handle:
-		handle.write('x = 1\n')
-	out = call([AUTOOPT, 'checkers', search, '--id', '3', '--touched'],
-		expect=(0,))
-	suite.check('--touched runs nothing when no checker guards a changed file',
-		'none guards a file A3 changes (other.py)' in out, out)
-
-	old_library = os.path.join(search, 'tools', 'checkers', 'README.md')
-	with open(old_library, 'w') as handle:
-		handle.write('# Checker library\n\n| Checker | Compares | How it is '
-			'built | Pointing it at a new parent and child | Planted-fault '
-			'controls | Inputs | Run time |\n|---|---|---|---|---|---|---|\n')
-	call([AUTOOPT, 'finish', search, '--id', '1', '--checker',
-		os.path.join(probe, 'guard'), '--checker-row', row], expect=(0,))
-	suite.check('a library whose header has seven columns keeps them',
-		re.search(r'\n\| core-A1 \| bench\.py of two trees \| touch BUILT \| '
-			r'`python3 tools/checkers/core-A1/check\.py', open(old_library)
-			.read()), open(old_library).read())
 
 
 # A profile as setup writes one: the shares of the timed call, largest
@@ -5411,7 +5197,7 @@ def main(argv=None):
 		one_run_first(suite, base)
 		resuming(suite, base)
 		watching(suite, base)
-		variants_and_proofs(suite, base)
+		variants(suite, base)
 		profiling(suite, base)
 		inventories(suite, base)
 		quiet_check(suite, base)

@@ -57,7 +57,7 @@ subagent that takes the iteration over.
 
 | From | In the brief |
 |---|---|
-| the skill and the search | absolute `AO`, `WORK`, `DIR`, `SRC`; the prompt gives the paths of the brief, `references/subagent.md`, the ledger, `tools/README.md` and `tools/checkers/README.md` |
+| the skill and the search | absolute `AO`, `WORK`, `DIR`, `SRC`; the prompt gives the paths of the brief, `references/subagent.md`, the ledger and `tools/README.md` |
 | the flags | label, parent (the current root by default), category, topic, title, prediction; `briefs/<id>.json` holds them for `new --brief` |
 | the parent's `result.json` | how long its runner call took, and whether the subagent runs the runner in the foreground or the background |
 | `config.json` and `status` | the objective and its direction, where the search stands (the root and its median, the keep rule's reference, and any better median outside the root's path), every gate with its threshold, the observers, the runs per iteration, the unit-test command, the GPUs (for every command that runs the code) or "needs no GPU" |

@@ -8,7 +8,7 @@ command*). What the commands read and write on disk is in
 
 ## `autoopt.py` — the search tree
 
-`--id` names an existing iteration; `new` and `brief` take `--new-id` (or `--id`) for the one they create. `--id` defaults to the winner (`best`) in `path`, `final`, `end` and `archive`, to the root in `profile` and `validate`, and is required where one iteration is acted on (`finish`, `readme`, `promote`, `variant`, `restore`, `checkers`); `check` takes `--id` or `--reference`.
+`--id` names an existing iteration; `new` and `brief` take `--new-id` (or `--id`) for the one they create. `--id` defaults to the winner (`best`) in `path`, `final`, `end` and `archive`, to the root in `profile` and `validate`, and is required where one iteration is acted on (`finish`, `readme`, `promote`, `variant`, `restore`); `check` takes `--id` or `--reference`.
 
 ```bash
 python3 $AO/autoopt.py init <work> --task … --command … --objective … --direction max|min [--unit U] [--gates JSON] [--observers a,b]
@@ -39,7 +39,7 @@ python3 $AO/autoopt.py brief <work> --prompt A3           # an existing brief's 
 python3 $AO/autoopt.py new <work> --brief A3              # the iteration a brief describes
 python3 $AO/autoopt.py new <work> --new-id A3 --title '…' --category CACHING [--parent A0] [--topic T]
                               [--predict D --predict-basis '…'] [--control] [--idea-key KEY] [--after-end]
-python3 $AO/autoopt.py finish <work> --id A3 [--ledger FILE] [--checker PATH --checker-row FILE]
+python3 $AO/autoopt.py finish <work> --id A3 [--ledger FILE]
 python3 $AO/autoopt.py readme <work> --id A3 [--template]
 python3 $AO/autoopt.py ledger <work> --by A7 --add FILE
 python3 $AO/autoopt.py check <work> (--id A7 | --reference)

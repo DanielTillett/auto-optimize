@@ -3,10 +3,18 @@
 ## [Unreleased]
 
 Corrections to how a search reuses earlier results, contributed by @rpinho. A
-search in progress carries over, with three things done again once: an
-iteration is promoted only after a full unit-test run under this version, a
-checker is registered only after a new `prove --id`, and the compare runs again
-(`check --id`) against newly cached A0 outputs.
+search in progress carries over, with two things done again once: an iteration
+is promoted only after a full unit-test run under this version, and the compare
+runs again (`check --id`) against newly cached A0 outputs.
+
+### Removed
+
+- The checker library: `autoopt.py checkers`, `prove --id`, and the
+  `--checker` and `--checker-row` options of `finish`. Each iteration spent
+  time registering and proving a checker that the task's compare made
+  unnecessary. A check later iterations need goes in `tools/`, and the ones a
+  search already registered stay under `tools/checkers/`, run by hand. Thanks
+  @rpinho for the fixes to its proofs (#36) and its rebuilds (#40)!
 
 ### Promotion and shipping
 
@@ -84,11 +92,7 @@ checker is registered only after a new `prove --id`, and the compare runs again
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!
-- `finish` asks for a new proof when a checker or its run line changed after
-  `prove --id`, and `prove --id` refuses a checker that changes while it runs.
-  An edited checker was registered with the faults the earlier version caught
-  (#36). Thanks @rpinho!
-- Checker and profile trees are built again when `checks.build` changes, from
+- Profile trees are built again when `checks.build` changes, from
   a clean export (#40). Thanks @rpinho!
 - `check_seeding.py` started again under `gpu_command` exits with its own
   verdict and keeps its log whole. A WARNING or FAIL came back as exit 3, a

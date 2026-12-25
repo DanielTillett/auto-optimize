@@ -122,7 +122,7 @@ advance.
 | Writing a subagent's brief: `autoopt.py brief` | `references/writing-briefs.md` |
 | Where ideas come from: the idea miner, `autoopt.py mine`, the categories, `ideas.md` | `references/step3-rounds.md`, *Keeping the ideas*; the miner's own protocol, `references/idea-miner.md` |
 | The task's checks: writing them at step 2, A0's cached outputs, `autoopt.py check`, the order the runner runs them in | `references/step2-baseline.md`, *Write the checks*; `references/subagent.md`, *Checks beyond the runner* |
-| The knowledge ledger, shared tools, the checker library, a cached scratch build | `references/shared-knowledge.md` |
+| The knowledge ledger, shared tools, a cached scratch build | `references/shared-knowledge.md` |
 | Promotion (the runner's keep verdict, `promote: auto`), predicting what a change is worth | `references/promotion.md` |
 | A relaxed gate, a changed objective or gate, starting the ideas over (`reset`) | `references/changes.md` |
 | Checking the winner on inputs the search never measures | `references/external-validation.md` |
