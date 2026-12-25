@@ -17,7 +17,7 @@
 | `refusing to fork an iteration` / `refusing to run A0: step 0 is not finished` | `references/step0-interview.md`, *Writing it down*; for `Gate proof` and `Width measured`, `references/step2-baseline.md`, *In this order* |
 | A question for the user while iterations are in flight; the search stops while the user is away | `references/step3-rounds.md`, *Questions while the search runs* |
 | `parent … is gate-failed` | `references/step3-rounds.md`, *Ids, parents and briefs* |
-| `brief` refuses: `is taken`, `` this search uses GPUs and records no `gpu_command`: pass --gpus `` | `references/writing-briefs.md` |
+| `brief` refuses: `is taken` | `references/writing-briefs.md` |
 | `finish` or `readme` refuses: `placeholder`, `lacks`, `no …notes.md`, `(corrects: …)" matches` | `references/subagent.md`, *Before you stop* |
 | `status` shows `STALLED`, `no README:` or `summary overdue`; `summary` says `no settled iteration … carries round N` | `references/step3-rounds.md`, *A subagent that goes quiet*; *The round summary* |
 | `promote` refuses: `is gate-failed`, `does not descend from the root`, `no full unit-test pass for the current test settings`; `no passing record for the current numeric gate`, `something was committed after the measurement` (`end` too) | `references/promotion.md`, *Promotion follows the keep rule* |
@@ -48,7 +48,7 @@
 | `fatal: … already registered worktree`, `a branch named autoopt/N already exists` | `references/repo-mode.md`, *Common errors* |
 | `init` refuses `commits ahead of its base: the unit-test suite is one commit` | `references/step1-unit-tests.md`, *Where it lives*, step 2 |
 | A unit test that passes here and fails in the repository's CI (`--runxfail`, macOS, another Python, an older Cython) | `references/step1-unit-tests.md` |
-| `no gpu_command`, or `CUDA_VISIBLE_DEVICES is unset … no gpu_command is recorded` | `references/step2-baseline.md`, *GPU leases* |
+| `no gpu_command`, `` records no `gpu_command` ``, or `CUDA_VISIBLE_DEVICES is unset … no gpu_command is recorded` | `references/step2-baseline.md`, *GPU leases* |
 | `the root reached the floor` (`stages.py next`) | `references/step3-rounds.md`, *When to stop*: end, a new search on a larger input, or `config --set floor=<lower, or 0>` |
 | `the task names N workers and A0's runs never had more than M thread(s) running` (`setup --done`) | `references/step2-baseline.md`, *The price of the base*: the worker count is not in effect in the benchmark |
 | `timed out` from the paired timing: one run hung and was killed | read `final/paired.log` and run that side's timing command by hand; `end` again once it returns |

@@ -2415,6 +2415,32 @@ def spec_added(text):
 		if line.strip() and line.strip() != SPEC_ADDED_PREAMBLE]
 
 
+# Settings whose changes only the scripts that read them need.
+SCRIPT_SETTINGS = re.compile(r'^(?:checks\.|after\.|loop_handback$)')
+
+
+def search_rules(text):
+	"""`spec_added` without the lines `config --set` wrote for settings no
+	idea or edit depends on: how the checks run, what happens after the
+	search, and how long a phase is."""
+
+	def for_scripts(line):
+		setting = re.match(r'- [\d-]+: config (.*?)\. Reason: "', line)
+		keys = re.findall(r'(?:^|; )([\w.-]+) .*? -> ', setting.group(1)) \
+			if setting else []
+		return bool(keys) and all(SCRIPT_SETTINGS.match(key) for key in keys)
+
+	out, hidden = [], False
+	for line in spec_added(text):
+		# An indented line continues the one above it.
+		if not line.startswith((' ', '\t')):
+			hidden = for_scripts(line)
+		if not hidden:
+			out.append(line)
+
+	return out
+
+
 def text_arg(value):
 	"""A flag's text, or a file's contents when it starts with `@`."""
 
@@ -2664,7 +2690,7 @@ def mine(args):
 			'every common OS (Linux, macOS, Windows): no line in spec.md, so '
 			'the default')]
 
-	added = spec_added(spec)
+	added = search_rules(spec)
 	if added:
 		lines += ['- Rules added during the search:', '']
 		lines += ['  ' + line for line in added]
@@ -5499,11 +5525,6 @@ def brief_next(args):
 			'nothing briefed')
 		return 0
 
-	if count > 1 and args.gpus and re.match(r'^[\d,\s]+$', args.gpus):
-		fail('--gpus {} names indices, which two iterations must not share: '
-			'brief one slot at a time with its own, or give the command that '
-			'allocates them'.format(args.gpus))
-
 	if args.idea_line is not None:
 		number, line = idea_line(root, args.idea_line)
 		fields = idea_fields(line)
@@ -5652,14 +5673,11 @@ def brief(args):
 		fail('--tried is empty: the iterations that already touched this '
 			'code and what each measured, or "none"')
 
-	if config.get('gpu', True) and not (args.gpus or '').strip():
-		args.gpus = config.get('gpu_command') or ''
-
-	if config.get('gpu', True) and not args.gpus.strip():
-		fail('this search uses GPUs and records no `gpu_command`: pass --gpus '
-			'with the {} index(es) this iteration holds (e.g. --gpus 2) or '
-			'the command that allocates them on this machine'.format(
-			config.get('gpus_per_agent', 1)))
+	if config.get('gpu', True) and not (config.get('gpu_command') or '')\
+			.strip():
+		fail('this search uses GPUs and records no `gpu_command`: record the '
+			'words that lease one with `config --set gpu_command="..."` '
+			'(references/step2-baseline.md, *GPU leases*)')
 
 	with open(spec_path(root)) as infile:
 		spec = infile.read()
@@ -5669,7 +5687,7 @@ def brief(args):
 	bench_line = spec_field(spec, 'Benchmark')
 	threads = spec_field(spec, 'Thread counts timed, tracking inputs')
 	portability = spec_field(spec, 'Portability')
-	added = spec_added(spec)
+	added = search_rules(spec)
 
 	scripts = os.path.dirname(os.path.abspath(__file__))
 	skill = os.path.dirname(scripts)
@@ -5753,17 +5771,12 @@ def brief(args):
 			'`{}`. Fix the '
 			'code, never the test.'.format(config['tests']['command']))
 
-	if config.get('gpu', True) and re.match(r'^[\d,\s]+$', args.gpus):
-		lines.append('- GPUs: {}. Prefix every command that runs the code '
-			'(`run_iteration.py`, `paired.py`, `cold.py`, your probes) with '
-			'`CUDA_VISIBLE_DEVICES=<those indices>`; never pick a device '
-			'yourself.'.format(args.gpus.strip()))
-	elif config.get('gpu', True):
+	if config.get('gpu', True):
 		lines.append('- GPUs: allocated by `{0}`. Run `run_iteration.py` '
 			'bare: it takes its lease through that command. Put the command '
 			'before anything else that runs the code (`{0} python3 paired.py '
 			'...`, `cold.py`, your probes); never pick a device yourself.'
-			.format(args.gpus.strip()))
+			.format(config['gpu_command'].strip()))
 	else:
 		lines.append('- This benchmark needs no GPU: run everything without '
 			'`CUDA_VISIBLE_DEVICES`.')
@@ -11452,9 +11465,24 @@ def busy_words(busy):
 		for row in rows)
 
 
+# `busy` goes on beside other jobs while the idle cores are this many times
+# what the search's runs use.
+IDLE_MARGIN = 2
+
+
+def cores_needed(config):
+	"""The cores a CPU search's runs use at once, from the thread counts its
+	config records, or None when it records none."""
+
+	threads = max(config.get('workers') or 0, (config.get('checks') or {})
+		.get('threads') or 0)
+	return threads * (config.get('gpus_per_agent') or 1) or None
+
+
 def busy(args):
 	"""Step 2's quiet check: the processes outside the search above about
-	100% CPU over two seconds. Exit 1 when there is one."""
+	100% CPU over two seconds. Exit 1 when there is one and the idle cores
+	are not known to be enough for this search's runs."""
 
 	root = resolve(args.root)
 
@@ -11483,8 +11511,18 @@ def busy(args):
 	for pid, user, percent, command in found:
 		print('  pid {:<8} {:<10} {:>5.0f}%  {}'.format(pid, user, percent,
 			command))
+	needed = cores_needed(load_config(root))
+	if machine and needed and machine['free'] >= IDLE_MARGIN * needed:
+		print('busy: about {} idle cores against the {} this search\'s runs '
+			'use at once: go on. The runner records what was busy'.format(
+				machine['free'], needed))
+		return 0
 	print('A busy machine before the baseline is the user\'s decision '
-		'(references/step2-baseline.md, *Check the machine is quiet*)')
+		'(references/step2-baseline.md, *Check the machine is quiet*): {}'
+		.format('about {} idle cores against the {} this search\'s runs use '
+			'at once'.format(machine['free'], needed) if machine and needed
+			else 'how many cores a run uses is not recorded (`workers`, '
+			'`checks.threads`)'))
 	return 1
 
 
@@ -11933,9 +11971,6 @@ def build_parser():
 		'matter for this idea')
 	brief_parser.add_argument('--checks', help='checks owed beyond the '
 		'column of the checks table; text, or @file')
-	brief_parser.add_argument('--gpus', help='the GPU indices this iteration '
-		'holds, or the command that allocates them; required unless "gpu" is '
-		'false')
 	brief_parser.add_argument('--validate', action='store_true',
 		help='ask the subagent to run the approved external validation on '
 			'its own iteration')

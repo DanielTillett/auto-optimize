@@ -8,13 +8,11 @@ plain mode, `DIR/src` in repository mode). The rules it quotes from `spec.md`
 bind you as much as this file does. A term you do not know is in
 `references/glossary.md`; read it for that only.
 
-**GPUs.** Your brief's GPU line is one of two. *An allocator command*: run
-`run_iteration.py` bare, it takes and waits for the lease itself, and put the
-allocator's words before every other command that runs the code (`paired.py`,
-`cold.py`, `validate`, your probes). *Indices*: prefix every
-command that runs the code with `CUDA_VISIBLE_DEVICES=<them>`. Never read
-`nvidia-smi` and pick a device yourself (`references/step2-baseline.md`, *GPU
-leases*).
+**GPUs.** On a GPU search your brief names the allocator's command. Run
+`run_iteration.py` bare, since it takes and waits for the lease itself, and put
+the allocator's words before every other command that runs the code
+(`paired.py`, `cold.py`, `validate`, your probes). Never pick a device from
+`nvidia-smi` yourself (`references/step2-baseline.md`, *GPU leases*).
 
 ## The sequence
 

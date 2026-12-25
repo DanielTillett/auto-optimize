@@ -21,6 +21,7 @@ import glob
 import time
 import shlex
 import shutil
+import argparse
 import statistics
 import tempfile
 import subprocess
@@ -2652,6 +2653,23 @@ Each with the date and the user's words, written before it is used.
 """
 
 
+def script_settings(suite, base):
+	"""Briefs leave out config changes only the scripts read."""
+
+	line = '- 2026-10-12: config {}. Reason: "why; it -> matters"'
+	kept = ['- 2026-10-11: the user: "no new files"', '  not even tests',
+		line.format('gates.cost.threshold 1.0 -> 2.0'),
+		line.format('checks.threads null -> 8; workers null -> 4')]
+	hidden = [line.format('checks.compare null -> "python3 c.py; x -> y"'),
+		'  a second line', line.format('after.ship null -> "local"; '
+			'loop_handback 16 -> 8')]
+	text = '\n'.join([autoopt.SPEC_ADDED, ''] + kept[:3] + hidden + kept[3:])
+	suite.equal('a rule, a gate and a mixed change are quoted; checks, after '
+		'and loop_handback are not', autoopt.search_rules(text), kept)
+	suite.equal('and spec_added still gives them all',
+		len(autoopt.spec_added(text)), len(kept) + len(hidden))
+
+
 def reporting(suite, base):
 	"""The files the search writes for people and agents to read: the
 	skeletons init starts, briefs, READMEs, summaries, and the
@@ -2749,8 +2767,16 @@ def reporting(suite, base):
 		'--direction', 'max'])
 	out = call([AUTOOPT, 'brief', gpu_root, '--id', '1', '--title', 'x',
 		'--category', 'MISC', '--idea', 'x', '--tried', 'none'], expect=(1,))
-	suite.check('a GPU search\'s brief needs --gpus', '--gpus' in out,
-		out[-200:])
+	suite.check('a GPU search\'s brief needs gpu_command',
+		'--set gpu_command' in out, out[-300:])
+	call([AUTOOPT, 'config', gpu_root, '--set', 'gpu_command=env '
+		'CUDA_VISIBLE_DEVICES=2', '--reason', 'test'])
+	out = call([AUTOOPT, 'brief', gpu_root, '--id', '1', '--title', 'x',
+		'--category', 'MISC', '--idea', 'x', '--tried', 'none'],
+		expect=(0,))
+	suite.check('and names it to the subagent', '- GPUs: allocated by `env '
+		'CUDA_VISIBLE_DEVICES=2`' in open(os.path.join(gpu_root,
+			'autooptimize', 'briefs', '1.md')).read(), out[-300:])
 
 	# README.md from notes.md and result.json.
 	directory = autoopt.iteration_dir(search, 1)
@@ -3357,11 +3383,6 @@ def next_briefs(suite, base):
 		expect=(0,))
 	suite.check('and says so when no unbriefed idea is left',
 		'no untried idea left' in out, out[-300:])
-	out = call([AUTOOPT, 'brief', search, '--next', '--count', '2', '--gpus',
-		'1,2'], expect=(1,))
-	suite.check('GPU indices refuse two briefs at once', 'must not share'
-		in out, out[-300:])
-
 	before_ids = sorted(autoopt.pending_briefs(search))
 	with open(os.path.join(search, 'ideas.md'), 'a') as handle:
 		handle.write('- [MICRO] fresh.py:g: a newer idea. Why: x. Gain: '
@@ -3935,6 +3956,28 @@ def quiet_check(suite, base):
 		burner.pid in listed and inside.pid not in listed, listed[:10])
 	suite.check('busy names it and exits 1', checked.returncode == 1
 		and 'pid {} '.format(burner.pid) in checked.stdout, checked.stdout[-400:])
+	suite.equal('the cores a search needs are its runs at once times its '
+		'recorded threads, unknown with none recorded', [autoopt.cores_needed(
+			config) for config in ({'gpus_per_agent': 2, 'workers': 4,
+			'checks': {'threads': 8}}, {'gpus_per_agent': 2, 'workers': 4},
+			{'gpus_per_agent': 2, 'checks': None})], [16, 8, None])
+	call([AUTOOPT, 'config', search, '--set', 'workers=1', '--reason', 't'])
+	real, autoopt.CpuSampler = autoopt.CpuSampler, lambda: argparse.Namespace(
+		sample=lambda least: {'cores': 8, 'idle_pct': 50.0, 'free': free})
+	listing, autoopt.busy_processes = autoopt.busy_processes, \
+		lambda *args, **kwargs: [(1, 'ana', 300.0, 'job')]
+	skip = os.environ.pop('AUTOOPT_SKIP_QUIET_CHECK', None)
+	codes = []
+	try:
+		for free in (2, 1):
+			codes.append(autoopt.busy(argparse.Namespace(root=search,
+				seconds=0)))
+	finally:
+		autoopt.CpuSampler, autoopt.busy_processes = real, listing
+		if skip is not None:
+			os.environ['AUTOOPT_SKIP_QUIET_CHECK'] = skip
+	suite.equal('busy goes on beside a job while twice the cores needed are '
+		'idle, and exits 1 below that', codes, [0, 1])
 	recorded = autoopt.load_result(search, 0).get('busy_at_start') or []
 	report = open(os.path.join(autoopt.iteration_dir(search, 0),
 		'report.txt')).read()
@@ -4537,8 +4580,6 @@ def racy_index(suite, base):
 
 
 def main(argv=None):
-	import argparse
-
 	# No options: the parser is there so --help prints this instead of
 	# running the suite.
 	argparse.ArgumentParser(description=__doc__,
@@ -5129,6 +5170,7 @@ def main(argv=None):
 		suite_squashed(suite, base)
 
 		print('\nbriefs, READMEs, bodies, summaries, config')
+		script_settings(suite, base)
 		reporting(suite, base)
 
 		print('\ntree rules')

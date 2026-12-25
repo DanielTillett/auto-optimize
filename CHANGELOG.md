@@ -21,6 +21,20 @@ runs again (`check --id`) against newly cached A0 outputs.
   baseline ran. Thanks @rpinho for the fix to resuming an interrupted
   confirmation (#27)! The screening depth from #44 goes with them.
 
+- `brief --gpus`. A brief names the recorded `gpu_command`, without which
+  setup already refused to finish a GPU search, and `brief` refuses a GPU
+  search that has none. On a machine with no allocator, record `env
+  CUDA_VISIBLE_DEVICES=<index>`.
+
+### Changed
+
+- Briefs and the miner's prompt leave out changes to `checks.*`, `after.*` and
+  `loop_handback`, which only the scripts read. They filled the rules section
+  of every brief.
+- `autoopt.py busy` goes on beside other jobs when at least twice the cores the
+  search's runs use are idle. It stopped to ask about any process above 110% of
+  one core, on a machine with 256 of them.
+
 ### Promotion and shipping
 
 - `promote` refuses an iteration whose branch has moved past the commit that

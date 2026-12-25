@@ -287,7 +287,6 @@ kernels.
 
 ```bash
 python3 $AO/check_seeding.py $WORK/autooptimize/iterations/0
-# a GPU search with no gpu_command: prefix CUDA_VISIBLE_DEVICES=<indices> (*GPU leases*)
 ```
 
 It reads the benchmark for unseeded randomness and seeding calls handed a
@@ -533,12 +532,15 @@ Size every thread and worker count inside what `spec.md`'s *Machine and
 environment* line allows. On a CPU benchmark, before A0 runs: `python3 $AO/autoopt.py busy $WORK`
 samples every process for two seconds and names each one outside this search
 above about 110% of one core (`busy_percent` in `config.json`, or
-`AUTOOPT_BUSY_PERCENT`), with its user, its share and its command (exit 1
-when there is one). It reads `/proc`: on a machine without it, the check stops
+`AUTOOPT_BUSY_PERCENT`), with its user, its share and its command. It exits 1
+when there is one, unless the idle cores are at least twice what this search's
+runs use at once (`gpus_per_agent` times the larger of `workers` and
+`checks.threads`; with neither recorded, any busy process counts). It reads `/proc`: on a machine without it, the check stops
 with `needs /proc (Linux)`, and `AUTOOPT_SKIP_QUIET_CHECK=1` skips it.
 The runner reports each run's CPU idle share (`idle 82%` in its report,
-`runs[].idle` in `result.json`), and `width` prints it per concurrency. A busy machine is the user's decision (*Decisions that are the
-user's*): ask with `setup --ask`, giving those processes and these options,
+`runs[].idle` in `result.json`), and `width` prints it per concurrency. When
+`busy` exits 1, or a `width` measured beside those processes is narrower than
+the plan, it is the user's decision (*Decisions that are the user's*): ask with `setup --ask`, giving those processes and these options,
 and on their answer run A0 as usual. The runner names what was busy at A0's
 start in its report (`busy at start:`) and `result.json`, and never
 refuses: when A0 ran under load, say so in its README and the ledger.
@@ -572,13 +574,18 @@ pool. `pcpu` well above 100 is a run using more of the machine than planned.
 
 ## GPU leases
 
-Two iterations never hold the same GPU, and no subagent picks a device from
-`nvidia-smi` for itself. Which of two rules applies is read from `config.json`:
+Two iterations never hold the same GPU, and no agent picks a device from
+`nvidia-smi` for itself. `gpu_command` in `config.json` (`init --gpu-command`,
+`config --set gpu_command=...`) holds the machine's allocator as the words
+before a command (`srun --gres=gpu:1`); `setup --done` and `brief` refuse a GPU
+search without it. On a machine with no allocator that the user has to
+themselves, record `env CUDA_VISIBLE_DEVICES=<index>` with the index they named.
 
-| `gpu_command` | The scripts | Everything else that runs the code |
-|---|---|---|
-| recorded (`init --gpu-command`, `config --set gpu_command=...`): the machine's allocator, as the words before a command (`srun --gres=gpu:1`) | run them bare. `run_iteration.py`, `check_seeding.py`, `prove`, `end` and `final` start themselves again under it when `CUDA_VISIBLE_DEVICES` is unset, and wait while no GPU is free (a try a minute, a day at most) | put the allocator's words before it: `paired.py`, `cold.py`, `width`, `check`, `validate`, a probe |
-| none: a search made before `setup --done` required one | `setup --done` refuses a GPU search without it: record `env CUDA_VISIBLE_DEVICES=<index>` on a machine with no allocator. A search that already ran without one prefixes each with `CUDA_VISIBLE_DEVICES=<indices>`, the orchestrator giving each brief its own indices (`brief --gpus`) | the same prefix |
+- **Run these bare**: `run_iteration.py`, `check_seeding.py`, `prove`, `end`
+  and `final` start themselves again under it when `CUDA_VISIBLE_DEVICES` is
+  unset, and wait while no GPU is free (a try a minute, a day at most).
+- **Put the allocator's words before anything else that runs the code**:
+  `paired.py`, `cold.py`, `width`, `check`, `validate`, a probe.
 
 Allocator words before `width --background` or `validate --background` hold
 the lease only until the command detaches, which is at once: the detached job
@@ -591,13 +598,8 @@ is four cards (`CUDA_VISIBLE_DEVICES=2,3,4,5`, or four in `gpu_command`) and
 four seeds run at once. The runner pins each run to one index and says so
 when fewer were given than `gpus_per_agent`.
 
-`setup --done` refuses a GPU search with no `gpu_command`:
-`end` takes its lease through it, and so does anything run on the search
-afterwards. On a machine with no allocator that the user has to themselves,
-record `env CUDA_VISIBLE_DEVICES=<index>` with the index they named: it sets
-the variable for the command after it, which is all the scripts ask of an
-allocator. `error: CUDA_VISIBLE_DEVICES is unset, so this run holds no
-GPU lease` means neither rule was met; an allocator that does not set
+`error: CUDA_VISIBLE_DEVICES is unset, so this run holds no GPU lease` means
+no `gpu_command` is recorded; an allocator that does not set
 `CUDA_VISIBLE_DEVICES` for the command after it is refused. A benchmark that
 needs no GPU is initialized with `init --no-gpu`, which lifts the check.
 
@@ -605,8 +607,7 @@ needs no GPU is initialized with `init --no-gpu`, which lifts the check.
 
 ```bash
 python3 $AO/run_iteration.py $WORK/autooptimize/iterations/0
-# a GPU search with no gpu_command: the CUDA_VISIBLE_DEVICES prefix (*GPU leases*); add --background when it may pass
-# four minutes, then wait on iterations/0/probe/runner.log
+# add --background when it may pass four minutes, then wait on iterations/0/probe/runner.log
 ```
 
 A0 runs `runs_per_iteration` runs, like every iteration: its median is the first frontier, and its spread across runs sets the noise band. Check

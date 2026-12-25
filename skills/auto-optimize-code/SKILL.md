@@ -215,8 +215,8 @@ next call is `autoopt.py wait <log>`.
 JupyterLab.
 
 **Every iteration of a GPU search holds its own GPUs for its whole length**,
-and two iterations never share one (`references/step3-rounds.md`, *GPUs for
-each iteration*).
+and two iterations never share one (`references/step2-baseline.md`, *GPU
+leases*).
 
 **Only the runner's median is a result, and numbers are never retyped.**
 Anything timed inside one process ranks variants and measures no gain. The
