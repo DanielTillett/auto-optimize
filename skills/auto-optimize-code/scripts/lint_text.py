@@ -191,14 +191,6 @@ def problems(text, where, labels=None, strict=False):
 	return ['{}:{}'.format(where, hit) for hit in check(text, labels, strict)]
 
 
-def cell_problems(value, where, advice, labels=None):
-	"""A label in a table (`value`, one cell), read strictly. `where` says
-	which row, `advice` which field of the data to change."""
-
-	return ['{}: {} ({})'.format(where, str(hit).split(': ', 1)[1], advice)
-		for hit in check(value, labels, strict=True)]
-
-
 # Comments of a diff ----------------------------------------------------------
 
 C_LIKE = ('.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hh', '.cu', '.cuh', '.java',

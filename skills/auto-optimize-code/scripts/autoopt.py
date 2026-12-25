@@ -660,34 +660,6 @@ def skill_notice(root, mark=True):
 	return line
 
 
-def as_repository(directory, name):
-	"""Make an exported tree a git repository of one commit: build scripts,
-	`pre-commit`, `setuptools-scm` and `git ls-files` steps need one."""
-
-	for words in (['init', '-q'], ['add', '-A', '-f'], ['-c',
-			'user.name=auto-optimize', '-c', 'user.email=auto-optimize@localhost',
-			'commit', '-q', '--no-verify', '-m', 'the tree of ' + name]):
-		subprocess.run(['git', '-C', directory] + words, check=True,
-			capture_output=True)
-
-
-def low_disk(work, limit):
-	"""A line naming the first of WORK, the temporary directory and `/` with
-	under `limit` GB free, or None."""
-
-	for path in (work, tempfile.gettempdir(), '/'):
-		try:
-			free = shutil.disk_usage(path).free / 1e9
-		except OSError:
-			continue
-
-		if free < limit:
-			return 'low disk: {:.1f} GB free under {} (limit {} GB)'.format(
-				free, path, limit)
-
-	return None
-
-
 LEASE_RETRY_SECONDS = 60
 LEASE_WAIT_HOURS = 24
 
@@ -777,27 +749,6 @@ def hold_lease(config, argv=None):
 			time.sleep(LEASE_RETRY_SECONDS)
 	finally:
 		shutil.rmtree(folder, ignore_errors=True)
-
-
-def lease_words(config):
-	"""`gpu_command` as the words that go before a command that cannot take
-	the lease itself (one started as a unit of its own, which inherits no
-	lease), or [] when the search needs no GPU."""
-
-	if not config.get('gpu', True):
-		return []
-
-	return shlex.split(config.get('gpu_command') or '')
-
-
-def lease_flag(config):
-	"""`--under` and the lease's words, for a script that starts such a
-	command, or []."""
-
-	words = lease_words(config)
-
-	return ['--under', ' '.join(shlex.quote(word) for word in words)] if \
-		words else []
 
 
 def load_config(root):
@@ -6306,27 +6257,6 @@ def artifact_problem(root, identifier):
 		'--cached, then measure again) before promoting'.format(label(root,
 		identifier), ', '.join(added[:5]), os.path.basename(artifacts_path(
 		root))))
-
-
-def toolchain_chain(root, identifiers):
-	"""`(problems, attested)` for the iterations that make up a winner.
-	`problems` are the refusals `promote` would give today (the scan is wider
-	than when they were promoted); `attested` are `(label, file, line)` of
-	flagged changes the subagent answered `no` for, which the user sees."""
-
-	problems, attested = [], []
-
-	for identifier in identifiers:
-		problem = toolchain_gate(root, identifier)
-
-		if problem:
-			problems.append(problem)
-			continue
-
-		attested.extend((label(root, identifier), name, text) for name, text
-			in toolchain_flags(root, identifier))
-
-	return problems, attested
 
 
 def toolchain_gate(root, identifier):
