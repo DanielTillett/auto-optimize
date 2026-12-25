@@ -23,7 +23,6 @@ python3 $AO/autoopt.py spec <work> --set FIELD VALUE …
 python3 $AO/autoopt.py config <work> [--set KEY=VALUE … --add-observer NAME … --reason '…']
 python3 $AO/autoopt.py setup <work> [--ask Q [--recommend A] | --answer A | --force | --done]
 python3 $AO/autoopt.py prove <work> [copies …] [--make NAMES] [--dir DIR] [--compare CMD] [--background]   # copies: default every one in the scratch directory
-python3 $AO/autoopt.py prove <work> --id A7 --checker PATH --checker-row FILE --faults FILE [--timeout 240]
 python3 $AO/autoopt.py width <work> [--counts 1,2,4] [--reps N] [--write] [--background]
 python3 $AO/autoopt.py busy <work> [--seconds 2]
 python3 $AO/autoopt.py price <work>                       # after A0: what the later steps that run the base cost
@@ -43,7 +42,6 @@ python3 $AO/autoopt.py finish <work> --id A3 [--ledger FILE]
 python3 $AO/autoopt.py readme <work> --id A3 [--template]
 python3 $AO/autoopt.py ledger <work> --by A7 --add FILE
 python3 $AO/autoopt.py check <work> (--id A7 | --reference)
-python3 $AO/autoopt.py checkers <work> --id A7 [--name NAME … | --touched] [--timeout 1800]
 python3 $AO/autoopt.py profile <work> [--id N]
 python3 $AO/autoopt.py variant <work> --id A7 NAME [--parent] [--no-build]
 python3 $AO/autoopt.py status <work> [--round N] [--json] [--brief|--header [--last N]] [--resume]
