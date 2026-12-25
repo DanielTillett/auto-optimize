@@ -169,7 +169,7 @@ def build(out_dir, quiet=True):
 		'--gates', json.dumps([{'name': 'latency_ms', 'op': '<=',
 			'threshold': 10.0}]),
 		'--observers', 'allocs,compile_seconds',
-		'--runs', '3',
+		'--runs', '5',
 		'--promote', 'orchestrator', '--no-gpu',
 		'--validation-command', 'python3 ' + validator
 			+ ' --iteration {iteration} --round {round} --out {out}',
