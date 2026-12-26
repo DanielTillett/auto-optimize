@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check the GPU lease a benchmark-running script takes for itself
 (`autoopt.hold_lease`, `gpu_command`), the `--under` words a stage that runs
-as its own unit is started with, and that setup does not close on a GPU
-repository search with no allocator.
+as its own unit is started with, that setup does not close on a GPU repository
+search with no allocator, and which runs of an iteration take the lease.
 
 	python3 test_lease.py     # a few seconds
 
@@ -160,6 +160,55 @@ def main():
 				done.returncode == 2 and [line for line in log.splitlines()
 				if 'exit ' in line] == ['exit 2'], 'exit {}\n{}'.format(
 				done.returncode, log[-600:]))
+
+			# run_iteration.py: whatever is measured is measured under a lease.
+			work = os.path.join(base, 'runs')
+			subprocess.run([sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
+				'init', work, '--task', 't', '--command', 'python3 bench.py '
+				'--seed {seed} --out {out}', '--objective', 'score',
+				'--direction', 'max', '--runs', '1', '--gpu-command',
+				allocator + ' --'], check=True, capture_output=True)
+			root = os.path.join(work, 'autooptimize')
+			zero = os.path.join(root, 'iterations', '0')
+			with open(os.path.join(zero, 'bench.py'), 'w') as out:
+				out.write(SEEDLESS)
+
+			def run(count):
+				"""The exit code, whether it leased, the seeds, the output."""
+
+				done = subprocess.run([sys.executable, os.path.join(SCRIPTS,
+					'run_iteration.py'), zero, '--runs', str(count)],
+					capture_output=True, text=True, timeout=300)
+				return (done.returncode, 'no GPU lease held' in done.stderr,
+					(autoopt.load_result(root, 0) or {}).get('n_runs'),
+					done.stdout + done.stderr)
+
+			for count, leased, name in (
+					(1, True, 'a run to be measured is leased'),
+					(1, False, 'a saved run is read again without a lease'),
+					(2, True, 'a run past runs_per_iteration is leased'),
+					(2, False, 'and is read again without one')):
+				got = run(count)
+				suite.check(name, got[:3] == (0, leased, count), got)
+
+			for count in (0, -1):
+				got = run(count)
+				suite.check('--runs {} is refused'.format(count), got[0] != 0
+					and not got[1] and 'at least 1' in got[3], got)
+
+			path = os.path.join(root, 'config.json')
+			with open(path) as infile:
+				config = json.load(infile)
+			config['checks'] = dict(config.get('checks') or {},
+				first_call='echo 0.01')
+			with open(path, 'w') as out:
+				json.dump(config, out)
+
+			for leased, name in ((True, 'a first-call check not yet made is '
+					'leased'), (False, 'and is read again without a lease')):
+				got = run(2)
+				suite.check(name, got[:3] == (0, leased, 2) and 'cold' in got[3],
+					got)
 		finally:
 			if kept is not None:
 				os.environ['CUDA_VISIBLE_DEVICES'] = kept

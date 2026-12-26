@@ -4153,6 +4153,21 @@ def run_cold(config, src, folder, reps=2):
 		'runs': data['runs']}
 
 
+def stored_cold(root, config, identifier, commit):
+	"""`cold.json`, when it still answers for this commit and probe command,
+	else None."""
+
+	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
+	earlier = read_json(path) if os.path.exists(path) else None
+
+	if (earlier and earlier.get('verdict') != 'error'
+			and earlier.get('commit') == commit
+			and earlier.get('command') == config['checks']['first_call']):
+		return earlier
+
+	return None
+
+
 def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
 	"""The cold first call of one iteration's code, before its timed runs,
 	beside its parent's recorded value: the parent is never re-measured.
@@ -4162,13 +4177,9 @@ def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
 	command = config['checks']['first_call']
 	folder = os.path.join(iteration_dir(root, identifier), 'check')
 	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
-	earlier = None if fresh or not os.path.exists(path) else read_json(path)
+	record = None if fresh else stored_cold(root, config, identifier, commit)
 
-	if (earlier and earlier.get('verdict') != 'error'
-			and earlier.get('commit') == commit
-			and earlier.get('command') == command):
-		record = earlier
-	else:
+	if record is None:
 		tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
 		record = dict(run_cold(config, tree, folder), commit=commit,
 			command=command)

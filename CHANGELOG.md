@@ -122,6 +122,9 @@ runs again (`check --id`) against newly cached A0 outputs.
   measured again. A search in progress carries over, unless it accepted a
   harness change under an earlier version: then A0 and the root are measured
   again first (#26, #50). Thanks @rpinho and @Paradoxicaly!
+- A run that `--runs` adds past `runs_per_iteration` takes the GPU lease. With
+  the configured runs already saved, it ran without one, as did a first-call
+  check added since. `--runs` below 1 is refused.
 
 ### Proofs and setup
 
