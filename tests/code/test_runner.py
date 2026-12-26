@@ -486,6 +486,15 @@ def compare_baseline_revision(suite, base):
 		(resumed['commit'], resumed['status'], resumed['check']['compare']['verdict']),
 		(first['commit'], 'gate-failed', 'differ'))
 
+	# The baseline's saved seeds were measured on the 'original' input; an
+	# accepted change to it makes them stale, so a resume measures again.
+	text = call([RUNNER, baseline])
+	suite.check('an accepted harness change measures the baseline again',
+		'already done' not in text, text)
+	text = call([RUNNER, baseline])
+	suite.check('an unchanged harness reuses the baseline\'s saved seeds',
+		'already done' in text, text)
+
 
 def task_checks(suite, base):
 	"""The task's checks in the runner: A0's cached compare outputs, the

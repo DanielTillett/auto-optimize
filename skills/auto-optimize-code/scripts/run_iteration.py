@@ -421,12 +421,28 @@ def start_load(run_dir, name='load'):
 		return None
 
 
-def reusable(run_dir, config, commit):
-	"""A stored run's record, if it completed successfully on this commit."""
+def measured_harness(run_dir):
+	"""The harness digest a stored run recorded, or None."""
+
+	try:
+		with open(os.path.join(run_dir, 'harness')) as infile:
+			return infile.read().strip() or None
+	except OSError:
+		return None
+
+
+def reusable(run_dir, config, commit, harness=None):
+	"""A stored run's record, if it completed successfully on this commit and
+	(when the search has an accepted harness) on the current harness files."""
 
 	# The runner writes the commit marker only after the command exits
 	# successfully. A failed or interrupted run can still leave metrics.
 	if measured_commit(run_dir) != commit:
+		return None
+
+	# A run saved before the harness changed, or before runs recorded it,
+	# measured other inputs.
+	if harness is not None and measured_harness(run_dir) != harness:
 		return None
 
 	record = load_metrics(run_dir, config)[0]
@@ -870,6 +886,8 @@ def main(argv=None):
 	if problem:
 		fail(problem)
 
+	harness = autoopt.harness_digest(root)
+
 	meta = autoopt.load_meta(root, os.path.basename(iteration))
 
 	if meta is None:
@@ -939,7 +957,7 @@ def main(argv=None):
 	if not args.rerun:
 		while already < full and reusable(os.path.join(iteration, 'runs',
 				'seed-{}'.format(config['seed_base'] + already)), config,
-				meta['commit']) is not None:
+				meta['commit'], harness) is not None:
 			already += 1
 
 	# Only when a run could actually happen. Re-aggregating an iteration
@@ -988,7 +1006,7 @@ def main(argv=None):
 		"""Run or recover a single seed. Returns a record, or None."""
 
 		run_dir = os.path.join(iteration, 'runs', 'seed-{}'.format(seed))
-		record = reusable(run_dir, config, meta['commit'])
+		record = reusable(run_dir, config, meta['commit'], harness)
 
 		if record is not None and not args.rerun:
 			record.update(seed=seed, dir=os.path.relpath(run_dir, iteration),
@@ -1026,6 +1044,10 @@ def main(argv=None):
 
 		with open(os.path.join(run_dir, 'commit'), 'w') as out:
 			out.write(meta['commit'] + '\n')
+
+		if harness is not None:
+			with open(os.path.join(run_dir, 'harness'), 'w') as out:
+				out.write(harness + '\n')
 
 		if idle is not None:
 			with open(os.path.join(run_dir, 'idle'), 'w') as out:

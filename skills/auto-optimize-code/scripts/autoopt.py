@@ -1464,6 +1464,20 @@ def record_harness(root, reason=None):
 		'reason': reason or 'setup --done', 'files': files})
 
 
+def harness_digest(root):
+	"""A short hash of the accepted harness files, or None without a
+	manifest. A stored run carries it, so a run measured on other harness
+	inputs is not mistaken for one measured on the current ones."""
+
+	path = os.path.join(root, HARNESS_MANIFEST)
+
+	if not os.path.exists(path):
+		return None
+
+	return hashlib.sha256(json.dumps(read_json(path)['files'],
+		sort_keys=True).encode()).hexdigest()[:16]
+
+
 def harness_problem(root):
 	"""Why no run may start: the harness differs from its manifest, or None.
 	The harness is outside `repo.git`, so no diff shows an edit to it."""
@@ -8304,7 +8318,7 @@ def write_round_summary(root, config, round_number):
 # were ever real and is tiny; `log.txt` is the only record of why a run
 # failed. Everything else in a run directory is the artifact -- output
 # files, saved arrays -- and that is what the disk went to.
-KEEP_IN_RUN = ('metrics.json', 'log.txt', 'commit')
+KEEP_IN_RUN = ('metrics.json', 'log.txt', 'commit', 'harness')
 
 # Saved output arrays: results, alignments, comparison copies. Each can be
 # regenerated exactly from what the search keeps (the iteration's code on its
