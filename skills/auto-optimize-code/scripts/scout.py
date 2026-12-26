@@ -48,9 +48,11 @@ def measure(folder, argv, timeout, env, profile=None):
 	command = [sys.executable, '-B']
 	if profile:
 		# -m would put cwd ahead of the copied src package. Let cProfile
-		# add the script's directory, as in the unprofiled runs.
+		# add the script's directory, as in the unprofiled runs. Python 3.15
+		# moved its main() to profiling.tracing.
 		command.extend(['-c', "import sys\nif sys.path[:1] == ['']: sys.path.pop(0)\n"
-			"import cProfile\ncProfile.main()", '-o', profile])
+			"import cProfile\nif not hasattr(cProfile, 'main'):\n"
+			"\timport profiling.tracing as cProfile\ncProfile.main()", '-o', profile])
 	with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
 		start = time.monotonic()
 		process = subprocess.Popen(command + argv, cwd=folder, stdout=out,
