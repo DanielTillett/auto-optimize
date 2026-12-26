@@ -4290,6 +4290,13 @@ def orchestrator_phases(suite, base):
 	out = call([AUTOOPT, 'status', search, '--resume'])
 	suite.check('status --resume names a brief no subagent has started',
 		'): briefed, not started' in out and '--prompt 4`' in out, out[-1500:])
+	record = os.path.join(search, 'briefs', '4.json')
+	os.replace(record, record + '.aside')
+	out = call([AUTOOPT, 'status', search, '--resume'])
+	suite.check('a brief whose record was never written is to be withdrawn',
+		'withdraw it by deleting' in out and '--prompt 4`' not in out,
+		out[-1500:])
+	os.replace(record + '.aside', record)
 	call([AUTOOPT, 'new', search, '--brief', '4'])
 	out = call([AUTOOPT, 'status', search, '--resume'])
 	suite.check('and not once its iteration exists', 'briefed, not started'
