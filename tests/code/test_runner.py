@@ -495,6 +495,21 @@ def compare_baseline_revision(suite, base):
 	suite.check('an unchanged harness reuses the baseline\'s saved seeds',
 		'already done' in text, text)
 
+	# Step 2 measures A0 before `setup --done` writes the manifest.
+	os.remove(os.path.join(search, autoopt.HARNESS_MANIFEST))
+	call([RUNNER, baseline, '--rerun'])
+	text = call([AUTOOPT, 'harness', search, '--accept', '--reason', 'first'])
+	suite.check('recording an unchanged harness asks for no new runs',
+		'measured again' not in text, text)
+	text = call([RUNNER, baseline])
+	suite.check('and keeps the seeds measured before the manifest',
+		'already done' in text, text)
+	with open(fixture, 'w') as handle:
+		handle.write('changed again')
+	text = call([AUTOOPT, 'harness', search, '--accept', '--reason', 'new'])
+	suite.check('accepting a change says what to run again',
+		'measured again' in text, text)
+
 
 def task_checks(suite, base):
 	"""The task's checks in the runner: A0's cached compare outputs, the

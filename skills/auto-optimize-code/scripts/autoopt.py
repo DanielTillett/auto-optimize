@@ -1465,17 +1465,19 @@ def record_harness(root, reason=None):
 
 
 def harness_digest(root):
-	"""A short hash of the accepted harness files, or None without a
-	manifest. A stored run carries it, so a run measured on other harness
-	inputs is not mistaken for one measured on the current ones."""
+	"""A short hash of the harness files, or None without any. A stored run
+	carries it, so a run measured on other harness inputs is not mistaken for
+	one measured on the current ones."""
 
 	path = os.path.join(root, HARNESS_MANIFEST)
 
-	if not os.path.exists(path):
-		return None
+	# Before `setup --done` writes the manifest, A0 runs on the files as they
+	# are; afterwards a run refuses unless they match it.
+	files = read_json(path)['files'] if os.path.exists(path) else \
+		harness_files(root)
 
-	return hashlib.sha256(json.dumps(read_json(path)['files'],
-		sort_keys=True).encode()).hexdigest()[:16]
+	return hashlib.sha256(json.dumps(files, sort_keys=True).encode()
+		).hexdigest()[:16] if files else None
 
 
 def harness_problem(root):
@@ -1510,9 +1512,17 @@ def harness(args):
 			fail('--accept needs --reason: the harness is fixed for the '
 				'whole search')
 
+		before = harness_digest(root)
 		record_harness(root, args.reason)
 		print('recorded the harness ({} files)'.format(
 			len(harness_files(root))))
+
+		if harness_digest(root) != before:
+			print('Stored runs measured the harness before this change, and '
+				'nothing is compared fairly until they are measured again. '
+				'Run `run_iteration.py` on A0, then on the root and on every '
+				'iteration still to be compared or promoted.')
+
 		return 0
 
 	problem = harness_problem(root)

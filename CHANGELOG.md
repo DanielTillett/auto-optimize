@@ -102,6 +102,10 @@ runs again (`check --id`) against newly cached A0 outputs.
   the command that prints its prompt. A session that stopped between the two
   left a brief that held the only slot, and the next session was not told of
   it (#14). Thanks @wfondrie!
+- A stored run is measured again when a harness file has changed since. After
+  `harness --accept` a resumed iteration kept the score of the old input. In a
+  repository search already in progress, an iteration run again measures its
+  stored runs once more (#26, #50). Thanks @rpinho and @Paradoxicaly!
 
 ### Proofs and setup
 

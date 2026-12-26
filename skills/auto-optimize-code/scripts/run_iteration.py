@@ -432,8 +432,8 @@ def measured_harness(run_dir):
 
 
 def reusable(run_dir, config, commit, harness=None):
-	"""A stored run's record, if it completed successfully on this commit and
-	(when the search has an accepted harness) on the current harness files."""
+	"""A stored run's record, if it completed successfully on this commit and,
+	when the search has a harness, on its current files."""
 
 	# The runner writes the commit marker only after the command exits
 	# successfully. A failed or interrupted run can still leave metrics.

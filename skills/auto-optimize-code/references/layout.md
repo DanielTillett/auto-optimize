@@ -82,7 +82,7 @@ autooptimize/
       profile.txt        where a root's call spends its time     <- autoopt.py promote, profile
       notes.md           the subagent's prose                   <- the subagent
       README.md          notes.md plus the numbers              <- autoopt.py finish
-      runs/seed-0/       metrics.json, log.txt, whatever the run saved
+      runs/seed-0/       metrics.json, log.txt, whatever the run saved; `commit` and, with a harness, `harness` say what it measured
       runs/seed-1/ …
       unit-tests/        log.txt and result.json, when "tests" is configured
       check/, check.json the exported trees and logs of the task's checks, and the compare's verdict
