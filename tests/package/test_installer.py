@@ -343,3 +343,33 @@ def test_the_module_runs_as_a_command():
 
 	assert done.returncode == 0, done.stderr
 	assert done.stdout.strip() == 'auto-optimize ' + __version__
+
+
+def test_agents_installs_and_finds_only_the_agents_folders(home, capsys):
+	name = 'auto-optimize-code'
+	user = home / 'home' / '.agents' / 'skills' / name
+	project = home / 'project' / '.agents' / 'skills' / name
+	claude = home / 'config' / 'skills' / name
+
+	assert cli.main(['install']) == 0
+	assert cli.main(['path', '--agents']) == 1
+	assert '`auto-optimize install code --agents`' in capsys.readouterr().err
+
+	assert cli.main(['install', '--agents']) == 0
+	assert cli.main(['install', '--agents', '--project']) == 0
+	assert (user / 'SKILL.md').is_file() and (project / 'SKILL.md').is_file()
+	assert [item['path'] for item in cli.installations(agents=True)] == [
+		str(user), str(project)]
+	assert [item['path'] for item in cli.installations()] == [str(claude)]
+
+	capsys.readouterr()
+	assert cli.main(['list', '--agents']) == 0
+	assert '(`auto-optimize uninstall --agents`)' in capsys.readouterr().out
+	cli.main(['doctor', '--agents'])
+	out = capsys.readouterr().out
+	assert 'Codex (`codex`)' in out and 'Claude Code' not in out
+
+	assert cli.main(['uninstall', '--agents', '--project']) == 0
+	assert cli.main(['uninstall', '--agents']) == 0
+	assert cli.installations(agents=True) == []
+	assert claude.is_dir()

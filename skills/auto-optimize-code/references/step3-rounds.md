@@ -91,9 +91,7 @@ whenever the subagent reports, and at every wake-up:
     status says fewer than 2 untried ideas, and no miner runs:
       autoopt.py mine, and spawn the idea miner with what it prints
       (*Keeping the ideas*); keep briefing from what is left meanwhile
-    a GPU search with GPU indices rather than an allocation command, or a
-      busy machine (*GPUs for each iteration*, *The machine during the
-      search*): `brief --next --gpus <its indices>`, or no brief yet
+    a busy machine (*The machine during the search*): no brief yet
 ```
 
 The loop hands back after `loop_handback` settled iterations
@@ -140,15 +138,6 @@ A stalled subagent's runner may still be running and holding its GPUs:
 (`references/resume.md`). Leave a live one to finish, since resuming it runs
 the same seeds twice. A round's summary waits for every README.
 
-## GPUs for each iteration
-
-**Two iterations MUST NOT hold the same GPU** (`references/step2-baseline.md`,
-*GPU leases*, has both rules). With `gpu_command` recorded, `brief` puts it in
-the brief by itself and the runner leases through it. With none, you are the
-allocator: read `nvidia-smi` once, give each brief its own indices (`brief
---gpus 2`), and reuse an index only after that iteration settles; a subagent
-never picks one, since two launches seconds apart take the same free card.
-
 ## The machine during the search
 
 `spec.md`'s *Machine and environment* line says how many cores and how much
@@ -175,9 +164,9 @@ frontier was measured in. Never `--rerun` the root itself: that overwrites
 the measurement the frontier rests on. The control stays in the table, never
 holds the frontier however it reads, and cannot be promoted.
 
-**The machine is busy** when, on a CPU benchmark, any process outside this
-search runs above `busy_percent` (110% of one core by default), or the control's median falls outside the
-noise band. **When it is busy before the first iteration**, put the choice to the
+**The machine is busy** when, on a CPU benchmark, `autoopt.py busy $WORK` exits 1
+(`references/machine.md`, *Check the machine is quiet*), or the
+control's median falls outside the noise band. **When it is busy before the first iteration**, put the choice to the
 user with `AskUserQuestion`, giving the idle share, what is running and, once there
 is one, the control's median against the band. Do not narrow the runs
 quietly.

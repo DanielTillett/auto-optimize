@@ -16,7 +16,7 @@ of at most 1e-9 at any position.
 
 ## The prompt
 
-From this folder, in Claude Code:
+From this folder, in your agent:
 
 > Use auto-optimize-code to make smooth in smooth.py faster on a 1 Mbp
 > normalized (non-integer) float64 coverage track with a 501 bp window. The

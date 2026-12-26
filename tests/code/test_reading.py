@@ -56,7 +56,7 @@ def build(root):
 	"""A0 at 0.50; A1 better and promoted; A2 worse; A3 breaks the gate;
 	A4 forked and not yet run."""
 
-	search = test_runner.make_search(root, staged=False, runs=3)
+	search = test_runner.make_search(root, runs=3)
 	test_runner.add(search, 1, 0.60, category='CACHING')
 	test_runner.call([AUTOOPT, 'promote', search, '--id', '1'])
 	test_runner.add(search, 2, 0.55, category='MICRO')

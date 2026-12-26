@@ -74,7 +74,7 @@ def main():
 	suite.check('and refuses 0, a fraction and true', all(refused(
 		{'budget_stages': value}) for value in (0, 1.5, True)))
 
-	search = test_runner.make_search(os.path.join(base, 'a'), staged=False,
+	search = test_runner.make_search(os.path.join(base, 'a'),
 		runs=3)
 	work = os.path.dirname(search)
 
@@ -151,7 +151,7 @@ def main():
 	suite.check('after.budget_iterations takes a whole number of 1 or more',
 		refused({'budget_iterations': 5}) is None and all(refused(
 		{'budget_iterations': value}) for value in (0, 2.5, True)))
-	counted = test_runner.make_search(os.path.join(base, 'c'), staged=False,
+	counted = test_runner.make_search(os.path.join(base, 'c'),
 		runs=3)
 	counted_work = os.path.dirname(counted)
 	done = run(AUTOOPT, 'config', counted_work, '--set',

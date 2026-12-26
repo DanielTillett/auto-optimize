@@ -9,61 +9,67 @@ written "(default, not asked: <why>)", and the user sees it in the read-back.
 ## Before asking
 
 1. **Read `references/algorithm.md`**, and when the code lives in a git
-   repository, `references/repo-mode.md`. Each adds rows to the table below.
+   repository, `references/repo-mode.md`. Each adds rows to the tables below.
 2. **Collect what the user already said.** A question they answered is not
    asked again; its answer goes into the read-back.
 
 ## The questions
 
-The questions come in six groups, asked in this order. A group is as many
-`AskUserQuestion` calls as it needs, at most four questions each, in table
-order; a question that depends on another's answer goes in a later call than
-the one that asks it, and a question that does not apply (a GPU question in a
-search with no GPU, a repository question in plain mode) is skipped. Put the
-recommended option first and label it "(Recommended)"; where the *Default*
-column says none, the answer is the user's alone, and no option is marked.
-One exception: the unit-test scope row in `references/repo-mode.md`
-recommends the functions being optimized, and is still always asked. Group 6
-opens with one question, "Everything after the search: take the recommended
-answers (list them) or choose each?": on "recommended" record every default.
+**Ask only what has no safe default**, in the order below, at most four
+questions to an `AskUserQuestion` call. A question that depends on another's
+answer goes in a later call, and one that does not apply is skipped. Where the
+*Default* column says none, no option is marked "(Recommended)".
+`references/algorithm.md` adds the thread count to this table, and
+`references/repo-mode.md` the new unit tests and their scope.
 
-A cost the table asks you to quote (a tracking dataset, an external
-validation) is not known until the benchmark exists: say so, and the setup
-subagent prices it at step 2 and brings back any that is large
-(`references/step2-baseline.md`, *The price of the base*).
+| Question | Options to offer | Default | Recorded in |
+|---|---|---|---|
+| What is the objective, and is higher or lower better? | the timings, memory or sizes the code already reports | none: never guess | `spec.md` Objective |
+| What does a representative run look like: which command or call, on which input? | an existing benchmark or script; a command and an input the user names; a proposal from the tests, examples and documentation, which setup writes and reports | none: never guess | Goal and scope; the *Benchmark* line setup writes at step 2 |
+| What must not move, and by how much? One question per gate, in the forms of *Gates* below | the readings in the *Gates* table; when the user said the output must not change, bitwise identity against the baseline's output (Recommended) | the outputs match the baseline's, in a form the user chooses: a search with no output gate is the user's explicit choice | Gates, and each one's reference |
+| Does the benchmark need a GPU? | yes; no | what the code uses | `config.json` `gpu` (`init --no-gpu`) |
+| GPU search: which command gives a run its GPUs? | where the machine has an allocator or a scheduler, its words before a command, such as `srun --gres=gpu:1` (Recommended there); on a machine the user has to themselves, `env CUDA_VISIBLE_DEVICES=<index>` with the index they name (Recommended there). On a machine shared with other jobs, never offer a fixed index | none: always asked in a GPU search | `config.json` `gpu_command` (`init --gpu-command`) |
+| How much may the search spend? | no limit: the stop criteria decide (Recommended); a number of iterations (A0 and same-code controls do not count); a number of idea-miner stages (each stage is one batch of ideas the miner writes from the root's profile; the search stops once every idea from them is tried or dropped); wall-clock hours | no limit | iterations: `after.budget_iterations`; stages: `after.budget_stages`; hours: `after.budget_hours`. Each is the `budget` reason to stop |
 
-| Group | Question | Options to offer | Default | Recorded in |
-|---|---|---|---|---|
-| 1, the goal | Where should the search live? | `~/auto-optimize/<YYYY-MM-DD>-<name>/` (Recommended); another directory, on a disk with room for a copy of the code per iteration | the recommended one | the directory given to `init` |
-| 1 | What is the objective, and is higher or lower better? | the timings, memory or sizes the code already reports | none: never guess | `spec.md` Objective |
-| 1 | What does a representative run look like: which command or call, on which input? | an existing benchmark or script; a command and an input the user names; a proposal from the tests, examples and documentation, which setup writes and reports | none: never guess | Goal and scope; the *Benchmark* line setup writes at step 2 |
-| 1 | What must not move, and by how much? One question per gate, in the forms of *Gates* below | the readings in the *Gates* table; when the user said the output must not change, bitwise identity against the baseline's output (Recommended) | the outputs match the baseline's, in a form the user chooses: a search with no output gate is the user's explicit choice | Gates, and each one's reference |
-| 1 | Is there a result at which the search should stop? | none: run until a stop criterion is reached (Recommended); a value in the objective's unit, or a ratio of the baseline | none | Goal and scope: the root reaching it is a reason to stop (`references/step3-rounds.md`, *When to stop*) |
-| 1 | A minimized objective: what is the smallest value still worth measuring? | a value in the objective's unit; none | none | `config.json` `floor` (`init --floor`): the search hands back at it, and step 2 asks again when A0 is under 20 times it |
-| 2, the machine | Does the benchmark need a GPU? | yes; no | what the code uses | `config.json` `gpu` (`init --no-gpu`) |
-| 2 | Whose machine is this, and how much of it may the search use? | at most half of the cores and memory idle when a step starts (Recommended on a machine shared with other jobs); a fixed number of cores and GB; the whole machine | half of what is idle | Machine and environment |
-| 2 | Which environment runs the code, and may the search install packages into it? | the environment active in this session, nothing installed (Recommended); an environment or activation command the user names; a new one built under `$WORK/inputs/env/` | the session's, nothing installed | Machine and environment; the start of `--command` and `--tests` |
-| 2 | Does the task name a worker, rank or thread count (`-p 4`, 8 threads)? An algorithm search asks its thread-count row instead, and this is that answer | the count; none | none | `config.json` `workers` (`init --workers`): A0 must show that many threads running at once |
-| 2 | Is the code compiled? How is it built, and which compiler and flags must every build use? They are fixed for A0 and every iteration | the project's own build command and defaults, no variables (Recommended); name them (`CC=…`, `CFLAGS=…`) | the project's own | `init --build-env VAR=VALUE` (`config.json` `build_env`); the build at the start of `--command` |
-| 2 | GPU search: how many GPUs does one iteration hold? Otherwise: how many of an iteration's runs go at once? | 1 (Recommended); 2; 4; the shapes in *Runs and GPUs* | 1 | Plan (`--gpus-per-agent`) |
-| 2 | GPU search: which command gives a run its GPUs? | where the machine has an allocator or a scheduler, its words before a command, such as `srun --gres=gpu:1` (Recommended there); on a machine the user has to themselves, `env CUDA_VISIBLE_DEVICES=<index>` with the index they name (Recommended there). On a machine shared with other jobs, never offer a fixed index | none: always asked in a GPU search | `config.json` `gpu_command` (`init --gpu-command`) |
-| 3, the rules | How many runs per iteration? | 5 (Recommended); 1; 3; 10 | 5 | Plan |
-| 3 | Which observers should every run record? | your proposed list (Recommended); fewer | your proposal | Observers |
-| 3 | What earns a promotion, and what breaks a tie? | a median beyond the noise band of the parent's (Recommended); plus a tie rule such as "compile time decides a runtime tie" | no tie rule | Keep rule |
-| 3 | Is anything off limits? | none (Recommended); named files, flags, functions | none | Off limits |
-| 3 | May a change alter the public interface (signatures, command-line options, file formats), add a dependency, or change the build files? | none of them (Recommended); a new dependency, named or any; an interface change the user describes; the build, when tuning it is the task | none of them | Off limits; a yes to the build is `config --set allow_build_changes=yes` |
-| 3 | Must the optimizations work on every common OS, or may they rely on this machine's? | every common OS: Linux, macOS and Windows (Recommended); this machine's OS only | every common OS | Portability |
-| 3 | May the proposed external validation run once a round? | the proposal, with its command (Recommended); none | none until signed off | External validation |
-| 4, the kind of search | the rows `references/algorithm.md` adds, then in repository mode the rows `references/repo-mode.md` adds | | | |
-| 4 | Plain mode: is there a test suite to run on every iteration? | its command, with thread pools pinned; none | none | `init --tests` |
-| 4 | Are there bugs you already know of in this code? Do the inputs or model weights carry license terms that restrict their use? | none (Recommended); the bugs, in the user's words; the terms, or where they are | none | `$WORK/interview/known-bugs/`; `$WORK/interview/TERMS.md` |
-| 5, running it | Setup's own questions (a busy machine, a tolerance, a faster documented flag): ask each, or take the recommended answer and report it? | ask (Recommended); take the recommended answers | ask | `config --set after.setup_questions=recommended` |
-| 5 | Which model runs the iteration subagents and the setup subagent? (The idea miner and the orchestrator run on this session's model.) | opus (Recommended); sonnet; haiku; fable | opus | `config.json` `subagent_model` (`init --subagent-model`) |
-| 5 | How will you watch the search? | the notebook, where JupyterLab runs on this machine (Recommended); a static HTML page; the terminal only | the notebook where JupyterLab is found, else the terminal | which line of the first table of `references/dashboard.md` the user is told; the publisher starts either way |
-| 5 | How much may the search spend? | no limit: the stop criteria decide (Recommended); a number of iterations (A0 and same-code controls do not count); a number of idea-miner stages (each stage is one batch of ideas the miner writes from the root's profile; the search stops once every idea from them is tried or dropped); wall-clock hours | no limit | iterations: `after.budget_iterations`; stages: `after.budget_stages`; hours: `after.budget_hours`. Each is the `budget` reason to stop |
-| 5 | Will you be away while it runs? | answering when asked (Recommended); away: unanswered questions continue on the answer that does the least damage | answering | Goal and scope; when away, offer Claude Code's `askUserQuestionTimeout` setting (`references/step3-rounds.md`, *Questions while the search runs*) |
-| 6, after the search | End the search on the stop criteria, or ask you? Reclaim the disk at the end? | `stop`: `ask` (Recommended) or `auto`; `disk`: `ask` (Recommended), `keep` or `prune`; `pair_cap_hours`: 4 (Recommended), the most the paired timing at `end` may take | `ask`, `ask`, 4 | `config.json` `after` (`init --after JSON`, `config --set after.X=V`) |
-| 6 (repository mode) | The oldest toolchain the repository supports? May the new unit tests edit the repository's test driver? The trailer line every commit message ends with? | `oldest_toolchain_command`: a command that builds and tests a tree, `{src}`, with the oldest compiler or library the repository supports, or null when there is none (`references/promotion.md`, *The preflight*); `tests_driver_edit` `yes`, `no` or `ask`; `commit_trailer` from the main session's instructions, verbatim | null; `ask`; no trailer | the same `after` block |
+**Then show every other setting as one list**, each with its default filled in
+for this task (the directory's name, the proposed observers, the external
+validation's command), and ask one question: "Use these settings, or change
+some?", with "Use these (Recommended)" first. The user may see only the
+question, so the list goes in it. A setting they name is asked about on its own,
+with the options below; the others are recorded as "(default, accepted by the
+user)". Leave out a row that does not apply. The rows the algorithm and
+repository files add join the list.
+
+| Question | Options to offer | Default | Recorded in |
+|---|---|---|---|
+| Where should the search live? | `~/auto-optimize/<YYYY-MM-DD>-<name>/` (Recommended); another directory, on a disk with room for a copy of the code per iteration | the recommended one | the directory given to `init` |
+| Is there a result at which the search should stop? | none: run until a stop criterion is reached (Recommended); a value in the objective's unit, or a ratio of the baseline | none | Goal and scope: the root reaching it is a reason to stop (`references/step3-rounds.md`, *When to stop*) |
+| A minimized objective: what is the smallest value still worth measuring? | a value in the objective's unit; none | none | `config.json` `floor` (`init --floor`): the search hands back at it, and step 2 asks again when A0 is under 20 times it |
+| Whose machine is this, and how much of it may the search use? | at most half of the cores and memory idle when a step starts (Recommended on a machine shared with other jobs); a fixed number of cores and GB; the whole machine | half of what is idle | Machine and environment |
+| Which environment runs the code, and may the search install packages into it? | the environment active in this session, nothing installed (Recommended); an environment or activation command the user names; a new one built under `$WORK/inputs/env/` | the session's, nothing installed | Machine and environment; the start of `--command` and `--tests` |
+| Does the task name a worker, rank or thread count (`-p 4`, 8 threads)? An algorithm search asks its thread-count row instead, and this is that answer | the count; none | none | `config.json` `workers` (`init --workers`): A0 must show that many threads running at once |
+| Is the code compiled? How is it built, and which compiler and flags must every build use? They are fixed for A0 and every iteration | the project's own build command and defaults, no variables (Recommended); name them (`CC=…`, `CFLAGS=…`) | the project's own | `init --build-env VAR=VALUE` (`config.json` `build_env`); the build at the start of `--command` |
+| GPU search: how many GPUs does one iteration hold? Otherwise: how many of an iteration's runs go at once? | 1 (Recommended); 2; 4; the shapes in *Runs and GPUs* | 1 | Plan (`--gpus-per-agent`) |
+| How many runs per iteration? | 5 (Recommended); 1; 3; 10 | 5 | Plan |
+| Which observers should every run record? | your proposed list (Recommended); fewer | your proposal | Observers |
+| What earns a promotion, and what breaks a tie? | a median beyond the noise band of the parent's (Recommended); plus a tie rule such as "compile time decides a runtime tie" | no tie rule | Keep rule |
+| Is anything off limits? | none (Recommended); named files, flags, functions | none | Off limits |
+| May a change alter the public interface (signatures, command-line options, file formats), add a dependency, or change the build files? | none of them (Recommended); a new dependency, named or any; an interface change the user describes; the build, when tuning it is the task | none of them | Off limits; a yes to the build is `config --set allow_build_changes=yes` |
+| Must the optimizations work on every common OS, or may they rely on this machine's? | every common OS: Linux, macOS and Windows (Recommended); this machine's OS only | every common OS | Portability |
+| May the proposed external validation run once a round? | the proposal, with its command (Recommended); none | none: the list names the proposal and its command, and only a user who picks it has signed it off | External validation |
+| Plain mode: is there a test suite to run on every iteration? | its command, with thread pools pinned; none | none | `init --tests` |
+| Are there bugs you already know of in this code? Do the inputs or model weights carry license terms that restrict their use? | none (Recommended); the bugs, in the user's words; the terms, or where they are | none | `$WORK/interview/known-bugs/`; `$WORK/interview/TERMS.md` |
+| Setup's own questions (a busy machine, a tolerance, a faster documented flag): ask each, or take the recommended answer and report it? | ask (Recommended); take the recommended answers | ask | `config --set after.setup_questions=recommended` |
+| Which model runs the iteration subagents and the setup subagent? (The idea miner and the orchestrator run on this session's model.) | opus (Recommended); sonnet; haiku; fable. Outside Claude Code, leave this row out and record `inherit` (`references/hosts.md`) | opus | `config.json` `subagent_model` (`init --subagent-model`) |
+| How will you watch the search? | the notebook, where JupyterLab runs on this machine (Recommended); a static HTML page; the terminal only | the notebook where JupyterLab is found, else the terminal | which line of the first table of `references/dashboard.md` the user is told; the publisher starts either way |
+| Will you be away while it runs? | answering when asked (Recommended); away: unanswered questions continue on the answer that does the least damage | answering | Goal and scope; when away, offer Claude Code's `askUserQuestionTimeout` setting (`references/step3-rounds.md`, *Questions while the search runs*) |
+| End the search on the stop criteria, or ask you? Reclaim the disk at the end? | `stop`: `ask` (Recommended) or `auto`; `disk`: `ask` (Recommended), `keep` or `prune`; `pair_cap_hours`: 4 (Recommended), the most the paired timing at `end` may take | `ask`, `ask`, 4 | `config.json` `after` (`init --after JSON`, `config --set after.X=V`) |
+| Repository mode: the oldest toolchain the repository supports? May the new unit tests edit the repository's test driver? The trailer line every commit message ends with? | `oldest_toolchain_command`: a command that builds and tests a tree, `{src}`, with the oldest compiler or library the repository supports, or null when there is none (`references/promotion.md`, *The preflight*); `tests_driver_edit` `yes`, `no` or `ask`; `commit_trailer` from the main session's instructions, verbatim | null; `ask`; no trailer | the same `after` block |
+
+A cost a row asks you to quote (a tracking dataset, an external validation) is
+not known until the benchmark exists: say so, and the setup subagent prices it
+at step 2 and brings back any that is large (`references/step2-baseline.md`,
+*The price of the base*).
 
 These `after` answers are asked here only, and step 5 asks its own five
 (`references/step5-ship.md`): every later step reads `after` (`autoopt.py
@@ -158,11 +164,8 @@ Propose more rather than fewer. Each is one more key in `metrics.json`, and
 an observer can become a gate later, while a number nobody recorded can only
 be recovered by re-running every iteration.
 
-The group-3 proposal leaves out the observers that rows from `algorithm.md`
-and the mode's file ask about in group 4 (the memory measure, the
-tracking datasets, a second thread count).
-Those answers join the list in the read-back, so no group-3 answer depends on
-a later one.
+The proposal includes the memory measure, the tracking datasets and the second
+thread count that `references/algorithm.md` adds.
 
 ## Runs and GPUs
 
@@ -189,7 +192,7 @@ Without a GPU, `gpus_per_agent` is how many of an iteration's runs go at once.
 once (`gpus_per_agent`, or the runs an iteration starts at once without a GPU)
 can push a memory-bound objective outside the noise band while most cores sit
 idle, so step 2 measures how many concurrent runs the benchmark tolerates
-before the baseline (`references/step2-baseline.md`, *Measure what concurrency
+before the baseline (`references/machine.md`, *Measure what concurrency
 does to the objective*), and a narrower answer comes back to the user.
 
 **Promotion.** Each promotion closes a round, and an iteration's runner
@@ -231,7 +234,7 @@ These flags are decided here, not later:
   and `--tests` are set here too (`references/repo-mode.md`, *Setting it up*).
 - **`--no-gpu`** sets `"gpu": false` for a benchmark that needs no GPU, which
   lifts the lease check.
-- **`--gpu-command`** records `gpu_command`, the allocator's words (`references/step2-baseline.md`, *GPU leases*).
+- **`--gpu-command`** records `gpu_command`, the allocator's words (`references/machine.md`, *GPU leases*).
 - **`--command`** in double quotes, so the shell writes `$WORK`'s value into
   `config.json`; placeholders stay in braces (`references/layout.md`,
   *config.json*).

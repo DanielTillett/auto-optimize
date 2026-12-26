@@ -4,7 +4,7 @@
 	python3 autoopt.py init    <dir> --command 'python3 bench.py --seed {seed} --out {out}' ...
 	python3 autoopt.py brief   <dir> --id 3 --title '...' --category CACHING --idea '...' --tried none
 	python3 autoopt.py new     <dir> --new-id 3 --parent 0 --title '...' --category CACHING
-	python3 autoopt.py finish  <dir> --id 3 [--ledger f] [--checker p --checker-row f]
+	python3 autoopt.py finish  <dir> --id 3 [--ledger f]
 	python3 autoopt.py status  <dir>
 	python3 autoopt.py summary <dir> --round 1
 	python3 autoopt.py promote <dir> --id 7
@@ -422,7 +422,8 @@ CHECKS = {'compare': 'check_compare', 'time': 'check_one',
 REQUIRED_PLACEHOLDERS = {'check_compare': ('src', 'reference'),
 	'check_one': ('src',), 'check_profile': ('src',)}
 
-SUBAGENT_MODELS = ('opus', 'sonnet', 'haiku', 'fable')
+# `inherit` is the session's own model, for agents other than Claude Code.
+SUBAGENT_MODELS = ('opus', 'sonnet', 'haiku', 'fable', 'inherit')
 
 # Who promotes in tree mode: the runner, on the default keep rule (auto), or
 # the orchestrator, for a keep rule the user wrote in their own words.
@@ -460,14 +461,20 @@ def check_placeholders(name, template, kind):
 			'shell variable is written $VAR, not ${{VAR}}, and a literal '
 			'brace is doubled: {{{{ }}}}. Got {!r}'.format(name,
 				error.args[0], ', '.join('{' + key + '}'
-					for key in PLACEHOLDERS[kind]), template))
+					for key in PLACEHOLDERS[kind]), template),
+			see='references/layout.md, *config.json*')
 	except (IndexError, ValueError) as error:
 		fail('{} has a brace that is not a placeholder ({}); a literal brace '
 			'is doubled: {{{{ }}}}. Got {!r}'.format(name, error, template))
 
 
-def fail(message):
+def fail(message, see=None):
+	"""Stop with `message`, and `see`, the reference section that says what
+	to do about it."""
+
 	sys.stderr.write('error: {}\n'.format(message))
+	if see:
+		sys.stderr.write('read {}\n'.format(see))
 	sys.exit(1)
 
 
@@ -660,34 +667,6 @@ def skill_notice(root, mark=True):
 	return line
 
 
-def as_repository(directory, name):
-	"""Make an exported tree a git repository of one commit: build scripts,
-	`pre-commit`, `setuptools-scm` and `git ls-files` steps need one."""
-
-	for words in (['init', '-q'], ['add', '-A', '-f'], ['-c',
-			'user.name=auto-optimize', '-c', 'user.email=auto-optimize@localhost',
-			'commit', '-q', '--no-verify', '-m', 'the tree of ' + name]):
-		subprocess.run(['git', '-C', directory] + words, check=True,
-			capture_output=True)
-
-
-def low_disk(work, limit):
-	"""A line naming the first of WORK, the temporary directory and `/` with
-	under `limit` GB free, or None."""
-
-	for path in (work, tempfile.gettempdir(), '/'):
-		try:
-			free = shutil.disk_usage(path).free / 1e9
-		except OSError:
-			continue
-
-		if free < limit:
-			return 'low disk: {:.1f} GB free under {} (limit {} GB)'.format(
-				free, path, limit)
-
-	return None
-
-
 LEASE_RETRY_SECONDS = 60
 LEASE_WAIT_HOURS = 24
 
@@ -737,7 +716,8 @@ def hold_lease(config, argv=None):
 			'with CUDA_VISIBLE_DEVICES=<the indices you hold>. If the '
 			'benchmark needs no GPU, set "gpu": false.'.format(
 				script=os.path.join(SCRIPTS, 'autoopt.py'),
-				count=config.get('gpus_per_agent', 1) or 1))
+				count=config.get('gpus_per_agent', 1) or 1),
+			see='references/machine.md, *GPU leases*')
 
 	if mark:
 		fail('`gpu_command` ({}) ran this without setting '
@@ -779,27 +759,6 @@ def hold_lease(config, argv=None):
 		shutil.rmtree(folder, ignore_errors=True)
 
 
-def lease_words(config):
-	"""`gpu_command` as the words that go before a command that cannot take
-	the lease itself (one started as a unit of its own, which inherits no
-	lease), or [] when the search needs no GPU."""
-
-	if not config.get('gpu', True):
-		return []
-
-	return shlex.split(config.get('gpu_command') or '')
-
-
-def lease_flag(config):
-	"""`--under` and the lease's words, for a script that starts such a
-	command, or []."""
-
-	words = lease_words(config)
-
-	return ['--under', ' '.join(shlex.quote(word) for word in words)] if \
-		words else []
-
-
 def load_config(root):
 	config = check_config(read_json(os.path.join(root, 'config.json')))
 	BUILD_ENV.clear()
@@ -828,7 +787,8 @@ def check_config(config):
 
 	if '{seed}' not in config['command'] or '{out}' not in config['command']:
 		fail('config.json "command" must contain both {seed} and {out}; got '
-			+ repr(config['command']))
+			+ repr(config['command']),
+			see='references/layout.md, *config.json*')
 
 	check_placeholders('config.json "command"', config['command'], 'command')
 
@@ -870,8 +830,15 @@ def check_config(config):
 	config.setdefault('gates', [])
 	config.setdefault('observers', [])
 	config.setdefault('runs_per_iteration', 3)
-	config.setdefault('confirm_runs', 10)
-	config.setdefault('staged', True)
+
+	# A search that screened at `runs_per_iteration` and confirmed to
+	# `confirm_runs` measured its baseline at the deeper count, so every
+	# iteration runs that.
+	deeper = config.pop('confirm_runs', None)
+	if config.pop('staged', deeper is not None) and deeper:
+		config['runs_per_iteration'] = max(deeper,
+			config['runs_per_iteration'])
+
 	config.setdefault('seed_base', 0)
 	config.setdefault('gpus_per_agent', 1)
 	config.setdefault('timeout_seconds', 0)
@@ -895,11 +862,6 @@ def check_config(config):
 		check_placeholders('config.json "tests" command', tests['command'],
 			'tests')
 		tests.setdefault('timeout_seconds', 0)
-
-	if config['staged'] and config['confirm_runs'] < config['runs_per_iteration']:
-		fail('"confirm_runs" ({}) is below "runs_per_iteration" ({}); the '
-			'confirmation stage has to be the deeper one'.format(
-				config['confirm_runs'], config['runs_per_iteration']))
 
 	return config
 
@@ -1174,10 +1136,13 @@ def load_meta(root, identifier):
 
 def all_results(root):
 	out = []
+	marks = accepted_marks(root)
 
 	for identifier in iteration_ids(root):
 		result = load_result(root, identifier)
 		if result is not None:
+			result['stale'] = bool(marks) and result.get(
+				'harness') not in marks
 			# The control flag may be recorded only in meta.json.
 			if 'control' not in result and (load_meta(root, identifier)
 					or {}).get('control'):
@@ -1211,14 +1176,15 @@ def frontier(results, direction, exclude=None):
 	Only `status == "ok"` counts. An iteration that broke a gate is not on
 	the frontier however good its objective, which is the entire point of a
 	gate. Nor is a same-code control: its code is its parent's, so a better
-	reading is the machine's drift, not an improvement.
+	reading is the machine's drift, not an improvement. Nor is a result
+	measured before the harness changed (`stale`, from `all_results`).
 	"""
 
 	best, best_id = None, None
 
 	for result in results:
 		if (result.get('status') != 'ok' or result.get('control')
-				or result.get('split')
+				or result.get('split') or result.get('stale')
 				or result.get('id') == exclude):
 			continue
 
@@ -1243,7 +1209,7 @@ def frontier_path(results, direction, seed=None):
 
 	for result in sorted(results, key=lambda r: r.get('id', 0)):
 		if result.get('status') != 'ok' or result.get('control') or \
-				result.get('split'):
+				result.get('split') or result.get('stale'):
 			continue
 
 		value = (result.get('objective') or {}).get('median')
@@ -1364,7 +1330,7 @@ def check_suite_squashed(top, branch):
 			'commit. Squash it, then run init again:\n\n  git -C {} reset '
 			'--soft $(git -C {} merge-base HEAD refs/remotes/origin/HEAD) && '
 			'git -C {} commit -m "<message>"'.format(branch, ahead, top, top,
-				top))
+				top), see='references/step1-unit-tests.md, *Where it lives*')
 
 
 def copy_repository(source, repo, allow_dirty):
@@ -1400,7 +1366,8 @@ def copy_repository(source, repo, allow_dirty):
 		fail('{} has uncommitted changes to tracked files, and the copy is '
 			'taken from the last commit, so they would not be in it:\n{}\n\n'
 			'Commit them in the original, or pass --allow-dirty to start '
-			'from {} without them.'.format(top, dirty, branch))
+			'from {} without them.'.format(top, dirty, branch),
+			see='references/repo-mode.md, *Setting it up*')
 
 	commit = git('-C', top, 'rev-parse', 'HEAD').strip()
 
@@ -1463,6 +1430,8 @@ def orphan_worktree(repo, directory, branch):
 
 
 HARNESS_MANIFEST = 'harness.json'
+# The manifest's reason until `harness --accept` records a change.
+HARNESS_SETUP = 'setup --done'
 
 
 def harness_files(root):
@@ -1499,7 +1468,68 @@ def record_harness(root, reason=None):
 		return
 
 	write_json(os.path.join(root, HARNESS_MANIFEST), {'recorded': now(),
-		'reason': reason or 'setup --done', 'files': files})
+		'reason': reason or HARNESS_SETUP, 'files': files})
+
+
+def harness_digest(root):
+	"""A short hash of the harness files, or None without any. A stored run
+	carries it, so a run measured on other harness inputs is not mistaken for
+	one measured on the current ones."""
+
+	path = os.path.join(root, HARNESS_MANIFEST)
+
+	# Before `setup --done` writes the manifest, A0 runs on the files as they
+	# are; afterwards a run refuses unless they match it.
+	files = read_json(path)['files'] if os.path.exists(path) else \
+		harness_files(root)
+
+	return hashlib.sha256(json.dumps(files, sort_keys=True).encode()
+		).hexdigest()[:16] if files else None
+
+
+def harness_marks(root):
+	"""What a run or result may record as its `harness` and still count as
+	measured on the current files, the current digest first; None when the
+	search has no harness. One from before runs recorded it (None) counts
+	unless a change has been accepted since `setup --done`."""
+
+	digest = harness_digest(root)
+
+	if digest is None:
+		return None
+
+	path = os.path.join(root, HARNESS_MANIFEST)
+	unchanged = not os.path.exists(path) or read_json(path).get(
+		'reason') == HARNESS_SETUP
+
+	return (digest, None) if unchanged else (digest,)
+
+
+def accepted_marks(root):
+	"""`harness_marks` once a manifest says what the harness is, else None."""
+
+	return harness_marks(root) if os.path.exists(os.path.join(root,
+		HARNESS_MANIFEST)) else None
+
+
+def stale_harness_problem(root, identifiers, marks=None):
+	"""Why nothing may be compared with the first of `identifiers` measured
+	on other harness files than the accepted ones (or than `marks`), or
+	None."""
+
+	marks = marks or accepted_marks(root)
+
+	for identifier in identifiers:
+		result = load_result(root, identifier)
+
+		if marks and result and result.get('harness') not in marks:
+			return ('{} was measured before the harness changed, so its '
+				'numbers are not comparable with new ones. Measure it again '
+				'first: python3 {} {}'.format(label(root, identifier),
+					os.path.join(SCRIPTS, 'run_iteration.py'),
+					iteration_dir(root, identifier)))
+
+	return None
 
 
 def harness_problem(root):
@@ -1534,9 +1564,23 @@ def harness(args):
 			fail('--accept needs --reason: the harness is fixed for the '
 				'whole search')
 
+		before = harness_digest(root)
 		record_harness(root, args.reason)
 		print('recorded the harness ({} files)'.format(
 			len(harness_files(root))))
+
+		if harness_digest(root) != before:
+			# The noise band's spread was the root's on the old files.
+			with Lock(root):
+				state = load_state(root)
+				if state.pop('band', None):
+					save_state(root, state)
+
+			print('Results from before this change are off the frontier until '
+				'they are measured again. Run `run_iteration.py` on A0, then '
+				'on the root and on every iteration still to be promoted; '
+				'nothing else is briefed or measured before A0 and its parent.')
+
 		return 0
 
 	problem = harness_problem(root)
@@ -1589,10 +1633,6 @@ def init(args):
 		fail('{} already exists; pass --force to rewrite its config'.format(
 			os.path.join(root, 'config.json')))
 
-	if args.confirm_runs is not None and not args.staged:
-		fail('--confirm-runs is the confirmation depth of a --staged search; '
-			'without --staged every iteration runs --runs')
-
 	try:
 		gates = json.loads(args.gates) if args.gates else []
 	except ValueError as error:
@@ -1610,11 +1650,6 @@ def init(args):
 		'observers': ([{'name': name} for name in args.observers.split(',')]
 			if args.observers else []),
 		'runs_per_iteration': args.runs,
-		# One count of runs per iteration; a staged search (--staged) screens
-		# at --runs and confirms to --confirm-runs.
-		'confirm_runs': (args.confirm_runs or 10) if args.staged
-			else args.runs,
-		'staged': bool(args.staged),
 		'seed_base': args.seed_base,
 		'gpus_per_agent': args.gpus_per_agent,
 		'timeout_seconds': args.timeout,
@@ -1669,7 +1704,8 @@ def init(args):
 			'them and no iteration would have them:\n  {}\n\nPut inputs '
 			'the benchmark reads in {} and point the command at them there; '
 			'nothing was created.'.format(len(hidden), '\n  '.join(
-				hidden[:20]), os.path.join(root, 'reference') + os.sep))
+				hidden[:20]), os.path.join(root, 'reference') + os.sep),
+			see='references/layout.md, *The git model*')
 
 	# The bare repo has no working tree of its own, so every iteration --
 	# including the baseline -- is a worktree, and they are all the same shape.
@@ -1830,7 +1866,7 @@ unanswered. Mark an answer the user did not give yourself as
   adopted)
 - Observers: {observers}
 - Thread counts timed, tracking inputs: TODO (or "none")
-- Plan: {runs} runs per iteration{confirm}; one iteration at a time on
+- Plan: {runs} runs per iteration; one iteration at a time on
   {devices}
 - Machine and environment: TODO (whose machine this is and what else runs
   on it; the CPU cores and memory the search may use; the environment or
@@ -1905,22 +1941,9 @@ old entry through as it appends.
 
 Helpers later iterations reuse. None of them is the harness, and none
 changes a measurement. Add a row under a lock: `flock <this file> -c 'cat
->> <this file>' < <your row>`. Checkers are listed in checkers/README.md.
+>> <this file>' < <your row>`.
 
 | Tool | What it does | Typical use | Measured cost |
-|---|---|---|---|
-""",
-	os.path.join('tools', 'checkers', 'README.md'): """# Checker library
-
-One directory per checker, `<subsystem>-<label>/`, holding sources and
-scripts, not build trees, and `ROW.md`, its full row: what it compares, how
-it is built, the `run` line, its planted faults and inputs. `autoopt.py
-finish --checker` adds the directory and the line below, with the run time
-it measured. `autoopt.py checkers $WORK --id <yours> --name <checker>` runs
-one on your parent and your code; `--touched`, every one guarding a file you
-changed.
-
-| Checker | Guards | Compares | Run time |
 |---|---|---|---|
 """,
 }
@@ -2196,8 +2219,7 @@ def write_spec_template(root, config):
 			for g in gates) or 'none',
 		observers=', '.join(o['name'] for o in config.get('observers') or [])
 			or 'none',
-		runs=config['runs_per_iteration'], confirm=', confirming to {}'.format(
-			config['confirm_runs']) if config.get('staged') else '',
+		runs=config['runs_per_iteration'],
 		# Without a GPU, gpus_per_agent is how many of an iteration's runs
 		# go at once (run_iteration.leased_devices).
 		devices=('{} GPU(s)' if config.get('gpu', True) else
@@ -2296,6 +2318,10 @@ def check_fork(root, config, state, parent):
 					label(root, state['root'])))
 
 	require_ok(parent, 'parent')
+	problem = stale_harness_problem(root, (0, parent))
+
+	if problem:
+		fail(problem)
 
 
 def pending_briefs(root):
@@ -2448,6 +2474,10 @@ def new(args):
 # brief: the prompt that starts a subagent
 ###
 
+# Where a refusal sends its reader (`fail(see=)`).
+CHECKS_SECTION = 'references/step2-checks.md, *Write the checks*'
+PROMOTION_SECTION = 'references/promotion.md, *Promotion follows the keep rule*'
+
 SPEC_ADDED = '## Rules added during the search'
 SPEC_ADDED_PREAMBLE = ("Each with the date and the user's words, written "
 	'before it is used.')
@@ -2483,6 +2513,32 @@ def spec_added(text):
 
 	return [line.rstrip() for line in body.strip('\n').splitlines()
 		if line.strip() and line.strip() != SPEC_ADDED_PREAMBLE]
+
+
+# Settings whose changes only the scripts that read them need.
+SCRIPT_SETTINGS = re.compile(r'^(?:checks\.|after\.|loop_handback$)')
+
+
+def search_rules(text):
+	"""`spec_added` without the lines `config --set` wrote for settings no
+	idea or edit depends on: how the checks run, what happens after the
+	search, and how long a phase is."""
+
+	def for_scripts(line):
+		setting = re.match(r'- [\d-]+: config (.*?)\. Reason: "', line)
+		keys = re.findall(r'(?:^|; )([\w.-]+) .*? -> ', setting.group(1)) \
+			if setting else []
+		return bool(keys) and all(SCRIPT_SETTINGS.match(key) for key in keys)
+
+	out, hidden = [], False
+	for line in spec_added(text):
+		# An indented line continues the one above it.
+		if not line.startswith((' ', '\t')):
+			hidden = for_scripts(line)
+		if not hidden:
+			out.append(line)
+
+	return out
 
 
 def text_arg(value):
@@ -2734,7 +2790,7 @@ def mine(args):
 			'every common OS (Linux, macOS, Windows): no line in spec.md, so '
 			'the default')]
 
-	added = spec_added(spec)
+	added = search_rules(spec)
 	if added:
 		lines += ['- Rules added during the search:', '']
 		lines += ['  ' + line for line in added]
@@ -2807,6 +2863,11 @@ def setup_missing(root, config):
 	elif baseline.get('status') != 'ok' or baseline.get('stage') != 'confirmed':
 		missing.append('A0 is {} ({}), not ok with its full count of runs'.format(
 			baseline.get('status'), baseline.get('stage')))
+	else:
+		# The files as they are: `setup --done` is about to accept them.
+		problem = stale_harness_problem(root, (0,), harness_marks(root))
+		if problem:
+			missing.append(problem)
 
 	if not os.path.exists(os.path.join(iteration_dir(root, 0), 'README.md')):
 		missing.append('A0 has no README.md: autoopt.py finish --id A0')
@@ -2835,7 +2896,7 @@ def setup_missing(root, config):
 	if config.get('gpu', True) and not config.get('gpu_command'):
 		missing.append('no gpu_command: `end` takes its GPU lease through '
 			'it, and so does anything run on this search afterwards (`config --set '
-			'gpu_command="<the allocator> --"`; references/step2-baseline.md, '
+			'gpu_command="<the allocator> --"`; references/machine.md, '
 			'*GPU leases*)')
 
 	if algorithm_search(root):
@@ -3060,18 +3121,21 @@ PY_DEFINITION = re.compile(r'^(\s{0,4})(?:async\s+)?(def|class)\s+(\w+)')
 
 
 def code_inventory(directory, first=()):
-	"""Lines listing the tracked source files under `directory` (a git
-	worktree, or any directory) with their line counts, and for Python each
-	top-level function, class and method with its line number. Vendored
+	"""Lines listing the source files under `directory` (a git worktree, or
+	any directory) with their line counts, and for Python each top-level
+	function, class and method with its line number. Files git does not track
+	yet are listed too, since the code `init --copy` puts in a plain search's
+	baseline is first committed when A0 runs; ignored ones are not. Vendored
 	directories are one line each. Files named in `first` (a profile's)
 	come first, then the largest; past INVENTORY_LINES the rest are
 	counted."""
 
-	listed = subprocess.run(['git', '-C', directory, 'ls-files'],
-		capture_output=True, text=True)
-	if listed.returncode == 0:
-		names = listed.stdout.splitlines()
-	else:
+	listed = subprocess.run(['git', '-C', directory, 'ls-files', '--cached',
+		'--others', '--exclude-standard'], capture_output=True, text=True)
+	names = listed.stdout.splitlines() if listed.returncode == 0 else []
+	# None listed: no repository, or a harness inside one that ignores the
+	# search.
+	if not names:
 		names = [os.path.relpath(os.path.join(base, name), directory)
 			for base, folders, files in os.walk(directory)
 			for name in files if '.git' not in base.split(os.sep)]
@@ -3280,7 +3344,8 @@ def setup(args):
 				missing.insert(0, 'a question waits for the user: {}'.format(
 					record.get('question')))
 			if missing:
-				fail('step 2 is not finished:\n  ' + '\n  '.join(missing))
+				fail('step 2 is not finished:\n  ' + '\n  '.join(missing),
+					see='references/step2-baseline.md, *Closing step 2*')
 			record.update(status='done', finished=now())
 			save_state(root, state)
 			record_harness(root)
@@ -3494,37 +3559,26 @@ def prove(args):
 
 	root = resolve(args.root)
 	config = load_config(root)
-
 	name = 'prove-compare' if args.compare else 'prove-gates'
 	if args.background:
-		if args.id is not None or args.make:
+		if args.make:
 			fail('--background is for the gate and compare proofs')
 		return detach(os.path.abspath(__file__), sys.argv[1:], os.path.join(
 			root, 'setup', name + '.log'))
-	if args.id is None and not args.make:
+	if not args.make:
 		hold_lease(config)
 
 		with StepLog(root, name):
 			return prove_gates(root, config, args)
 
-	if args.id is not None:
-		if not (args.checker and args.checker_row and args.faults):
-			fail('prove --id proves an iteration\'s checker: it takes '
-				'--checker, --checker-row and --faults')
-		return prove_checker(root, config, args)
-
 	return prove_gates(root, config, args)
 
 
 def prove_gates(root, config, args):
-	"""`prove` without --id: make the copies (--make), or run the gates and
-	the compare on A0 and each copy."""
+	"""`prove`: make the copies (--make), or run the gates and the compare on
+	A0 and each copy."""
 
 	work = os.path.dirname(root)
-
-	if args.checker or args.checker_row or args.faults:
-		fail('--checker, --checker-row and --faults go with --id, the '
-			'iteration whose checker they prove')
 
 	with Lock(root):
 		state = load_state(root)
@@ -3955,12 +4009,12 @@ def ensure_reference(root, config):
 		if wrote['verdict'] != 'pass':
 			fail('compare could not cache A0\'s outputs with {}=1 (exit {}): '
 				'{}; see {}'.format(REFERENCE_ENV, wrote['exit'],
-					wrote['summary'], wrote['log']))
+					wrote['summary'], wrote['log']), see=CHECKS_SECTION)
 
 		if not os.listdir(fresh):
 			fail('compare exited 0 with {}=1 but wrote nothing into {}: it '
 				'caches the outputs of {{src}} there'.format(REFERENCE_ENV,
-					fresh))
+					fresh), see=CHECKS_SECTION)
 
 		again = run_compare(config, tree, fresh, os.path.join(folder,
 			'verify-{}.log'.format(stamp)), folder)
@@ -3969,10 +4023,10 @@ def ensure_reference(root, config):
 			fail('compare does not pass A0 against its own cached outputs '
 				'({}: {}): they vary between processes, or the script ignores '
 				'{}; see {}'.format(again['verdict'], again['summary'],
-					REFERENCE_ENV, again['log']))
+					REFERENCE_ENV, again['log']), see=CHECKS_SECTION)
 
 		if checks_fingerprint(root, config) != fingerprint:
-			fail(CHECKS_CHANGED)
+			fail(CHECKS_CHANGED, see=CHECKS_SECTION)
 
 		if os.path.isdir(outputs):
 			os.rename(outputs, os.path.join(folder, 'outputs.old-' + stamp))
@@ -4190,7 +4244,7 @@ def check(args):
 	if not (config.get('checks') or {}).get('compare'):
 		fail('this search has no checks: write them at step 2 and register '
 			'them with `autoopt.py config --set checks.compare=…` '
-			'(references/step2-baseline.md, *Write the checks*)')
+			'(references/step2-checks.md, *Write the checks*)')
 
 	if args.reference:
 		manifest = ensure_reference(root, config)
@@ -4690,6 +4744,11 @@ def end(args):
 			'`end` ends on by default'.format(label(root, resolve_id(root,
 				config, 'best'))))
 
+	problem = stale_harness_problem(root, (0, winner))
+
+	if problem:
+		fail(problem)
+
 	if winner != 0:
 		status = (load_result(root, winner) or {}).get('status', 'unfinished')
 		if status != 'ok':
@@ -5025,11 +5084,10 @@ def iteration_prompt(root, identifier, exists=False):
 	scripts = os.path.dirname(os.path.abspath(__file__))
 	skill = os.path.dirname(scripts)
 	work = os.path.dirname(root)
-	tools = ' '.join(shlex.quote(os.path.join(root, *parts)) for parts in (
-		('tools', 'README.md'), ('tools', 'checkers', 'README.md')))
-	command = 'cat {}{}'.format(tools, '' if exists else '; python3 {} new {} '
-		'--brief {}'.format(shlex.quote(os.path.join(scripts, 'autoopt.py')),
-			shlex.quote(work), identifier))
+	command = 'cat {}{}'.format(shlex.quote(os.path.join(root, 'tools',
+		'README.md')), '' if exists else '; python3 {} new {} --brief {}'.format(
+			shlex.quote(os.path.join(scripts, 'autoopt.py')), shlex.quote(work),
+			identifier))
 
 	return spawn_prompt('You are running iteration {} of an auto-optimize-code '
 		'search.{}'.format(label(root, identifier), ' It exists already: do '
@@ -5047,9 +5105,11 @@ def iteration_prompt(root, identifier, exists=False):
 def spawn_line(description, config, model=True):
 	"""The stderr line beside a spawn prompt: how to make the Agent call."""
 
+	name = config.get('subagent_model') or 'opus'
+
 	return 'spawn with the Agent tool: description "{}"{}\n'.format(
-		description, ', model {}'.format(config.get('subagent_model') or 'opus')
-		if model else ', the session\'s model')
+		description, ', model {}'.format(name) if model and name != 'inherit'
+		else ', the session\'s model')
 
 
 # A runner call whose parent took longer than this goes in the background:
@@ -5578,11 +5638,6 @@ def brief_next(args):
 			'nothing briefed')
 		return 0
 
-	if count > 1 and args.gpus and re.match(r'^[\d,\s]+$', args.gpus):
-		fail('--gpus {} names indices, which two iterations must not share: '
-			'brief one slot at a time with its own, or give the command that '
-			'allocates them'.format(args.gpus))
-
 	if args.idea_line is not None:
 		number, line = idea_line(root, args.idea_line)
 		fields = idea_fields(line)
@@ -5731,14 +5786,11 @@ def brief(args):
 		fail('--tried is empty: the iterations that already touched this '
 			'code and what each measured, or "none"')
 
-	if config.get('gpu', True) and not (args.gpus or '').strip():
-		args.gpus = config.get('gpu_command') or ''
-
-	if config.get('gpu', True) and not args.gpus.strip():
-		fail('this search uses GPUs and records no `gpu_command`: pass --gpus '
-			'with the {} index(es) this iteration holds (e.g. --gpus 2) or '
-			'the command that allocates them on this machine'.format(
-			config.get('gpus_per_agent', 1)))
+	if config.get('gpu', True) and not (config.get('gpu_command') or '')\
+			.strip():
+		fail('this search uses GPUs and records no `gpu_command`: record the '
+			'words that lease one with `config --set gpu_command="..."` '
+			'(references/machine.md, *GPU leases*)')
 
 	with open(spec_path(root)) as infile:
 		spec = infile.read()
@@ -5748,7 +5800,7 @@ def brief(args):
 	bench_line = spec_field(spec, 'Benchmark')
 	threads = spec_field(spec, 'Thread counts timed, tracking inputs')
 	portability = spec_field(spec, 'Portability')
-	added = spec_added(spec)
+	added = search_rules(spec)
 
 	scripts = os.path.dirname(os.path.abspath(__file__))
 	skill = os.path.dirname(scripts)
@@ -5791,7 +5843,7 @@ def brief(args):
 	lines += ['', '## The idea', '', idea] + (['', note] if note else []) + ['',
 		'## Already tried on this code', '', tried, '',
 		'## Established facts', '',
-		'The ledger, `{}`, and the tools and checkers beside it{}. Append what '
+		'The ledger, `{}`, and the tools beside it{}. Append what '
 			'you establish (`references/subagent.md`, *Before you stop*).'
 			.format(os.path.join(root, 'knowledge.md'),
 				'; above all its entries tagged {}'.format(args.sections)
@@ -5806,10 +5858,8 @@ def brief(args):
 				for g in config['gates']) or 'none'),
 		'- Observers to emit: {}.'.format(', '.join('`{}`'.format(o['name'])
 			for o in config['observers']) or 'none'),
-		'- Runs: {}{}; the runner makes them.'.format(
-			config['runs_per_iteration'], ', confirming to {} if the screening '
-				'median earns it'.format(config['confirm_runs'])
-				if config.get('staged', True) else ' per iteration')]
+		'- Runs: {} per iteration; the runner makes them.'.format(
+			config['runs_per_iteration'])]
 
 	if bench_line and 'TODO' not in bench_line:
 		lines.append('- What one run does (`spec.md`, *Benchmark*): {}'.format(
@@ -5834,17 +5884,12 @@ def brief(args):
 			'`{}`. Fix the '
 			'code, never the test.'.format(config['tests']['command']))
 
-	if config.get('gpu', True) and re.match(r'^[\d,\s]+$', args.gpus):
-		lines.append('- GPUs: {}. Prefix every command that runs the code '
-			'(`run_iteration.py`, `paired.py`, `cold.py`, your probes) with '
-			'`CUDA_VISIBLE_DEVICES=<those indices>`; never pick a device '
-			'yourself.'.format(args.gpus.strip()))
-	elif config.get('gpu', True):
+	if config.get('gpu', True):
 		lines.append('- GPUs: allocated by `{0}`. Run `run_iteration.py` '
 			'bare: it takes its lease through that command. Put the command '
 			'before anything else that runs the code (`{0} python3 paired.py '
 			'...`, `cold.py`, your probes); never pick a device yourself.'
-			.format(args.gpus.strip()))
+			.format(config['gpu_command'].strip()))
 	else:
 		lines.append('- This benchmark needs no GPU: run everything without '
 			'`CUDA_VISIBLE_DEVICES`.')
@@ -6329,27 +6374,6 @@ def artifact_problem(root, identifier):
 		root))))
 
 
-def toolchain_chain(root, identifiers):
-	"""`(problems, attested)` for the iterations that make up a winner.
-	`problems` are the refusals `promote` would give today (the scan is wider
-	than when they were promoted); `attested` are `(label, file, line)` of
-	flagged changes the subagent answered `no` for, which the user sees."""
-
-	problems, attested = [], []
-
-	for identifier in identifiers:
-		problem = toolchain_gate(root, identifier)
-
-		if problem:
-			problems.append(problem)
-			continue
-
-		attested.extend((label(root, identifier), name, text) for name, text
-			in toolchain_flags(root, identifier))
-
-	return problems, attested
-
-
 def toolchain_gate(root, identifier):
 	"""Why `promote` must refuse an iteration on toolchain grounds, or None."""
 
@@ -6401,8 +6425,9 @@ def preflight_problem(root, identifier):
 	if not found:
 		return None
 
-	return ('iteration {} fails the preflight (scripts/preflight.py): fix each '
-		'in a new commit of its branch, then run_iteration.py again\n  {}'
+	return ('iteration {} fails the preflight (scripts/preflight.py; '
+		'references/promotion.md, *The preflight*): fix each in a new commit '
+		'of its branch, then run_iteration.py again\n  {}'
 		.format(label(root, identifier), '\n  '.join('{}: {}'.format(*item)
 		for item in found)))
 
@@ -6440,11 +6465,13 @@ def promote(args):
 	result = load_result(root, args.id)
 
 	if result is None:
-		fail('iteration {} has no result.json'.format(args.id))
+		fail('iteration {} has no result.json'.format(args.id),
+			see='references/subagent.md, *When a run fails*')
 
 	if result.get('status') != 'ok':
 		fail('iteration {} is {}; only a passing iteration can become the '
-			'root'.format(label(root, args.id), result.get('status')))
+			'root'.format(label(root, args.id), result.get('status')),
+			see=PROMOTION_SECTION)
 
 	if result.get('control') or (load_meta(root, args.id) or {}).get(
 			'control'):
@@ -6470,9 +6497,10 @@ def promote(args):
 		# stored runs, which their refusal asks for, runs the other two.
 		config = load_config(root)
 		problem = (measured_commit_problem(root, args.id, result)
+			or stale_harness_problem(root, (args.id,))
 			or numeric_gate_problem(root, config, result))
 		if problem:
-			fail(problem)
+			fail(problem, see=PROMOTION_SECTION)
 
 		# The root has to have passed the whole suite, as it is configured now.
 		settings, tested = config.get('tests'), result.get('tests') or {}
@@ -6496,7 +6524,7 @@ def promote(args):
 				'it would drop {}\'s change. Fork from the current root and '
 				're-implement the change there if it is still wanted'.format(
 					label(root, args.id), label(root, state['root']),
-					label(root, state['root'])))
+					label(root, state['root'])), see=PROMOTION_SECTION)
 
 		state['root'] = args.id
 		state['round'] = state.get('round', 1) + 1
@@ -6533,8 +6561,8 @@ def promote(args):
 # every earlier number incommensurable, which is a new search
 # (references/changes.md).
 SETTABLE = {
-	'task': str, 'gpus_per_agent': int, 'runs_per_iteration': int, 'confirm_runs': int,
-	'staged': bool, 'timeout_seconds': float, 'gpu': bool, 'gpu_command': str,
+	'task': str, 'gpus_per_agent': int, 'runs_per_iteration': int,
+	'timeout_seconds': float, 'gpu': bool, 'gpu_command': str,
 	'floor': float, 'workers': int, 'busy_percent': float,
 	'keep.band_k': float, 'keep.min_gain_pct': float,
 	'tests.command': str, 'tests.timeout_seconds': float, 'tests.path': str,
@@ -6677,9 +6705,10 @@ def config_change(args):
 			holder[field] = value
 			changes.append((key, old, value))
 
-			# An unstaged search runs one count: the depth follows it.
-			if key == 'runs_per_iteration' and not raw.get('staged', True):
-				raw['confirm_runs'] = value
+			if key == 'runs_per_iteration':
+				# load_config reads the deeper of the two counts.
+				raw.pop('confirm_runs', None)
+				raw.pop('staged', None)
 
 		for name in args.add_observer or []:
 			if any(o.get('name') == name for o in raw.get('observers', [])):
@@ -6690,7 +6719,7 @@ def config_change(args):
 		check_config(json.loads(json.dumps(raw)))
 		write_json(path, raw)
 
-		lines = ['- {}: config {} by the orchestrator. Reason: "{}"'.format(
+		lines = ['- {}: config {}. Reason: "{}"'.format(
 			time.strftime('%Y-%m-%d'), '; '.join('{} {} -> {}'.format(key,
 				json.dumps(old), json.dumps(new)) if not str(new).startswith('+')
 				else 'observer {} added'.format(str(new)[1:])
@@ -6716,8 +6745,8 @@ def config_change(args):
 				os.path.join(os.path.dirname(os.path.abspath(__file__)),
 					'run_iteration.py'), iteration_dir(root, 0)))
 
-	if any(key in ('runs_per_iteration', 'confirm_runs', 'staged')
-		or key.startswith('gates.') for key, _, _ in changes):
+	if any(key == 'runs_per_iteration' or key.startswith('gates.')
+		for key, _, _ in changes):
 		print('tell the user with the next round summary: it changes what '
 			'the later numbers mean')
 
@@ -6733,7 +6762,8 @@ def search_frontier(root, results, direction):
 	if 0 not in {r.get('id') for r in results}:
 		seed = load_result(root, 0)
 
-		if seed is not None and seed.get('status') == 'ok':
+		if seed is not None and seed.get('status') == 'ok' and \
+				not stale_harness_problem(root, (0,)):
 			value = (seed.get('objective') or {}).get('median')
 
 			if better(value, best, direction):
@@ -6887,6 +6917,21 @@ def resume_lines(root, config, state):
 
 		verdicts.append('  {} ({}): {}'.format(name, meta.get('title') or '',
 			verdict))
+
+	for identifier in sorted(pending_briefs(root)):
+		brief = os.path.join(root, 'briefs', str(identifier))
+		try:
+			title = read_json(brief + '.json').get('title') or ''
+		except OSError:
+			# `brief` writes the .json last, and `new --brief` needs it.
+			verdicts.append('  {}: its brief was cut off before {}.json was '
+				'written: withdraw it by deleting {}.md'.format(label(root,
+					identifier), identifier, brief))
+			continue
+		verdicts.append('  {} ({}): briefed, not started: unless its subagent '
+			'is still alive, spawn a new one with the prompt `autoopt.py brief '
+			'<work> --prompt {}` prints'.format(label(root, identifier), title,
+				identifier))
 
 	lines += ['', '## Unfinished iterations', '']
 	lines += verdicts or ['  none']
@@ -7075,7 +7120,7 @@ def validate(args):
 		fail("the external validation has not been approved. It can be slow "
 			"and it is the user's compute: show them the command and what it "
 			"measures, and run `validate --approve` only once they have said "
-			"yes.")
+			"yes.", see='references/external-validation.md')
 
 	state = load_state(root)
 	round_number = args.round if args.round is not None else state['round']
@@ -7829,7 +7874,7 @@ def price_lines(root, config):
 	after = dict(AFTER_DEFAULTS, **(config.get('after') or {}))
 	one = result['seconds'] / runs
 	tests = (result.get('tests') or {}).get('seconds') or 0.0
-	depth = config.get('confirm_runs') or config.get('runs_per_iteration') or 1
+	depth = config.get('runs_per_iteration') or 1
 	rows = [('one run of the benchmark on the base', one),
 		('an iteration at the base\'s speed ({} run(s))'.format(depth),
 			depth * one)]
@@ -7963,161 +8008,6 @@ WAIT_TAIL = 65536
 # finish: an iteration's last step in one call
 ###
 
-# The keys of `finish --checker-row`, in the checkers README's column order;
-# `time` replaces running `run` for a checker that cannot run in four
-# minutes.
-CHECKER_KEYS = ('name', 'files', 'compares', 'built', 'run', 'faults',
-	'inputs')
-CHECKER_LIMIT = WAIT_LIMIT
-CHECKER_IGNORE = shutil.ignore_patterns('__pycache__', '*.pyc', '*.log', '*.seen')
-
-
-def checker_fields(path, need=CHECKER_KEYS):
-	"""`{key: value}` from a `key: value` file, one key a line, with every
-	key in `need` (`run` may be `time`)."""
-
-	fields = {}
-
-	with open(os.path.expanduser(path)) as infile:
-		for line in infile:
-			if not line.strip():
-				continue
-			key, colon, value = line.partition(':')
-			key = key.strip().lower()
-			if not colon or key not in CHECKER_KEYS + ('time',):
-				fail('{}: "{}" is not a `key: value` line with a key from {}'
-					.format(path, line.rstrip(), ', '.join(CHECKER_KEYS
-						+ ('time',))))
-			fields[key] = value.strip()
-
-	missing = [key for key in need if not fields.get(key)
-		and not (key == 'run' and fields.get('time'))]
-
-	if missing:
-		fail('{} lacks {}'.format(path, ', '.join(missing)))
-
-	fields['name'] = re.sub(r'^code:', '', fields['name'])
-
-	if not re.match(r'^[A-Za-z0-9_.-]+$', fields['name']):
-		fail('{}: name is the subsystem, one word such as `distance`; got '
-			'{!r}'.format(path, fields['name']))
-
-	return fields
-
-
-def run_checker(root, config, identifier, source, fields):
-	"""Run the checker from where it was written, the parent as {parent}
-	and this iteration as {child}; returns its run time in seconds. A
-	checker that fails on the iteration that wrote it is not registered."""
-
-	meta = load_meta(root, identifier) or {}
-	parent = meta.get('parent')
-	folder = source if os.path.isdir(source) else os.path.dirname(source)
-	parent_tree, child_tree = checker_trees(root, config, identifier,
-		measured=True)
-	line = fill(fields['run'], checker=folder, parent=parent_tree,
-		child=child_tree)
-	log = os.path.join(iteration_dir(root, identifier), 'probe',
-		'finish-checker.log')
-	os.makedirs(os.path.dirname(log), exist_ok=True)
-	start = time.time()
-
-	with open(log, 'w') as out:
-		out.write('$ {}\n\n'.format(line))
-		out.flush()
-		code, timed_out = run_shell(line, iteration_dir(root, identifier),
-			out, timeout=CHECKER_LIMIT)
-
-	seconds = time.time() - start
-
-	if timed_out:
-		fail('the checker ran past {} s ({}); time it yourself and give '
-			'`time:` in place of `run:`. Nothing was written'.format(
-				CHECKER_LIMIT, log))
-
-	if code != 0:
-		fail('the checker exits {} on {} against its parent {} ({}): a '
-			'checker must pass on the iteration that wrote it. Nothing was '
-			'written'.format(code, label(root, identifier), label(root, parent),
-				log))
-
-	return seconds
-
-
-def checker_fingerprint(source, command):
-	"""A digest of the files `register_checker` would copy and the run line:
-	a proof holds for these alone."""
-
-	paths = [] if os.path.isdir(source) else [source]
-
-	for folder, directories, names in os.walk(source, followlinks=True):
-		ignored = CHECKER_IGNORE(folder, directories + names)
-		directories[:] = [name for name in directories if name not in ignored]
-		paths += [os.path.join(folder, name) for name in names
-			if name not in ignored]
-
-	digest = hashlib.sha256((command or '').encode())
-
-	for path in sorted(paths):
-		with open(path, 'rb') as handle:
-			digest.update(json.dumps([os.path.relpath(path, source),
-				hashlib.sha256(handle.read()).hexdigest()]).encode())
-
-	return digest.hexdigest()
-
-
-def register_checker(root, identifier, source, fields, seconds):
-	"""Copy the checker into `tools/checkers/<name>-<label>/` and put its
-	row in the checker library's README, under its lock, replacing an
-	earlier row of the same name."""
-
-	me = label(root, identifier)
-	name = '{}-{}'.format(fields['name'], me)
-	target = os.path.join(root, 'tools', 'checkers', name)
-	if os.path.isdir(source):
-		shutil.copytree(source, target, ignore=CHECKER_IGNORE, dirs_exist_ok=True)
-	else:
-		os.makedirs(target, exist_ok=True)
-		shutil.copy2(source, target)
-
-	folder = 'tools/checkers/{}'.format(name)
-	run = fields.get('run') or ''
-	run = run.replace('{checker}', folder).replace('{parent}',
-		'<parent src>').replace('{child}', '<child src>')
-	took = human_seconds(seconds) if seconds is not None else fields['time']
-
-	# The full row, with the run line as the checkers command fills it.
-	with open(os.path.join(target, 'ROW.md'), 'w') as out:
-		out.write('# Checker {}\n\n'.format(name))
-		for key in CHECKER_KEYS + ('time',):
-			value = fields.get(key) if key != 'time' else took
-			if value:
-				out.write('{}: {}\n'.format(key, value))
-
-	readme_path = os.path.join(root, 'tools', 'checkers', 'README.md')
-
-	with open(readme_path, 'r+') as handle:
-		fcntl.flock(handle, fcntl.LOCK_EX)
-		lines = handle.read().rstrip('\n').split('\n')
-		if any('Planted-fault controls' in line for line in lines):
-			# A library begun before ROW.md: its rows keep every column.
-			cells = [name, fields['compares'], fields['built'], '`{}`'.format(
-				run) if run else '(not run here)', fields['faults'],
-				fields['inputs'], took]
-		else:
-			cells = [name, fields['files'], first_sentence(fields['compares'],
-				160), took]
-		row = '| ' + ' | '.join(cell.replace('|', '\\|') for cell in cells) \
-			+ ' |'
-		lines = [line for line in lines if not line.startswith('| {} |'.format(
-			name))] + [row]
-		handle.seek(0)
-		handle.write('\n'.join(lines) + '\n')
-		handle.truncate()
-
-	return 'registered the checker {}/ ({})'.format(folder, took)
-
-
 def export_code(checkout, treeish, target):
 	"""Write the files of `treeish` (a commit, a branch or a tree) in the
 	repository of `checkout` into `target`, which must not exist: tracked
@@ -8145,7 +8035,7 @@ def export_code(checkout, treeish, target):
 def current_tree(checkout):
 	"""The tree of a worktree's current edit: everything `git add -A`
 	stages, which the runner would commit. Staged in a private copy of the
-	index, so two calls at once (a `prove` beside a `checkers`) never meet on
+	index, so two calls at once (one `variant` beside another) never meet on
 	the worktree's `index.lock`, and the worktree's own index is untouched."""
 
 	index = git('-C', checkout, 'rev-parse', '--git-path', 'index').strip()
@@ -8218,40 +8108,6 @@ def build_code(config, target):
 		else 'the build exits {}'.format(code), log_path)
 
 
-def checker_trees(root, config, identifier, measured=False):
-	"""`(parent, child)`: the two trees a checker of iteration `identifier`
-	runs on. In a search with `checks.build`, exported copies of the
-	parent's commit and this iteration's current edit (with `measured`, the
-	commit the runner measured), built with it, under `probe/trees/`
-	(once per tree); otherwise the two worktrees."""
-
-	meta = load_meta(root, identifier) or {}
-	parent = meta.get('parent')
-	checkout = checkout_dir(root, identifier, config)
-
-	if not (config.get('checks') or {}).get('build'):
-		return checkout_dir(root, parent, config), checkout
-
-	folder = os.path.join(iteration_dir(root, identifier), 'probe', 'trees')
-	trees = []
-
-	child = (git('-C', checkout, 'rev-parse', '{}^{{tree}}'.format(
-		meta['commit'])).strip() if measured and meta.get('commit')
-		else current_tree(checkout))
-
-	for treeish in (git('-C', checkout, 'rev-parse', 'autoopt/{}^{{tree}}'
-			.format(parent)).strip(), child):
-		target = build_tree_path(folder, treeish, config)
-		if not os.path.isdir(target):
-			export_code(checkout, treeish, target)
-		problem = build_code(config, target)
-		if problem:
-			fail('{}: {}'.format(target, problem))
-		trees.append(target)
-
-	return tuple(trees)
-
-
 def variant(args):
 	"""Export an iteration's current edit (or, with --parent, its parent's
 	code) into `probe/<name>/`, and build it there with `checks.build` when
@@ -8292,276 +8148,11 @@ def variant(args):
 	return 0
 
 
-# A planted fault in a `prove --faults` file:
-#     ## <name>
-#     file: <path in the tree>
-#     <<<
-#     <the exact text to replace>
-#     ===
-#     <its replacement>
-#     >>>
-FAULT_OPEN, FAULT_SPLIT, FAULT_CLOSE = '<<<', '===', '>>>'
-
-
-def read_faults(path):
-	"""`[(name, file, old, new)]` from a faults file."""
-
-	faults, current, block, part = [], None, None, None
-
-	for raw in open(os.path.expanduser(path)).read().split('\n'):
-		line = raw.rstrip('\r')
-		if block is not None:
-			if line == FAULT_SPLIT and part == 'old':
-				part = 'new'
-				continue
-			if line == FAULT_CLOSE and part == 'new':
-				current['old'], current['new'] = ('\n'.join(block['old']),
-					'\n'.join(block['new']))
-				block = part = None
-				continue
-			block[part].append(line)
-			continue
-		if line.startswith('## '):
-			current = {'name': line[3:].split(':')[0].strip()}
-			faults.append(current)
-		elif line.startswith('file:') and current is not None:
-			current['file'] = line[5:].strip()
-		elif line == FAULT_OPEN and current is not None:
-			block, part = {'old': [], 'new': []}, 'old'
-
-	if block is not None:
-		fail('{}: a fault\'s <<< block is not closed with >>>'.format(path))
-
-	problems = [fault.get('name', '?') for fault in faults
-		if not all(fault.get(key) is not None for key in ('file', 'old', 'new'))
-		or not re.match(r'^[A-Za-z0-9_.-]+$', fault.get('name', ''))]
-
-	if not faults or problems:
-		fail('{}: {}; each fault is `## <name>` (one word), `file: <path>`, then '
-			'<<< the exact old text === the new text >>> on lines of their own'
-			.format(path, 'no fault found' if not faults else 'incomplete: '
-				+ ', '.join(problems)))
-
-	return [(fault['name'], fault['file'], fault['old'], fault['new'])
-		for fault in faults]
-
-
-def proof_path(root, identifier):
-	return os.path.join(iteration_dir(root, identifier), 'probe',
-		'checker-proof.json')
-
-
-def prove_checker(root, config, args):
-	"""`prove --id`: run an iteration's checker on its parent and its own
-	code, which must pass, then on one copy of its code per planted fault,
-	each of which it should catch. Writes the table to
-	`probe/checker-proof.json`, which `finish` takes the row's `faults`
-	from."""
-
-	identifier = args.id
-	source = os.path.abspath(os.path.expanduser(args.checker))
-
-	if not os.path.exists(source):
-		fail('no checker at {}'.format(source))
-
-	fields = checker_fields(args.checker_row, need=('name', 'run'))
-	fingerprint = checker_fingerprint(source, fields['run'])
-	faults = read_faults(args.faults)
-	parent_tree, child_tree = checker_trees(root, config, identifier)
-	checkout = checkout_dir(root, identifier, config)
-	folder = tempfile.mkdtemp(prefix='prove-{}.'.format(fields['name']),
-		dir=os.path.join(iteration_dir(root, identifier), 'probe'))
-	edit = current_tree(checkout)
-	checker_dir = source if os.path.isdir(source) else os.path.dirname(source)
-
-	def run(child, name):
-		line = fill(fields['run'], checker=checker_dir, parent=parent_tree,
-			child=child)
-		log = os.path.join(folder, name + '.log')
-		with open(log, 'w') as out:
-			out.write('$ {}\n\n'.format(line))
-			out.flush()
-			code, timed_out = run_shell(line, iteration_dir(root, identifier),
-				out, timeout=args.timeout)
-		return code, timed_out, log
-
-	code, timed_out, log = run(child_tree, 'clean')
-	if code != 0:
-		fail('the checker {} on your own code against the parent ({}): it '
-			'must pass there before a fault means anything'.format(
-				'timed out' if timed_out else 'exits {}'.format(code), log))
-
-	rows = []
-	for name, path, old, new in faults:
-		target = os.path.join(folder, name)
-		export_code(checkout, edit, target)
-		file_path = os.path.join(target, path)
-		try:
-			text = open(file_path).read()
-		except OSError:
-			fail('fault {}: {} is not in the tree'.format(name, path))
-		if text.count(old) != 1:
-			fail('fault {}: its old text occurs {} times in {}, not once: the '
-				'fault would not land'.format(name, text.count(old), path))
-		with open(file_path, 'w') as out:
-			out.write(text.replace(old, new))
-		problem = build_code(config, target)
-		if problem:
-			rows.append({'fault': name, 'verdict': 'not built', 'detail':
-				problem})
-			continue
-		code, timed_out, log = run(target, name)
-		rows.append({'fault': name, 'verdict': 'timed out' if timed_out
-			else 'caught' if code != 0 else 'MISSED', 'exit': code, 'log': log})
-
-	if checker_fingerprint(source, fields['run']) != fingerprint:
-		fail('the files in {} changed while the proof ran, so it holds for no '
-			'one version. Leave the checker alone until it ends; if the checker '
-			'writes there itself, have it write elsewhere, or to a *.log file. '
-			'Then run this again'.format(source))
-
-	summary = '; '.join('{}: {}'.format(row['fault'], row['verdict'])
-		for row in rows)
-	write_json(proof_path(root, identifier), {'name': fields['name'],
-		'checker': source, 'fingerprint': fingerprint, 'faults': rows,
-		'summary': summary,
-		'written': now()})
-
-	print('checker {} on {} (parent {}), copies under {}:'.format(
-		fields['name'], label(root, identifier), label(root, (load_meta(root,
-			identifier) or {}).get('parent')), folder))
-	print('  clean      passes')
-	for row in rows:
-		print('  {:<10} {}{}'.format(row['fault'], row['verdict'],
-			'  ({})'.format(row.get('detail') or row.get('log'))))
-	print('finish takes the row\'s faults from {}'.format(proof_path(root,
-		identifier)))
-
-	return 0
-
-
-def registered_checkers(root):
-	"""`[(name, fields or None)]` for every directory under tools/checkers/,
-	its fields read from ROW.md; None for one registered before ROW.md."""
-
-	folder = os.path.join(root, 'tools', 'checkers')
-	out = []
-
-	for name in sorted(os.listdir(folder) if os.path.isdir(folder) else []):
-		if not os.path.isdir(os.path.join(folder, name)):
-			continue
-		fields = None
-		try:
-			with open(os.path.join(folder, name, 'ROW.md')) as handle:
-				fields = {}
-				for line in handle:
-					key, colon, value = line.partition(':')
-					if colon and key.strip() in CHECKER_KEYS + ('time',):
-						fields[key.strip()] = value.strip()
-		except OSError:
-			pass
-		out.append((name, fields))
-
-	return out
-
-
-def changed_files(root, config, identifier):
-	"""The files an iteration's current edit changes against its parent."""
-
-	checkout = checkout_dir(root, identifier, config)
-	parent = (load_meta(root, identifier) or {}).get('parent')
-
-	return [line for line in git('-C', checkout, 'diff', '--name-only',
-		'autoopt/{}'.format(parent), current_tree(checkout)).splitlines()
-		if line.strip()]
-
-
-def guards(fields, changed):
-	"""Whether a checker's `files` (paths, directories or globs, comma- or
-	space-separated) cover any changed file."""
-
-	import fnmatch
-
-	patterns = [item.strip().strip('`') for item in re.split(r'[,\s]+',
-		(fields or {}).get('files') or '') if item.strip()]
-
-	return any(fnmatch.fnmatch(path, pattern) or path.startswith(
-		pattern.rstrip('/') + '/') for path in changed for pattern in patterns)
-
-
-def checkers(args):
-	"""List the registered checkers, marking those that guard a file the
-	iteration changed; with --name or --touched, run them on its parent and
-	its current edit, one log each, and say which passed."""
-
-	root = resolve(args.root)
-	config = load_config(root)
-	identifier = args.id
-	known = registered_checkers(root)
-	changed = changed_files(root, config, identifier)
-
-	if args.name:
-		names = {name for name, _ in known}
-		unknown = [name for name in args.name if name not in names]
-		if unknown:
-			fail('no checker {} under tools/checkers/; there are: {}'.format(
-				', '.join(unknown), ', '.join(sorted(names)) or 'none'))
-		chosen = [(name, fields) for name, fields in known
-			if name in args.name]
-	elif args.touched:
-		chosen = [(name, fields) for name, fields in known
-			if guards(fields, changed)]
-	else:
-		print('{} changes: {}'.format(label(root, identifier), ', '.join(
-			changed) or 'nothing yet'))
-		for name, fields in known:
-			print('  {:<24} {}{}'.format(name, '(registered before ROW.md: '
-				'run it by hand from its README row)' if fields is None
-				else 'guards {}; {}'.format(fields.get('files') or '?',
-					fields.get('time') or '?'), '  TOUCHED' if guards(fields,
-						changed) else ''))
-		if not known:
-			print('  no checker is registered yet')
-		return 0
-
-	if not chosen:
-		print('checkers: none guards a file {} changes ({})'.format(
-			label(root, identifier), ', '.join(changed) or 'nothing yet'))
-		return 0
-
-	parent_tree, child_tree = checker_trees(root, config, identifier)
-	logs = os.path.join(iteration_dir(root, identifier), 'probe', 'checkers')
-	os.makedirs(logs, exist_ok=True)
-	failed = 0
-
-	for name, fields in chosen:
-		if fields is None or not fields.get('run'):
-			print('  {:<24} not run: {}'.format(name, 'registered before '
-				'ROW.md' if fields is None else 'it has no run line (time: '
-				'{})'.format(fields.get('time'))))
-			continue
-		line = fill(fields['run'], checker=os.path.join(root, 'tools',
-			'checkers', name), parent=parent_tree, child=child_tree)
-		log = os.path.join(logs, name + '.log')
-		start = time.time()
-		with open(log, 'w') as out:
-			out.write('$ {}\n\n'.format(line))
-			out.flush()
-			code, timed_out = run_shell(line, iteration_dir(root, identifier),
-				out, timeout=args.timeout)
-		failed += code != 0
-		print('  {:<24} {} in {} ({})'.format(name, 'timed out' if timed_out
-			else 'pass' if code == 0 else 'FAIL (exit {})'.format(code),
-			human_seconds(time.time() - start), log), flush=True)
-
-	return 1 if failed else 0
-
-
 def finish(args):
-	"""Close an iteration: README.md from notes.md, a checker registered in
-	the library, ledger entries appended, then the block to report. Every
-	part is checked before anything is written, so a refusal leaves the
-	search as it was and the same call can be made again."""
+	"""Close an iteration: README.md from notes.md, ledger entries appended,
+	then the block to report. Every part is checked before anything is
+	written, so a refusal leaves the search as it was and the same call can
+	be made again."""
 
 	root = resolve(args.root)
 	config = load_config(root)
@@ -8571,53 +8162,20 @@ def finish(args):
 	if not os.path.isdir(directory):
 		fail('iteration {} does not exist'.format(identifier))
 
-	if bool(args.checker) != bool(args.checker_row):
-		fail('--checker and --checker-row go together: the checker\'s file or '
-			'directory, and its `key: value` row')
-
 	sections, problem = notes_problem(root, identifier)
 
 	if problem:
-		fail(problem + '. Nothing was written')
+		fail(problem + '. Nothing was written',
+			see='references/subagent.md, *Before you stop*')
 
 	answer, problem = toolchain_problem(root, identifier, sections)
 
 	if problem:
-		fail(problem + '. Nothing was written')
+		fail(problem + '. Nothing was written',
+			see='references/subagent.md, *Before you stop*')
 
 	if args.ledger:
 		ledger_plan(root, args.ledger)
-
-	fields = seconds = None
-
-	if args.checker:
-		source = os.path.abspath(os.path.expanduser(args.checker))
-		if not os.path.exists(source):
-			fail('no checker at {}'.format(source))
-		if (load_meta(root, identifier) or {}).get('parent') is None:
-			fail('{} has no parent to point a checker at'.format(label(root,
-				identifier)))
-		fields = checker_fields(args.checker_row, need=tuple(key
-			for key in CHECKER_KEYS if key != 'faults'))
-		if not fields.get('faults'):
-			try:
-				with open(proof_path(root, identifier)) as handle:
-					proof = json.load(handle)
-			except (OSError, ValueError):
-				proof = {}
-			if proof.get('name') != fields['name']:
-				fail('{} has no faults line, and no `prove --id` table for '
-					'the checker {} is in {}: prove it on planted faults or '
-					'write the line. Nothing was written'.format(
-						args.checker_row, fields['name'], proof_path(root,
-							identifier)))
-			if proof.get('fingerprint') != checker_fingerprint(source,
-					fields.get('run')):
-				fail('the proof does not match this checker and run line: '
-					'run `prove --id` again. Nothing was written')
-			fields['faults'] = proof['summary'] + ' (prove --id)'
-		if fields.get('run'):
-			seconds = run_checker(root, config, identifier, source, fields)
 
 	with open(os.path.join(directory, 'README.md'), 'w') as out:
 		out.write(readme_text(root, config, identifier, sections))
@@ -8634,10 +8192,6 @@ def finish(args):
 				'the idea in the ledger with the compiler named')
 
 	done += after_readme(root, config, identifier)
-
-	if fields:
-		done.append(register_checker(root, identifier, source, fields,
-			seconds))
 
 	if args.ledger:
 		done.append(ledger_append(root, args.ledger, label(root, identifier)))
@@ -8864,7 +8418,7 @@ def write_round_summary(root, config, round_number):
 # were ever real and is tiny; `log.txt` is the only record of why a run
 # failed. Everything else in a run directory is the artifact -- output
 # files, saved arrays -- and that is what the disk went to.
-KEEP_IN_RUN = ('metrics.json', 'log.txt', 'commit')
+KEEP_IN_RUN = ('metrics.json', 'log.txt', 'commit', 'harness')
 
 # Saved output arrays: results, alignments, comparison copies. Each can be
 # regenerated exactly from what the search keeps (the iteration's code on its
@@ -9755,7 +9309,9 @@ def best_id(root, config):
 				or {}).get('verdict') == 'pass'):
 			chosen.append(result)
 	if chosen:
-		return frontier(chosen, direction)[1]
+		# All of them stale after a harness change: the root is still the one.
+		return frontier(chosen, direction)[1] if any(not result['stale']
+			for result in chosen) else state.get('root', 0) or 0
 
 	value, found = frontier(all_results(root), direction)
 
@@ -9883,7 +9439,8 @@ def keep_verdict(config, result, parent_result):
 	if result.get('control'):
 		return False, 'a same-code control is never kept'
 	if result.get('stage') != 'confirmed':
-		return False, 'not confirmed: the screening median did not earn it'
+		return False, 'it stopped at {} run(s), short of the full count'.format(
+			result.get('n_runs', 0))
 
 	direction = config['objective']['direction']
 	median = (result.get('objective') or {}).get('median')
@@ -12044,9 +11601,24 @@ def busy_words(busy):
 		for row in rows)
 
 
+# `busy` goes on beside other jobs while the idle cores are this many times
+# what the search's runs use.
+IDLE_MARGIN = 2
+
+
+def cores_needed(config):
+	"""The cores a CPU search's runs use at once, from the thread counts its
+	config records, or None when it records none."""
+
+	threads = max(config.get('workers') or 0, (config.get('checks') or {})
+		.get('threads') or 0)
+	return threads * (config.get('gpus_per_agent') or 1) or None
+
+
 def busy(args):
 	"""Step 2's quiet check: the processes outside the search above about
-	100% CPU over two seconds. Exit 1 when there is one."""
+	100% CPU over two seconds. Exit 1 when there is one and the idle cores
+	are not known to be enough for this search's runs."""
 
 	root = resolve(args.root)
 
@@ -12075,8 +11647,18 @@ def busy(args):
 	for pid, user, percent, command in found:
 		print('  pid {:<8} {:<10} {:>5.0f}%  {}'.format(pid, user, percent,
 			command))
+	needed = cores_needed(load_config(root))
+	if machine and needed and machine['free'] >= IDLE_MARGIN * needed:
+		print('busy: about {} idle cores against the {} this search\'s runs '
+			'use at once: go on. The runner records what was busy'.format(
+				machine['free'], needed))
+		return 0
 	print('A busy machine before the baseline is the user\'s decision '
-		'(references/step2-baseline.md, *Check the machine is quiet*)')
+		'(references/machine.md, *Check the machine is quiet*): {}'
+		.format('about {} idle cores against the {} this search\'s runs use '
+			'at once'.format(machine['free'], needed) if machine and needed
+			else 'how many cores a run uses is not recorded (`workers`, '
+			'`checks.threads`)'))
 	return 1
 
 
@@ -12345,12 +11927,6 @@ def build_parser():
 		'but never optimized or gated')
 	one.add_argument('--runs', type=int, default=5,
 		help='runs per iteration, each one seed (default: %(default)s)')
-	one.add_argument('--staged', action='store_true', help='screen at --runs, '
-		'then confirm to --confirm-runs when the median nears the frontier')
-	one.add_argument('--confirm-runs', type=int, help='with --staged, the '
-		'confirmation depth (default 10)')
-	one.add_argument('--no-staged', action='store_true',
-		help=argparse.SUPPRESS)
 	one.add_argument('--seed-base', type=int, default=0)
 	one.add_argument('--subagent-model', choices=SUBAGENT_MODELS,
 		default='opus', help='the model iteration subagents are spawned '
@@ -12531,9 +12107,6 @@ def build_parser():
 		'matter for this idea')
 	brief_parser.add_argument('--checks', help='checks owed beyond the '
 		'column of the checks table; text, or @file')
-	brief_parser.add_argument('--gpus', help='the GPU indices this iteration '
-		'holds, or the command that allocates them; required unless "gpu" is '
-		'false')
 	brief_parser.add_argument('--validate', action='store_true',
 		help='ask the subagent to run the approved external validation on '
 			'its own iteration')
@@ -12629,34 +12202,10 @@ def build_parser():
 	prover.add_argument('--compare', help='a compare command with {src} and '
 		'{reference} to prove before it is registered (default: '
 		'checks.compare)')
-	prover.add_argument('--id', help='an iteration: prove its checker '
-		'(--checker, --checker-row, --faults) instead of step 2\'s gates')
-	prover.add_argument('--checker', help='with --id: the checker\'s file or '
-		'directory')
-	prover.add_argument('--checker-row', help='with --id: its `key: value` '
-		'row, as finish takes it; name and run are what prove reads')
-	prover.add_argument('--faults', help='with --id: the planted faults, each '
-		'`## <name>`, `file: <path>`, then <<< old === new >>> lines')
 	prover.add_argument('--background', action='store_true', help='the gate '
 		'or compare proof detached, writing setup/prove-gates.log or '
 		'setup/prove-compare.log, and return')
-	prover.add_argument('--timeout', type=float, default=CHECKER_LIMIT,
-		help='with --id: seconds each checker run may take (default '
-		'%(default)s)')
 	prover.set_defaults(func=prove)
-
-	lister = subparsers.add_parser('checkers', help='the registered '
-		'checkers, marking those that guard a file the iteration changed; '
-		'--name or --touched runs them on its parent and its edit')
-	lister.add_argument('root')
-	lister.add_argument('--id', required=True)
-	lister.add_argument('--name', action='append', help='a checker\'s '
-		'directory under tools/checkers/ (repeatable)')
-	lister.add_argument('--touched', action='store_true', help='every checker '
-		'whose files the edit changes')
-	lister.add_argument('--timeout', type=float, default=1800,
-		help='seconds each checker may take (default %(default)s)')
-	lister.set_defaults(func=checkers)
 
 	fixed = subparsers.add_parser('harness', help='check the harness '
 		'against the manifest `setup --done` recorded, or --accept a change')
@@ -12755,17 +12304,12 @@ def build_parser():
 	specer.set_defaults(func=spec_set)
 
 	finisher_parser = subparsers.add_parser('finish', help='an iteration\'s '
-		'last step: README.md from notes.md, a checker registered, ledger '
-		'entries appended, and the block to report')
+		'last step: README.md from notes.md, ledger entries '
+		'appended, and the block to report')
 	finisher_parser.add_argument('root')
 	finisher_parser.add_argument('--id', required=True)
 	finisher_parser.add_argument('--ledger', help='a file of ledger entries, '
 		'one per line, as `ledger --add` takes')
-	finisher_parser.add_argument('--checker', help='the checker\'s file or '
-		'directory, under $DIR/probe/')
-	finisher_parser.add_argument('--checker-row', help='its row: `key: value` '
-		'lines for name, files, compares, built, run, faults and inputs; '
-		'faults may be left to the table `prove --id` wrote')
 	finisher_parser.set_defaults(func=finish)
 
 	readme_parser = subparsers.add_parser('readme', help='assemble an '

@@ -77,7 +77,7 @@ def main():
 		test_runner.call([AUTOOPT, 'init', work, '--task', 'gate worst',
 			'--command', 'python3 bench.py --seed {seed} --out {out}',
 			'--objective', 'seconds', '--direction', 'min', '--no-gpu',
-			'--runs', '3', '--no-staged', '--promote', 'orchestrator',
+			'--runs', '3', '--promote', 'orchestrator',
 			'--gates', json.dumps([
 				{'name': 'diff', 'op': '<', 'threshold': 1e-9},
 				{'name': 'corr', 'op': '>', 'threshold': 0.99},

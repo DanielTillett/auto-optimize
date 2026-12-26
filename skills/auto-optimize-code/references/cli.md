@@ -8,13 +8,13 @@ command*). What the commands read and write on disk is in
 
 ## `autoopt.py` — the search tree
 
-`--id` names an existing iteration; `new` and `brief` take `--new-id` (or `--id`) for the one they create. `--id` defaults to the winner (`best`) in `path`, `final`, `end` and `archive`, to the root in `profile` and `validate`, and is required where one iteration is acted on (`finish`, `readme`, `promote`, `variant`, `restore`, `checkers`); `check` takes `--id` or `--reference`.
+`--id` names an existing iteration; `new` and `brief` take `--new-id` (or `--id`) for the one they create. `--id` defaults to the winner (`best`) in `path`, `final`, `end` and `archive`, to the root in `profile` and `validate`, and is required where one iteration is acted on (`finish`, `readme`, `promote`, `variant`, `restore`); `check` takes `--id` or `--reference`.
 
 ```bash
 python3 $AO/autoopt.py init <work> --task … --command … --objective … --direction max|min [--unit U] [--gates JSON] [--observers a,b]
-                              [--runs 5] [--staged [--confirm-runs 10]] [--seed-base N] [--gpus-per-agent 1] [--timeout S]
+                              [--runs 5] [--seed-base N] [--gpus-per-agent 1] [--timeout S]
                               [--no-gpu | --gpu-command '<allocator> --'] [--floor V] [--workers N] [--build-env VAR=VALUE …]
-                              [--subagent-model opus|sonnet|haiku|fable] [--promote auto|orchestrator] [--after JSON]
+                              [--subagent-model opus|sonnet|haiku|fable|inherit] [--promote auto|orchestrator] [--after JSON]
                               [--validation-command CMD --validation-measures a,b --validation-note TEXT]
                               [--copy PATH …] [--repo REPO [--allow-dirty]] [--tests CMD [--tests-path tests] [--tests-timeout S]] [--force]
 python3 $AO/autoopt.py tests-branch <original> --work <work> [--date YYYY-MM-DD]     # step 1: check, clone, branch
@@ -23,7 +23,6 @@ python3 $AO/autoopt.py spec <work> --set FIELD VALUE …
 python3 $AO/autoopt.py config <work> [--set KEY=VALUE … --add-observer NAME … --reason '…']
 python3 $AO/autoopt.py setup <work> [--ask Q [--recommend A] | --answer A | --force | --done]
 python3 $AO/autoopt.py prove <work> [copies …] [--make NAMES] [--dir DIR] [--compare CMD] [--background]   # copies: default every one in the scratch directory
-python3 $AO/autoopt.py prove <work> --id A7 --checker PATH --checker-row FILE --faults FILE [--timeout 240]
 python3 $AO/autoopt.py width <work> [--counts 1,2,4] [--reps N] [--write] [--background]
 python3 $AO/autoopt.py busy <work> [--seconds 2]
 python3 $AO/autoopt.py price <work>                       # after A0: what the later steps that run the base cost
@@ -31,7 +30,7 @@ python3 $AO/autoopt.py harness <work> [--accept --reason '…']
 python3 $AO/autoopt.py mine <work> [--done] [--force] [--without-profile]
 python3 $AO/autoopt.py drop <work> --idea-line N|TEXT --reason '…'
 python3 $AO/autoopt.py loop <work> [--force | --done | --stop]   # --stop: the open phase's next `brief --next` briefs nothing and says to hand back
-python3 $AO/autoopt.py brief <work> --new-id A3 --title '…' --category CACHING --idea '…'|@file --tried none|'…'|@file --gpus '…'
+python3 $AO/autoopt.py brief <work> --new-id A3 --title '…' --category CACHING --idea '…'|@file --tried none|'…'|@file
                               [--idea-line N|TEXT] [--parent A0] [--topic T] [--predict D --predict-basis '…'] [--sections tags]
                               [--checks '…'] [--note '…' …] [--validate] [--control] [--after-end] [--replace]
 python3 $AO/autoopt.py brief <work> --next [--count N]    # status --brief, new summaries, then a brief when the one slot is free
@@ -39,11 +38,10 @@ python3 $AO/autoopt.py brief <work> --prompt A3           # an existing brief's 
 python3 $AO/autoopt.py new <work> --brief A3              # the iteration a brief describes
 python3 $AO/autoopt.py new <work> --new-id A3 --title '…' --category CACHING [--parent A0] [--topic T]
                               [--predict D --predict-basis '…'] [--control] [--idea-key KEY] [--after-end]
-python3 $AO/autoopt.py finish <work> --id A3 [--ledger FILE] [--checker PATH --checker-row FILE]
+python3 $AO/autoopt.py finish <work> --id A3 [--ledger FILE]
 python3 $AO/autoopt.py readme <work> --id A3 [--template]
 python3 $AO/autoopt.py ledger <work> --by A7 --add FILE
 python3 $AO/autoopt.py check <work> (--id A7 | --reference)
-python3 $AO/autoopt.py checkers <work> --id A7 [--name NAME … | --touched] [--timeout 1800]
 python3 $AO/autoopt.py profile <work> [--id N]
 python3 $AO/autoopt.py variant <work> --id A7 NAME [--parent] [--no-build]
 python3 $AO/autoopt.py status <work> [--round N] [--json] [--brief|--header [--last N]] [--resume]
@@ -68,7 +66,7 @@ python3 $AO/autoopt.py restore <work> --id A7 [--branch NAME]
 python3 $AO/autoopt.py reset <work> [--keep 0,7] [--new-root 7] [--force] [--apply]
 ```
 
-`<work>` may be the search's directory or its `autooptimize/` subdirectory. `--help` of each subcommand explains every flag. `new` takes a lock around id allocation, so concurrent calls cannot take the same id. `prune` and `reset` only report without `--apply`, which is given after the user agrees. `brief --gpus` is required unless `gpu` is false or `gpu_command` is set.
+`<work>` may be the search's directory or its `autooptimize/` subdirectory. `--help` of each subcommand explains every flag. `new` takes a lock around id allocation, so concurrent calls cannot take the same id. `prune` and `reset` only report without `--apply`, which is given after the user agrees.
 
 ## `stages.py` — the stages and the next move
 
@@ -129,7 +127,6 @@ python3 $AO/run_iteration.py $WORK/autooptimize/iterations/3
 | Flag | Meaning |
 |---|---|
 | `--runs N` | run N seeds instead of `runs_per_iteration`; below it, the iteration is `partial` |
-| `--confirm-runs N`, `--stage {screen,confirm,all}` | a search made with `init --staged` only: override `confirm_runs`; stop after the screening runs, go straight to `confirm_runs`, or screen then confirm (the default) |
 | `--rerun` | re-run seeds already measured on the current commit |
 | `--no-promote` | never promote, whatever `promote` says, and run no external validation: a re-measurement of a settled iteration |
 | `--full-tests` | run the whole unit-test suite instead of the subset; reuses finished runs, so on a settled iteration it runs only the suite |

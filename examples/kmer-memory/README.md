@@ -15,7 +15,7 @@ as an observer, never optimized.
 
 ## The prompt
 
-From this folder, in Claude Code:
+From this folder, in your agent:
 
 > Use auto-optimize-code to cut the peak memory of count_kmers in kmers.py,
 > measured with tracemalloc, on a random 5 Mbp sequence with k = 8. The

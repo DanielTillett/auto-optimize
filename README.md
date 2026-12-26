@@ -50,9 +50,9 @@ also comprehensive documentation of a non-trivial tool.
 
 ## Requirements
 
-- Claude Code. The skill spawns subagents and asks you questions, so it needs
-  Claude Code's Agent and AskUserQuestion tools; the orchestrator, itself a
-  subagent, spawns the iteration subagents.
+- An agent that loads skills: Claude Code, Codex, Antigravity or Gemini CLI.
+  Full searches have run in Claude Code, and a 2-iteration one, without
+  shipping, in Antigravity on Linux. None has been run in Codex or Gemini CLI.
 - Linux, Python 3.9 or later as `python3`, git and tar. The skill's scripts use
   only the standard library.
 - For the dashboard in a notebook: JupyterLab, IPython and plotly; psutil for
@@ -64,8 +64,43 @@ also comprehensive documentation of a non-trivial tool.
 
 ## Install
 
-The skill is one folder, `skills/auto-optimize-code/`. Each method below puts
-that folder where Claude Code looks for skills; use one of them.
+auto-optimize-code is an agentic skill in one folder,
+`skills/auto-optimize-code/`. Each method below puts that folder where your
+agent looks for skills. Use one per agent: two copies of a skill compete for
+the same requests, and `auto-optimize list` shows them.
+
+**With the installer, no clone.** With [uv](https://docs.astral.sh/uv/):
+
+| Agent | For every project | For the current project |
+|---|---|---|
+| Claude Code | `uvx auto-optimize install` | `uvx auto-optimize install --project` |
+| Codex, Antigravity, Gemini CLI | `uvx auto-optimize install --agents` | `uvx auto-optimize install --agents --project` |
+
+`--agents` needs a release after 1.0.0. To install from GitHub instead, write
+`uvx --from git+https://github.com/jmschrei/auto-optimize auto-optimize` in
+place of `uvx auto-optimize`.
+
+The first row installs into `.claude/skills/` and the second into
+`.agents/skills/`, under your home directory or the project. When
+`CLAUDE_CONFIG_DIR` is set, its `skills/` folder replaces `~/.claude/skills/`.
+For Antigravity inside T3 Code, use
+`uvx auto-optimize install -d ~/.gemini/config/skills`; `list`, `path` and
+`doctor` do not look there.
+
+`pipx run auto-optimize install` works too, as does `pip install
+auto-optimize` and then `auto-optimize install`. Run `install` again with a
+newer version to update. It replaces only a copy it made itself; `--force`
+replaces anything else at that path.
+
+| Command | Does |
+|---|---|
+| `auto-optimize install [--project [DIR] \| -d DIR] [--symlink] [-f]` | copy (or link) the skill into a skills folder |
+| `auto-optimize uninstall [--project [DIR] \| -d DIR] [-f]` | remove a copy the installer made |
+| `auto-optimize list` | every copy your agent would load from here |
+| `auto-optimize path` | the installed skill's folder |
+| `auto-optimize doctor` | check Linux, `python3`, git, tar, the dashboard's modules and the installed copies |
+
+Add `--agents` to any of them for Codex, Antigravity or Gemini CLI.
 
 **As a Claude Code plugin.** In Claude Code:
 
@@ -73,50 +108,20 @@ that folder where Claude Code looks for skills; use one of them.
 /plugin install auto-optimize --marketplace jmschrei/auto-optimize
 ```
 
-or, in two steps, `/plugin marketplace add jmschrei/auto-optimize` and then
-`/plugin install auto-optimize@auto-optimize`. From a shell, `claude plugin
-marketplace add jmschrei/auto-optimize` and then `claude plugin install
-auto-optimize@auto-optimize`. The skill shows as
-`auto-optimize:auto-optimize-code`. Update it with `claude plugin update
-auto-optimize@auto-optimize`.
+The skill shows as `auto-optimize:auto-optimize-code`. Update it with `claude
+plugin update auto-optimize@auto-optimize`.
 
-**With the installer, no clone.** With [uv](https://docs.astral.sh/uv/):
-
-```bash
-uvx auto-optimize install              # into ~/.claude/skills/, for every project
-uvx auto-optimize install --project    # into ./.claude/skills/, for this project only
-```
-
-or `pipx run auto-optimize install`, or `pip install auto-optimize` and then
-`auto-optimize install`. Run `install` again with a newer version to update.
-The installer writes nothing until you run `install`, and replaces only a
-copy it made itself; `--force` replaces anything else at that path.
-
-| Command | Does |
-|---|---|
-| `auto-optimize install [--project [DIR] \| -d DIR] [--symlink] [-f]` | copy (or link) the skill into a skills folder |
-| `auto-optimize uninstall [--project [DIR] \| -d DIR] [-f]` | remove a copy the installer made |
-| `auto-optimize list` | every copy Claude Code would load from here: user, project and plugin, and a clone of this repository from before 1.0.0, which competes with the skill |
-| `auto-optimize path` | the installed skill's folder |
-| `auto-optimize doctor` | check Linux, `python3`, git, tar, the dashboard's modules and the installed copies |
-
-When `CLAUDE_CONFIG_DIR` is set, the installer uses its `skills/` folder in
-place of `~/.claude/skills/`.
-
-**From a clone, linked.** Edits in the clone and `git pull` reach Claude Code
+**From a clone, linked.** Edits in the clone and `git pull` reach your agent
 at once:
 
 ```bash
 git clone https://github.com/jmschrei/auto-optimize
 cd auto-optimize
-uv run auto-optimize install --symlink      # or: ln -s "$PWD/skills/auto-optimize-code" ~/.claude/skills/
+uv run auto-optimize install --symlink      # add --agents for Codex, Antigravity or Gemini CLI
 ```
 
 **By hand.** Copy `skills/auto-optimize-code/` into any skills folder. It is
 self-contained and carries its own `LICENSE`.
-
-Install it one way only: Claude Code loads every copy it finds, and two copies
-of one skill compete for the same requests. `auto-optimize list` shows them.
 
 ## A first search
 
@@ -139,10 +144,9 @@ git clone https://github.com/jmschrei/auto-optimize
 cd auto-optimize/examples/one-hot
 python3 -m pip install numpy      # the example's dependency; add numba if the search may use it
 python3 onehot.py                 # prints a small encoding: the code runs
-claude
 ```
 
-Then ask:
+Then start your agent in that folder and ask:
 
 > Use auto-optimize-code to make one_hot_encode in onehot.py faster on a 10
 > Mbp DNA sequence. 
@@ -177,9 +181,9 @@ The walkthrough below is a search on `examples/one-hot/`.
 **What it costs.** Every iteration is a subagent session, and so are the
 setup subagent, each idea-miner stage and each orchestrator phase, so a
 search of a few dozen iterations
-runs that many agent sessions. `autoopt.py tokens <work>` adds up what a
-search's agents spent, from Claude Code's transcripts; the walkthrough's
-numbers are at its end. Its 15 iterations took about two hours, so for a
+runs that many agent sessions. In Claude Code, `autoopt.py tokens <work>`
+adds up what a search's agents spent; the walkthrough's numbers are at its
+end. Its 15 iterations took about two hours, so for a
 first try give the interview a smaller budget, such as 4 or 5 iterations, and
 a smaller model for the iteration subagents, as the [shorter
 examples](#more-examples) do.
@@ -399,7 +403,7 @@ field.
 
 ## Reading the results
 
-Ask Claude ("what did the search find?", "what did A7 try?"); the skill
+Ask your agent ("what did the search find?", "what did A7 try?"); the skill
 answers from read-only commands. Or run them yourself:
 
 ```bash
@@ -487,12 +491,12 @@ remove `<work>`.
 
 | Situation | Do |
 |---|---|
-| Claude Code closed during a search | open it again and ask it to resume the search in `<work>`; everything the next session needs is on disk |
+| The agent closed during a search | open it again and ask it to resume the search in `<work>`; everything the next session needs is on disk |
 | You want the search to stop | say so; it lets the iteration in flight settle, then ends the search and times the winner against A0 |
 | You want an ended search to go on | ask to reopen it (`autoopt.py end <work> --reopen`) |
 | No JupyterLab | `python3 $AO/autoopt.py status <work>` in a terminal, or `python3 $AO/dashboard/autoopt_monitor.py <work>/autooptimize --export dashboard.html` for a static page |
 | macOS or Windows | not supported: the scripts use Linux's `flock`, `/proc` and `/sys` |
-| An error or a refusal | ask Claude: `references/symptoms.md` maps the skill's messages to their fixes |
+| An error or a refusal | ask your agent: `references/symptoms.md` maps the skill's messages to their fixes |
 | A bug | open an issue with the output of `auto-optimize doctor` and `autoopt.py status <work> --brief`, and the message |
 
 
@@ -510,7 +514,7 @@ later with `autoopt.py config <work> --set KEY=VALUE --reason "…"`:
 | a keep rule in your own words | `promote=orchestrator`, and the rule in `spec.md` |
 | your cluster's GPU allocator | `gpu_command` (`srun --gres=gpu:1`) |
 | when another job counts as busy | `busy_percent` |
-| the model the iteration subagents use | `subagent_model` |
+| the model the iteration subagents use | `subagent_model` (`inherit` for the session's own) |
 | when to stop, how the winner ships, the disk | `after.*` |
 
 `skills/auto-optimize-code/references/extending.md` lists every setting,

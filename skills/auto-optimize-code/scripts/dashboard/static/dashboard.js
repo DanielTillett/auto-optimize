@@ -3111,10 +3111,8 @@ function renderSummary() {
 		tile('Rounds', fmt.int(counts.rounds), `summarized · on round ${counts.round}`),
 		tile('Frontier steps', fmt.int(frontier.steps),
 			`iterations · ${fmt.int(snapshot.stats.n_gate_failed)} gate-failed`),
-		tile('Runs per iteration', plan.staged
-			? `${plan.runs_per_iteration}→${plan.confirm_runs}`
-			: String(plan.runs_per_iteration), plan.staged
-				? 'seeds · staged: screen, then confirm' : 'seeds · fixed'),
+		tile('Runs per iteration', String(plan.runs_per_iteration),
+			'seeds · fixed'),
 		tile('GPUs in use', `${gpus.filter((g) => g.mine).length} / ${gpus.length}`,
 			'this search / on the machine'));
 
@@ -3226,11 +3224,7 @@ function renderSidebar() {
 				: fmt.sig(stats.median_iteration_minutes) + ' min'],
 			['compute', hours(stats.compute_hours)],
 			['wall clock', hours(stats.wall_hours)],
-			stats.runs_saved == null ? null
-				: ['runs saved', fmt.int(stats.runs_saved), 'good'],
-		], stats.runs_saved == null ? null : 'Runs saved is what the staged '
-			+ 'evaluation did not spend: iterations that stopped at the '
-			+ 'screening depth.'),
+		], null),
 		statCard('Outcomes', [
 			['passing', fmt.int(stats.n_ok), 'good'],
 			['gate-failed', fmt.int(stats.n_gate_failed), stats.n_gate_failed ? 'bad' : null],

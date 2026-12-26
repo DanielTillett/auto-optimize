@@ -111,7 +111,7 @@ noticing, and the unit-test gate slows with it: every iteration's tests
 start from an empty cache, so they compile everything.
 
 Step 2 writes `checks/first_call.py`, one call on a small input so the
-compile dominates (`references/step2-baseline.md`, *Write the checks*). The
+compile dominates (`references/step2-checks.md`, *Write the checks*). The
 runner times it with `cold.py` on empty caches before each iteration's runs,
 beside the parent's recorded value, on the `check:` line; a crash fails the
 iteration before any run. A compile cost is the user's trade: bring a large
@@ -167,16 +167,16 @@ the thread pinning a timing search needs are in `references/repo-mode.md`,
 
 ## What this adds to the interview
 
-Rows for group 4 of `references/step0-interview.md`, *The questions*; record
-"algorithm implementation" on `spec.md`'s *Kind of search* line, which makes
+Rows for `references/step0-interview.md`, *The questions*: the thread count is
+asked, the others join the list of settings. Record "algorithm implementation" on `spec.md`'s *Kind of search* line, which makes
 `setup --done` require the task's checks.
 
-| Group | Question | Options to offer | Default | Recorded in `spec.md` |
-|---|---|---|---|---|
-| 4 | Which memory measure is recorded: as the observer when the objective is time, as the objective when it is memory? | `max_rss_mb`, which any program has (Recommended for compiled code); `peak_traced_mb` (Recommended for Python) | the recommended one for the language | Objective, Observers |
-| 4 | At what thread count is the objective timed? This is also group 2's worker count: ask once | the count users run; 1 | none: always asked, since the code's own default is never taken | Thread counts timed, tracking inputs; `init --workers` |
-| 4 | Track the synthetic dataset classes above, and gate their outputs too? | the classes proposed from the tests (Recommended); fewer; gate them as well | observe, do not gate | Thread counts timed, tracking inputs |
-| 4 | Observe a second thread count? | yes, where the code has a parallel path (Recommended); no | yes, where it applies | Observers; Thread counts timed, tracking inputs |
+| Question | Options to offer | Default | Recorded in `spec.md` |
+|---|---|---|---|
+| Which memory measure is recorded: as the observer when the objective is time, as the objective when it is memory? | `max_rss_mb`, which any program has (Recommended for compiled code); `peak_traced_mb` (Recommended for Python) | the recommended one for the language | Objective, Observers |
+| At what thread count is the objective timed? It is also the worker count: ask once | the count users run; 1 | none: always asked, since the code's own default is never taken | Thread counts timed, tracking inputs; `init --workers` |
+| Track the synthetic dataset classes above, and gate their outputs too? | the classes proposed from the tests (Recommended); fewer; gate them as well | observe, do not gate | Thread counts timed, tracking inputs |
+| Observe a second thread count? | yes, where the code has a parallel path (Recommended); no | yes, where it applies | Observers; Thread counts timed, tracking inputs |
 
 The unit-test command and whether the baseline passes it belong to repository
 mode (`references/repo-mode.md`), or to `init --tests` in plain mode.
