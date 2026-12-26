@@ -8,7 +8,7 @@ command*). What the commands read and write on disk is in
 
 ## `autoopt.py` — the search tree
 
-`--id` names an existing iteration; `new` and `brief` take `--new-id` (or `--id`) for the one they create. `--id` defaults to the winner (`best`) in `path`, `final`, `end` and `archive`, to the root in `profile` and `validate`, and is required where one iteration is acted on (`finish`, `readme`, `promote`, `variant`, `restore`, `checkers`); `check` takes `--id` or `--reference`.
+`--id` names an existing iteration; `new` and `brief` take `--new-id` (or `--id`) for the one they create. `--id` defaults to the winner (`best`) in `path`, `final`, `end` and `archive`, to the root in `profile` and `validate`, and is required where one iteration is acted on (`finish`, `readme`, `promote`, `variant`, `restore`); `check` takes `--id` or `--reference`.
 
 ```bash
 python3 $AO/autoopt.py init <work> --task … --command … --objective … --direction max|min [--unit U] [--gates JSON] [--observers a,b]
@@ -23,7 +23,6 @@ python3 $AO/autoopt.py spec <work> --set FIELD VALUE …
 python3 $AO/autoopt.py config <work> [--set KEY=VALUE … --add-observer NAME … --reason '…']
 python3 $AO/autoopt.py setup <work> [--ask Q [--recommend A] | --answer A | --force | --done] [--prompt-only]
 python3 $AO/autoopt.py prove <work> [copies …] [--make NAMES] [--dir DIR] [--compare CMD] [--background]   # copies: default every one in the scratch directory
-python3 $AO/autoopt.py prove <work> --id A7 --checker PATH --checker-row FILE --faults FILE [--timeout 240]
 python3 $AO/autoopt.py width <work> [--counts 1,2,4] [--reps N] [--write] [--background]
 python3 $AO/autoopt.py busy <work> [--seconds 2]
 python3 $AO/autoopt.py price <work>                       # after A0: what the later steps that run the base cost
@@ -39,11 +38,10 @@ python3 $AO/autoopt.py brief <work> --prompt A3 [--prompt-only]          # an ex
 python3 $AO/autoopt.py new <work> --brief A3              # the iteration a brief describes
 python3 $AO/autoopt.py new <work> --new-id A3 --title '…' --category CACHING [--parent A0] [--topic T]
                               [--predict D --predict-basis '…'] [--control] [--idea-key KEY] [--after-end]
-python3 $AO/autoopt.py finish <work> --id A3 [--ledger FILE] [--checker PATH --checker-row FILE]
+python3 $AO/autoopt.py finish <work> --id A3 [--ledger FILE]
 python3 $AO/autoopt.py readme <work> --id A3 [--template]
 python3 $AO/autoopt.py ledger <work> --by A7 --add FILE
 python3 $AO/autoopt.py check <work> (--id A7 | --reference)
-python3 $AO/autoopt.py checkers <work> --id A7 [--name NAME … | --touched] [--timeout 1800]
 python3 $AO/autoopt.py profile <work> [--id N]
 python3 $AO/autoopt.py variant <work> --id A7 NAME [--parent] [--no-build]
 python3 $AO/autoopt.py status <work> [--round N] [--json] [--brief|--header [--last N]] [--resume]

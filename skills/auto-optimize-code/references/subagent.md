@@ -11,7 +11,7 @@ bind you as much as this file does. A term you do not know is in
 **GPUs.** Your brief's GPU line is one of two. *An allocator command*: run
 `run_iteration.py` bare, it takes and waits for the lease itself, and put the
 allocator's words before every other command that runs the code (`paired.py`,
-`cold.py`, `checkers`, `validate`, your probes). *Indices*: prefix every
+`cold.py`, `validate`, your probes). *Indices*: prefix every
 command that runs the code with `CUDA_VISIBLE_DEVICES=<them>`. Never read
 `nvidia-smi` and pick a device yourself (`references/step2-baseline.md`, *GPU
 leases*).
@@ -19,17 +19,17 @@ leases*).
 ## The sequence
 
 **1. Your first turn** makes the calls your prompt lists, together: it
-reads your brief, this file, the ledger (`knowledge.md`) and the `tools/` and
-`tools/checkers/` READMEs, and runs `new --brief`, which prints `$DIR` and
+reads your brief, this file, the ledger (`knowledge.md`) and
+`tools/README.md`, and runs `new --brief`, which prints `$DIR` and
 creates a git worktree on branch `autoopt/<id>` holding exactly the code the
-parent ran. A premise the ledger settled is not measured again; a helper or
-checker in `tools/` is reused, not rewritten.
+parent ran. A premise the ledger settled is not measured again; a helper
+in `tools/` is reused, not rewritten.
 
 **2. Implement the idea.** Edit code only in `$SRC`, after reading the
 parent's code, which differs from the baseline once anything is promoted. What
 one run calls, with which inputs, is your brief's *What one run does* line. In
 repository mode the benchmark is `harness/`, which no iteration edits, and the
-brief lists its files and functions, which a probe or checker may import: read
+brief lists its files and functions, which a probe may import: read
 the harness only for what those leave out. When your brief notes a Vera index
 is available, you can query it (`vera -C <indexed-src> search "<query>"` or
 `vera -C <indexed-src> references <symbol>`) to find callers and invariants
@@ -104,13 +104,6 @@ runner runs is yours (*Timing variants*). Your own checks:
 | forced-fallback and guard-breaking checks | for a path your change adds that the compare's inputs cannot reach (a fallback, a guard); in a search without the task's checks, for every path it adds |
 | external validation | when the brief asks |
 
-**A checker in `tools/checkers/` that guards a file you change** is run, not
-read: `python3 $AO/autoopt.py checkers $WORK --id A7 --touched` runs every
-one whose `files` your edit touches, on your parent and your code, and says
-which passed (`--name <dir>` runs one; with no flag it lists them). Start it
-in the background with `wait` when a checker's run time passes four
-minutes. Read a checker's `ROW.md` only for what its index line leaves out.
-
 A compare that fails is a result, like a gate: read `check/compare.log` in
 `$DIR`, fix the code, and `--rerun`. Never edit the checks or the cached
 outputs in `reference/`, which are off limits like the harness.
@@ -125,31 +118,9 @@ variants**: a check beside a timing takes its cores and voids it.
 python3 $AO/autoopt.py wait $DIR/probe/checks.log
 ```
 
-**Prove a checker you wrote on planted faults in one call.** Write each fault
-to `$DIR/probe/faults.txt`, the old text copied exactly:
-
-```
-## nomirror
-file: textstats/distance.py
-<<<
-        G[start:end, :start] = G[:start, start:end].T
-===
-        pass
->>>
-```
-
-```bash
-python3 $AO/autoopt.py prove $WORK --id A7 --checker $DIR/probe/guards \
-	--checker-row $DIR/probe/checker.txt --faults $DIR/probe/faults.txt
-```
-
-It runs the checker's `run` line on your edit against the parent, which must
-pass, then on a copy of your edit per fault (refusing one whose old text is
-not in the file exactly once), and prints which it caught. `finish` takes the
-row's `faults` from that table. Run the proof again after changing the checker
-files or its run line. A fault it missed goes in the row as missed,
-or makes the checker stronger. One run per fault: start it in the background
-with `wait` when that may pass four minutes.
+**Show that a check you wrote can fail**: copy your code with `autoopt.py
+variant`, plant in the copy the fault the check is for, and run the check on
+it. Give the fault and what the check said in *What happened*.
 
 ## Timing variants
 
@@ -257,43 +228,26 @@ will run again: a negative result is welcome, with its number.
 
 ## Before you stop
 
-Write up to three files, then make one call:
+Write two files, then make one call:
 
 - `$DIR/notes.md` (*The README*);
 - `$DIR/probe/ledger.txt`: what you established, and a correction for
   anything you disproved, one entry a line in the ledger's format (`- [tag]
   fact (label, root <label>)`); a correction ends `(corrects: <words only the
-  old entry has>)`;
-- for a checker you wrote (`references/shared-knowledge.md`, *The checker
-  library*), `$DIR/probe/checker.txt`, one `key: value` line each: `name` (the
-  subsystem, such as `distance`), `files` (the files it guards, relative to
-  the code's root, comma-separated; a directory or a glob covers what is
-  under it), `compares` (its first sentence is the index line), `built`,
-  `run` (a shell
-  command, run in `$DIR`, so `&&` and pipes work, with `{checker}` for its
-  directory and `{parent}` and `{child}` for the two trees, substituted
-  shell-quoted: the two worktrees, or, when the search registers
-  `checks.build`, copies built with it), `faults` (each planted fault and
-  what it caught; left out after `prove --id`), `inputs`.
+  old entry has>)`.
 
 ```bash
-python3 $AO/autoopt.py finish $WORK --id A7 --ledger $DIR/probe/ledger.txt \
-	--checker $DIR/probe/guards --checker-row $DIR/probe/checker.txt
+python3 $AO/autoopt.py finish $WORK --id A7 --ledger $DIR/probe/ledger.txt
 ```
 
 It checks everything before it writes anything, and refuses, naming what to
 fix, when there is no `result.json` or no `notes.md`, a placeholder is left,
 a required section is missing, empty or twice, text comes before the first
-`## ` heading, a correction's words match no entry or several, the row lacks
-a key, or the checker does not exit 0 on your parent and your code (its log
-is `probe/finish-checker.log`). Then it writes `README.md`, strikes the
-`ideas.md` line you were briefed from, copies the checker into
-`tools/checkers/<name>-<label>/` with its row and its measured run time,
-appends the entries under the ledger's lock, and prints the block to report.
-After a fix, make the same call: nothing is appended twice. A checker that
-cannot finish in four minutes gives `time:` (its run time) in place of
-`run:`. If writing a `.md` file is refused, your notes and entries go in your
-report (*What to report back*).
+`## ` heading, or a correction's words match no entry or several. Then it
+writes `README.md`, strikes the `ideas.md` line you were briefed from, appends
+the entries under the ledger's lock, and prints the block to report. After a
+fix, make the same call: nothing is appended twice. If writing a `.md` file is
+refused, your notes and entries go in your report (*What to report back*).
 
 ## Check your brief before you follow it
 

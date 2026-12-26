@@ -4,7 +4,7 @@
 	python3 autoopt.py init    <dir> --command 'python3 bench.py --seed {seed} --out {out}' ...
 	python3 autoopt.py brief   <dir> --id 3 --title '...' --category CACHING --idea '...' --tried none
 	python3 autoopt.py new     <dir> --new-id 3 --parent 0 --title '...' --category CACHING
-	python3 autoopt.py finish  <dir> --id 3 [--ledger f] [--checker p --checker-row f]
+	python3 autoopt.py finish  <dir> --id 3 [--ledger f]
 	python3 autoopt.py status  <dir>
 	python3 autoopt.py summary <dir> --round 1
 	python3 autoopt.py promote <dir> --id 7
@@ -2110,22 +2110,9 @@ old entry through as it appends.
 
 Helpers later iterations reuse. None of them is the harness, and none
 changes a measurement. Add a row under a lock: `flock <this file> -c 'cat
->> <this file>' < <your row>`. Checkers are listed in checkers/README.md.
+>> <this file>' < <your row>`.
 
 | Tool | What it does | Typical use | Measured cost |
-|---|---|---|---|
-""",
-	os.path.join('tools', 'checkers', 'README.md'): """# Checker library
-
-One directory per checker, `<subsystem>-<label>/`, holding sources and
-scripts, not build trees, and `ROW.md`, its full row: what it compares, how
-it is built, the `run` line, its planted faults and inputs. `autoopt.py
-finish --checker` adds the directory and the line below, with the run time
-it measured. `autoopt.py checkers $WORK --id <yours> --name <checker>` runs
-one on your parent and your code; `--touched`, every one guarding a file you
-changed.
-
-| Checker | Guards | Compares | Run time |
 |---|---|---|---|
 """,
 }
@@ -3705,37 +3692,26 @@ def prove(args):
 
 	root = resolve(args.root)
 	config = load_config(root)
-
 	name = 'prove-compare' if args.compare else 'prove-gates'
 	if args.background:
-		if args.id is not None or args.make:
+		if args.make:
 			fail('--background is for the gate and compare proofs')
 		return detach(os.path.abspath(__file__), sys.argv[1:], os.path.join(
 			root, 'setup', name + '.log'))
-	if args.id is None and not args.make:
+	if not args.make:
 		hold_lease(config)
 
 		with StepLog(root, name):
 			return prove_gates(root, config, args)
 
-	if args.id is not None:
-		if not (args.checker and args.checker_row and args.faults):
-			fail('prove --id proves an iteration\'s checker: it takes '
-				'--checker, --checker-row and --faults')
-		return prove_checker(root, config, args)
-
 	return prove_gates(root, config, args)
 
 
 def prove_gates(root, config, args):
-	"""`prove` without --id: make the copies (--make), or run the gates and
-	the compare on A0 and each copy."""
+	"""`prove`: make the copies (--make), or run the gates and the compare on
+	A0 and each copy."""
 
 	work = os.path.dirname(root)
-
-	if args.checker or args.checker_row or args.faults:
-		fail('--checker, --checker-row and --faults go with --id, the '
-			'iteration whose checker they prove')
 
 	with Lock(root):
 		state = load_state(root)
@@ -5669,11 +5645,10 @@ def iteration_prompt(root, identifier, exists=False):
 	scripts = os.path.dirname(os.path.abspath(__file__))
 	skill = os.path.dirname(scripts)
 	work = os.path.dirname(root)
-	tools = ' '.join(shlex.quote(os.path.join(root, *parts)) for parts in (
-		('tools', 'README.md'), ('tools', 'checkers', 'README.md')))
-	command = 'cat {}{}'.format(tools, '' if exists else '; python3 {} new {} '
-		'--brief {}'.format(shlex.quote(os.path.join(scripts, 'autoopt.py')),
-			shlex.quote(work), identifier))
+	command = 'cat {}{}'.format(shlex.quote(os.path.join(root, 'tools',
+		'README.md')), '' if exists else '; python3 {} new {} --brief {}'.format(
+			shlex.quote(os.path.join(scripts, 'autoopt.py')), shlex.quote(work),
+			identifier))
 
 	return spawn_prompt('You are running iteration {} of an auto-optimize-code '
 		'search.{}'.format(label(root, identifier), ' It exists already: do '
@@ -6509,7 +6484,7 @@ def _brief_write(root, config, args):
 	lines += ['', '## The idea', '', idea] + (['', note] if note else []) + ['',
 		'## Already tried on this code', '', tried, '',
 		'## Established facts', '',
-		'The ledger, `{}`, and the tools and checkers beside it{}. Append what '
+		'The ledger, `{}`, and the tools beside it{}. Append what '
 			'you establish (`references/subagent.md`, *Before you stop*).'
 			.format(os.path.join(root, 'knowledge.md'),
 				'; above all its entries tagged {}'.format(args.sections)
@@ -9222,161 +9197,6 @@ WAIT_TAIL = 65536
 # finish: an iteration's last step in one call
 ###
 
-# The keys of `finish --checker-row`, in the checkers README's column order;
-# `time` replaces running `run` for a checker that cannot run in four
-# minutes.
-CHECKER_KEYS = ('name', 'files', 'compares', 'built', 'run', 'faults',
-	'inputs')
-CHECKER_LIMIT = WAIT_LIMIT
-CHECKER_IGNORE = shutil.ignore_patterns('__pycache__', '*.pyc', '*.log', '*.seen')
-
-
-def checker_fields(path, need=CHECKER_KEYS):
-	"""`{key: value}` from a `key: value` file, one key a line, with every
-	key in `need` (`run` may be `time`)."""
-
-	fields = {}
-
-	with open(os.path.expanduser(path)) as infile:
-		for line in infile:
-			if not line.strip():
-				continue
-			key, colon, value = line.partition(':')
-			key = key.strip().lower()
-			if not colon or key not in CHECKER_KEYS + ('time',):
-				fail('{}: "{}" is not a `key: value` line with a key from {}'
-					.format(path, line.rstrip(), ', '.join(CHECKER_KEYS
-						+ ('time',))))
-			fields[key] = value.strip()
-
-	missing = [key for key in need if not fields.get(key)
-		and not (key == 'run' and fields.get('time'))]
-
-	if missing:
-		fail('{} lacks {}'.format(path, ', '.join(missing)))
-
-	fields['name'] = re.sub(r'^code:', '', fields['name'])
-
-	if not re.match(r'^[A-Za-z0-9_.-]+$', fields['name']):
-		fail('{}: name is the subsystem, one word such as `distance`; got '
-			'{!r}'.format(path, fields['name']))
-
-	return fields
-
-
-def run_checker(root, config, identifier, source, fields):
-	"""Run the checker from where it was written, the parent as {parent}
-	and this iteration as {child}; returns its run time in seconds. A
-	checker that fails on the iteration that wrote it is not registered."""
-
-	meta = load_meta(root, identifier) or {}
-	parent = meta.get('parent')
-	folder = source if os.path.isdir(source) else os.path.dirname(source)
-	parent_tree, child_tree = checker_trees(root, config, identifier,
-		measured=True)
-	line = fill(fields['run'], checker=folder, parent=parent_tree,
-		child=child_tree)
-	log = os.path.join(iteration_dir(root, identifier), 'probe',
-		'finish-checker.log')
-	os.makedirs(os.path.dirname(log), exist_ok=True)
-	start = time.time()
-
-	with open(log, 'w') as out:
-		out.write('$ {}\n\n'.format(line))
-		out.flush()
-		code, timed_out = run_shell(line, iteration_dir(root, identifier),
-			out, timeout=CHECKER_LIMIT)
-
-	seconds = time.time() - start
-
-	if timed_out:
-		fail('the checker ran past {} s ({}); time it yourself and give '
-			'`time:` in place of `run:`. Nothing was written'.format(
-				CHECKER_LIMIT, log))
-
-	if code != 0:
-		fail('the checker exits {} on {} against its parent {} ({}): a '
-			'checker must pass on the iteration that wrote it. Nothing was '
-			'written'.format(code, label(root, identifier), label(root, parent),
-				log))
-
-	return seconds
-
-
-def checker_fingerprint(source, command):
-	"""A digest of the files `register_checker` would copy and the run line:
-	a proof holds for these alone."""
-
-	paths = [] if os.path.isdir(source) else [source]
-
-	for folder, directories, names in os.walk(source, followlinks=True):
-		ignored = CHECKER_IGNORE(folder, directories + names)
-		directories[:] = [name for name in directories if name not in ignored]
-		paths += [os.path.join(folder, name) for name in names
-			if name not in ignored]
-
-	digest = hashlib.sha256((command or '').encode())
-
-	for path in sorted(paths):
-		with open(path, 'rb') as handle:
-			digest.update(json.dumps([os.path.relpath(path, source),
-				hashlib.sha256(handle.read()).hexdigest()]).encode())
-
-	return digest.hexdigest()
-
-
-def register_checker(root, identifier, source, fields, seconds):
-	"""Copy the checker into `tools/checkers/<name>-<label>/` and put its
-	row in the checker library's README, under its lock, replacing an
-	earlier row of the same name."""
-
-	me = label(root, identifier)
-	name = '{}-{}'.format(fields['name'], me)
-	target = os.path.join(root, 'tools', 'checkers', name)
-	if os.path.isdir(source):
-		shutil.copytree(source, target, ignore=CHECKER_IGNORE, dirs_exist_ok=True)
-	else:
-		os.makedirs(target, exist_ok=True)
-		shutil.copy2(source, target)
-
-	folder = 'tools/checkers/{}'.format(name)
-	run = fields.get('run') or ''
-	run = run.replace('{checker}', folder).replace('{parent}',
-		'<parent src>').replace('{child}', '<child src>')
-	took = human_seconds(seconds) if seconds is not None else fields['time']
-
-	# The full row, with the run line as the checkers command fills it.
-	with open(os.path.join(target, 'ROW.md'), 'w') as out:
-		out.write('# Checker {}\n\n'.format(name))
-		for key in CHECKER_KEYS + ('time',):
-			value = fields.get(key) if key != 'time' else took
-			if value:
-				out.write('{}: {}\n'.format(key, value))
-
-	readme_path = os.path.join(root, 'tools', 'checkers', 'README.md')
-
-	with open(readme_path, 'r+') as handle:
-		fcntl.flock(handle, fcntl.LOCK_EX)
-		lines = handle.read().rstrip('\n').split('\n')
-		if any('Planted-fault controls' in line for line in lines):
-			# A library begun before ROW.md: its rows keep every column.
-			cells = [name, fields['compares'], fields['built'], '`{}`'.format(
-				run) if run else '(not run here)', fields['faults'],
-				fields['inputs'], took]
-		else:
-			cells = [name, fields['files'], first_sentence(fields['compares'],
-				160), took]
-		row = '| ' + ' | '.join(cell.replace('|', '\\|') for cell in cells) \
-			+ ' |'
-		lines = [line for line in lines if not line.startswith('| {} |'.format(
-			name))] + [row]
-		handle.seek(0)
-		handle.write('\n'.join(lines) + '\n')
-		handle.truncate()
-
-	return 'registered the checker {}/ ({})'.format(folder, took)
-
-
 def export_code(checkout, treeish, target):
 	"""Write the files of `treeish` (a commit, a branch or a tree) in the
 	repository of `checkout` into `target`, which must not exist: tracked
@@ -9413,7 +9233,7 @@ def export_code(checkout, treeish, target):
 def current_tree(checkout):
 	"""The tree of a worktree's current edit: everything `git add -A`
 	stages, which the runner would commit. Staged in a private copy of the
-	index, so two calls at once (a `prove` beside a `checkers`) never meet on
+	index, so two calls at once (one `variant` beside another) never meet on
 	the worktree's `index.lock`, and the worktree's own index is untouched."""
 
 	index = git('-C', checkout, 'rev-parse', '--git-path', 'index').strip()
@@ -9486,40 +9306,6 @@ def build_code(config, target):
 		else 'the build exits {}'.format(code), log_path)
 
 
-def checker_trees(root, config, identifier, measured=False):
-	"""`(parent, child)`: the two trees a checker of iteration `identifier`
-	runs on. In a search with `checks.build`, exported copies of the
-	parent's commit and this iteration's current edit (with `measured`, the
-	commit the runner measured), built with it, under `probe/trees/`
-	(once per tree); otherwise the two worktrees."""
-
-	meta = load_meta(root, identifier) or {}
-	parent = meta.get('parent')
-	checkout = checkout_dir(root, identifier, config)
-
-	if not (config.get('checks') or {}).get('build'):
-		return checkout_dir(root, parent, config), checkout
-
-	folder = os.path.join(iteration_dir(root, identifier), 'probe', 'trees')
-	trees = []
-
-	child = (git('-C', checkout, 'rev-parse', '{}^{{tree}}'.format(
-		meta['commit'])).strip() if measured and meta.get('commit')
-		else current_tree(checkout))
-
-	for treeish in (git('-C', checkout, 'rev-parse', 'autoopt/{}^{{tree}}'
-			.format(parent)).strip(), child):
-		target = build_tree_path(folder, treeish, config)
-		if not os.path.isdir(target):
-			export_code(checkout, treeish, target)
-		problem = build_code(config, target)
-		if problem:
-			fail('{}: {}'.format(target, problem))
-		trees.append(target)
-
-	return tuple(trees)
-
-
 def variant(args):
 	"""Export an iteration's current edit (or, with --parent, its parent's
 	code) into `probe/<name>/`, and build it there with `checks.build` when
@@ -9560,276 +9346,11 @@ def variant(args):
 	return 0
 
 
-# A planted fault in a `prove --faults` file:
-#     ## <name>
-#     file: <path in the tree>
-#     <<<
-#     <the exact text to replace>
-#     ===
-#     <its replacement>
-#     >>>
-FAULT_OPEN, FAULT_SPLIT, FAULT_CLOSE = '<<<', '===', '>>>'
-
-
-def read_faults(path):
-	"""`[(name, file, old, new)]` from a faults file."""
-
-	faults, current, block, part = [], None, None, None
-
-	for raw in open(os.path.expanduser(path)).read().split('\n'):
-		line = raw.rstrip('\r')
-		if block is not None:
-			if line == FAULT_SPLIT and part == 'old':
-				part = 'new'
-				continue
-			if line == FAULT_CLOSE and part == 'new':
-				current['old'], current['new'] = ('\n'.join(block['old']),
-					'\n'.join(block['new']))
-				block = part = None
-				continue
-			block[part].append(line)
-			continue
-		if line.startswith('## '):
-			current = {'name': line[3:].split(':')[0].strip()}
-			faults.append(current)
-		elif line.startswith('file:') and current is not None:
-			current['file'] = line[5:].strip()
-		elif line == FAULT_OPEN and current is not None:
-			block, part = {'old': [], 'new': []}, 'old'
-
-	if block is not None:
-		fail('{}: a fault\'s <<< block is not closed with >>>'.format(path))
-
-	problems = [fault.get('name', '?') for fault in faults
-		if not all(fault.get(key) is not None for key in ('file', 'old', 'new'))
-		or not re.match(r'^[A-Za-z0-9_.-]+$', fault.get('name', ''))]
-
-	if not faults or problems:
-		fail('{}: {}; each fault is `## <name>` (one word), `file: <path>`, then '
-			'<<< the exact old text === the new text >>> on lines of their own'
-			.format(path, 'no fault found' if not faults else 'incomplete: '
-				+ ', '.join(problems)))
-
-	return [(fault['name'], fault['file'], fault['old'], fault['new'])
-		for fault in faults]
-
-
-def proof_path(root, identifier):
-	return os.path.join(iteration_dir(root, identifier), 'probe',
-		'checker-proof.json')
-
-
-def prove_checker(root, config, args):
-	"""`prove --id`: run an iteration's checker on its parent and its own
-	code, which must pass, then on one copy of its code per planted fault,
-	each of which it should catch. Writes the table to
-	`probe/checker-proof.json`, which `finish` takes the row's `faults`
-	from."""
-
-	identifier = args.id
-	source = os.path.abspath(os.path.expanduser(args.checker))
-
-	if not os.path.exists(source):
-		fail('no checker at {}'.format(source))
-
-	fields = checker_fields(args.checker_row, need=('name', 'run'))
-	fingerprint = checker_fingerprint(source, fields['run'])
-	faults = read_faults(args.faults)
-	parent_tree, child_tree = checker_trees(root, config, identifier)
-	checkout = checkout_dir(root, identifier, config)
-	folder = tempfile.mkdtemp(prefix='prove-{}.'.format(fields['name']),
-		dir=os.path.join(iteration_dir(root, identifier), 'probe'))
-	edit = current_tree(checkout)
-	checker_dir = source if os.path.isdir(source) else os.path.dirname(source)
-
-	def run(child, name):
-		line = fill(fields['run'], checker=checker_dir, parent=parent_tree,
-			child=child)
-		log = os.path.join(folder, name + '.log')
-		with open(log, 'w') as out:
-			out.write('$ {}\n\n'.format(line))
-			out.flush()
-			code, timed_out = run_shell(line, iteration_dir(root, identifier),
-				out, timeout=args.timeout)
-		return code, timed_out, log
-
-	code, timed_out, log = run(child_tree, 'clean')
-	if code != 0:
-		fail('the checker {} on your own code against the parent ({}): it '
-			'must pass there before a fault means anything'.format(
-				'timed out' if timed_out else 'exits {}'.format(code), log))
-
-	rows = []
-	for name, path, old, new in faults:
-		target = os.path.join(folder, name)
-		export_code(checkout, edit, target)
-		file_path = os.path.join(target, path)
-		try:
-			text = open(file_path).read()
-		except OSError:
-			fail('fault {}: {} is not in the tree'.format(name, path))
-		if text.count(old) != 1:
-			fail('fault {}: its old text occurs {} times in {}, not once: the '
-				'fault would not land'.format(name, text.count(old), path))
-		with open(file_path, 'w') as out:
-			out.write(text.replace(old, new))
-		problem = build_code(config, target)
-		if problem:
-			rows.append({'fault': name, 'verdict': 'not built', 'detail':
-				problem})
-			continue
-		code, timed_out, log = run(target, name)
-		rows.append({'fault': name, 'verdict': 'timed out' if timed_out
-			else 'caught' if code != 0 else 'MISSED', 'exit': code, 'log': log})
-
-	if checker_fingerprint(source, fields['run']) != fingerprint:
-		fail('the files in {} changed while the proof ran, so it holds for no '
-			'one version. Leave the checker alone until it ends; if the checker '
-			'writes there itself, have it write elsewhere, or to a *.log file. '
-			'Then run this again'.format(source))
-
-	summary = '; '.join('{}: {}'.format(row['fault'], row['verdict'])
-		for row in rows)
-	write_json(proof_path(root, identifier), {'name': fields['name'],
-		'checker': source, 'fingerprint': fingerprint, 'faults': rows,
-		'summary': summary,
-		'written': now()})
-
-	print('checker {} on {} (parent {}), copies under {}:'.format(
-		fields['name'], label(root, identifier), label(root, (load_meta(root,
-			identifier) or {}).get('parent')), folder))
-	print('  clean      passes')
-	for row in rows:
-		print('  {:<10} {}{}'.format(row['fault'], row['verdict'],
-			'  ({})'.format(row.get('detail') or row.get('log'))))
-	print('finish takes the row\'s faults from {}'.format(proof_path(root,
-		identifier)))
-
-	return 0
-
-
-def registered_checkers(root):
-	"""`[(name, fields or None)]` for every directory under tools/checkers/,
-	its fields read from ROW.md; None for one registered before ROW.md."""
-
-	folder = os.path.join(root, 'tools', 'checkers')
-	out = []
-
-	for name in sorted(os.listdir(folder) if os.path.isdir(folder) else []):
-		if not os.path.isdir(os.path.join(folder, name)):
-			continue
-		fields = None
-		try:
-			with open(os.path.join(folder, name, 'ROW.md')) as handle:
-				fields = {}
-				for line in handle:
-					key, colon, value = line.partition(':')
-					if colon and key.strip() in CHECKER_KEYS + ('time',):
-						fields[key.strip()] = value.strip()
-		except OSError:
-			pass
-		out.append((name, fields))
-
-	return out
-
-
-def changed_files(root, config, identifier):
-	"""The files an iteration's current edit changes against its parent."""
-
-	checkout = checkout_dir(root, identifier, config)
-	parent = (load_meta(root, identifier) or {}).get('parent')
-
-	return [line for line in git('-C', checkout, 'diff', '--name-only',
-		'autoopt/{}'.format(parent), current_tree(checkout)).splitlines()
-		if line.strip()]
-
-
-def guards(fields, changed):
-	"""Whether a checker's `files` (paths, directories or globs, comma- or
-	space-separated) cover any changed file."""
-
-	import fnmatch
-
-	patterns = [item.strip().strip('`') for item in re.split(r'[,\s]+',
-		(fields or {}).get('files') or '') if item.strip()]
-
-	return any(fnmatch.fnmatch(path, pattern) or path.startswith(
-		pattern.rstrip('/') + '/') for path in changed for pattern in patterns)
-
-
-def checkers(args):
-	"""List the registered checkers, marking those that guard a file the
-	iteration changed; with --name or --touched, run them on its parent and
-	its current edit, one log each, and say which passed."""
-
-	root = resolve(args.root)
-	config = load_config(root)
-	identifier = args.id
-	known = registered_checkers(root)
-	changed = changed_files(root, config, identifier)
-
-	if args.name:
-		names = {name for name, _ in known}
-		unknown = [name for name in args.name if name not in names]
-		if unknown:
-			fail('no checker {} under tools/checkers/; there are: {}'.format(
-				', '.join(unknown), ', '.join(sorted(names)) or 'none'))
-		chosen = [(name, fields) for name, fields in known
-			if name in args.name]
-	elif args.touched:
-		chosen = [(name, fields) for name, fields in known
-			if guards(fields, changed)]
-	else:
-		print('{} changes: {}'.format(label(root, identifier), ', '.join(
-			changed) or 'nothing yet'))
-		for name, fields in known:
-			print('  {:<24} {}{}'.format(name, '(registered before ROW.md: '
-				'run it by hand from its README row)' if fields is None
-				else 'guards {}; {}'.format(fields.get('files') or '?',
-					fields.get('time') or '?'), '  TOUCHED' if guards(fields,
-						changed) else ''))
-		if not known:
-			print('  no checker is registered yet')
-		return 0
-
-	if not chosen:
-		print('checkers: none guards a file {} changes ({})'.format(
-			label(root, identifier), ', '.join(changed) or 'nothing yet'))
-		return 0
-
-	parent_tree, child_tree = checker_trees(root, config, identifier)
-	logs = os.path.join(iteration_dir(root, identifier), 'probe', 'checkers')
-	os.makedirs(logs, exist_ok=True)
-	failed = 0
-
-	for name, fields in chosen:
-		if fields is None or not fields.get('run'):
-			print('  {:<24} not run: {}'.format(name, 'registered before '
-				'ROW.md' if fields is None else 'it has no run line (time: '
-				'{})'.format(fields.get('time'))))
-			continue
-		line = fill(fields['run'], checker=os.path.join(root, 'tools',
-			'checkers', name), parent=parent_tree, child=child_tree)
-		log = os.path.join(logs, name + '.log')
-		start = time.time()
-		with open(log, 'w') as out:
-			out.write('$ {}\n\n'.format(line))
-			out.flush()
-			code, timed_out = run_shell(line, iteration_dir(root, identifier),
-				out, timeout=args.timeout)
-		failed += code != 0
-		print('  {:<24} {} in {} ({})'.format(name, 'timed out' if timed_out
-			else 'pass' if code == 0 else 'FAIL (exit {})'.format(code),
-			human_seconds(time.time() - start), log), flush=True)
-
-	return 1 if failed else 0
-
-
 def finish(args):
-	"""Close an iteration: README.md from notes.md, a checker registered in
-	the library, ledger entries appended, then the block to report. Every
-	part is checked before anything is written, so a refusal leaves the
-	search as it was and the same call can be made again."""
+	"""Close an iteration: README.md from notes.md, ledger entries appended,
+	then the block to report. Every part is checked before anything is
+	written, so a refusal leaves the search as it was and the same call can
+	be made again."""
 
 	root = resolve(args.root)
 	config = load_config(root)
@@ -9838,10 +9359,6 @@ def finish(args):
 
 	if not os.path.isdir(directory):
 		fail('iteration {} does not exist'.format(identifier))
-
-	if bool(args.checker) != bool(args.checker_row):
-		fail('--checker and --checker-row go together: the checker\'s file or '
-			'directory, and its `key: value` row')
 
 	sections, problem = notes_problem(root, identifier)
 
@@ -9855,37 +9372,6 @@ def finish(args):
 
 	if args.ledger:
 		ledger_plan(root, args.ledger)
-
-	fields = seconds = None
-
-	if args.checker:
-		source = os.path.abspath(os.path.expanduser(args.checker))
-		if not os.path.exists(source):
-			fail('no checker at {}'.format(source))
-		if (load_meta(root, identifier) or {}).get('parent') is None:
-			fail('{} has no parent to point a checker at'.format(label(root,
-				identifier)))
-		fields = checker_fields(args.checker_row, need=tuple(key
-			for key in CHECKER_KEYS if key != 'faults'))
-		if not fields.get('faults'):
-			try:
-				with open(proof_path(root, identifier)) as handle:
-					proof = json.load(handle)
-			except (OSError, ValueError):
-				proof = {}
-			if proof.get('name') != fields['name']:
-				fail('{} has no faults line, and no `prove --id` table for '
-					'the checker {} is in {}: prove it on planted faults or '
-					'write the line. Nothing was written'.format(
-						args.checker_row, fields['name'], proof_path(root,
-							identifier)))
-			if proof.get('fingerprint') != checker_fingerprint(source,
-					fields.get('run')):
-				fail('the proof does not match this checker and run line: '
-					'run `prove --id` again. Nothing was written')
-			fields['faults'] = proof['summary'] + ' (prove --id)'
-		if fields.get('run'):
-			seconds = run_checker(root, config, identifier, source, fields)
 
 	with open(os.path.join(directory, 'README.md'), 'w') as out:
 		out.write(readme_text(root, config, identifier, sections))
@@ -9902,10 +9388,6 @@ def finish(args):
 				'the idea in the ledger with the compiler named')
 
 	done += after_readme(root, config, identifier)
-
-	if fields:
-		done.append(register_checker(root, identifier, source, fields,
-			seconds))
 
 	if args.ledger:
 		done.append(ledger_append(root, args.ledger, label(root, identifier)))
@@ -14260,34 +13742,10 @@ def build_parser():
 	prover.add_argument('--compare', help='a compare command with {src} and '
 		'{reference} to prove before it is registered (default: '
 		'checks.compare)')
-	prover.add_argument('--id', help='an iteration: prove its checker '
-		'(--checker, --checker-row, --faults) instead of step 2\'s gates')
-	prover.add_argument('--checker', help='with --id: the checker\'s file or '
-		'directory')
-	prover.add_argument('--checker-row', help='with --id: its `key: value` '
-		'row, as finish takes it; name and run are what prove reads')
-	prover.add_argument('--faults', help='with --id: the planted faults, each '
-		'`## <name>`, `file: <path>`, then <<< old === new >>> lines')
 	prover.add_argument('--background', action='store_true', help='the gate '
 		'or compare proof detached, writing setup/prove-gates.log or '
 		'setup/prove-compare.log, and return')
-	prover.add_argument('--timeout', type=float, default=CHECKER_LIMIT,
-		help='with --id: seconds each checker run may take (default '
-		'%(default)s)')
 	prover.set_defaults(func=prove)
-
-	lister = subparsers.add_parser('checkers', help='the registered '
-		'checkers, marking those that guard a file the iteration changed; '
-		'--name or --touched runs them on its parent and its edit')
-	lister.add_argument('root')
-	lister.add_argument('--id', required=True)
-	lister.add_argument('--name', action='append', help='a checker\'s '
-		'directory under tools/checkers/ (repeatable)')
-	lister.add_argument('--touched', action='store_true', help='every checker '
-		'whose files the edit changes')
-	lister.add_argument('--timeout', type=float, default=1800,
-		help='seconds each checker may take (default %(default)s)')
-	lister.set_defaults(func=checkers)
 
 	fixed = subparsers.add_parser('harness', help='check the harness '
 		'against the manifest `setup --done` recorded, or --accept a change')
@@ -14387,17 +13845,12 @@ def build_parser():
 	specer.set_defaults(func=spec_set)
 
 	finisher_parser = subparsers.add_parser('finish', help='an iteration\'s '
-		'last step: README.md from notes.md, a checker registered, ledger '
-		'entries appended, and the block to report')
+		'last step: README.md from notes.md, ledger entries '
+		'appended, and the block to report')
 	finisher_parser.add_argument('root')
 	finisher_parser.add_argument('--id', required=True)
 	finisher_parser.add_argument('--ledger', help='a file of ledger entries, '
 		'one per line, as `ledger --add` takes')
-	finisher_parser.add_argument('--checker', help='the checker\'s file or '
-		'directory, under $DIR/probe/')
-	finisher_parser.add_argument('--checker-row', help='its row: `key: value` '
-		'lines for name, files, compares, built, run, faults and inputs; '
-		'faults may be left to the table `prove --id` wrote')
 	finisher_parser.set_defaults(func=finish)
 
 	readme_parser = subparsers.add_parser('readme', help='assemble an '

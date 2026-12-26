@@ -2,7 +2,7 @@
 
 Subagents start cold: unless the search keeps what each learned, every
 iteration re-reads the same code, re-measures the same premises and rewrites
-the same helpers: the same alternate build, the same side-by-side checker.
+the same helpers: the same alternate build, the same side-by-side check.
 
 `init` starts three shared files under `autooptimize/`, outside every
 worktree. None of them is the harness, and none changes a measurement.
@@ -11,7 +11,6 @@ worktree. None of them is the harness, and none changes a measurement.
 |---|---|---|
 | knowledge ledger | `knowledge.md` | every subagent, the setup subagent and the idea miner included (*The knowledge ledger*) |
 | shared tools | `tools/`, listed in `tools/README.md` | a subagent (*Shared tools*) |
-| checker library | `tools/checkers/<subsystem>-<label>/`, listed in `tools/checkers/README.md` | the subagent that wrote the checker, every time (sources and scripts, not build trees) |
 
 These are the only places a subagent writes outside its iteration directory.
 
@@ -67,6 +66,8 @@ candidates:
 - the alternate builds the checks need (debug, sanitized, another ISA level,
   CI's variants) and the test run against them;
 - a profiler wrapper that knows the platform's pitfalls;
+- a check that runs the parent's and the new code side by side on inputs the
+  compare does not reach, when later changes there need it again;
 - a cached scratch build (below).
 
 Each tool gets a row in `tools/README.md` with its purpose, typical use,
@@ -80,24 +81,10 @@ with open(sys.argv[1], "a") as table, open(sys.argv[2]) as row:
 ' "$WORK/autooptimize/tools/README.md" "$DIR/probe/row.md"
 ```
 
-## The checker library
-
-A checker for a change that must keep outputs identical runs the parent's and
-the new code side by side on every call and compares the full result. It is
-specific to a subsystem and costly to write, and the next change there needs
-it again. `autoopt.py finish --checker` runs it on the parent and the new
-code, then copies it into `tools/checkers/<subsystem>-<label>/` with its
-full row in `ROW.md` there (the files it guards, what it compares, how it is
-built, the `run` line, its planted-fault controls, its inputs and its measured
-run time) and one line in `tools/checkers/README.md`, the index every
-iteration reads (`references/subagent.md`, *Before you stop*). `autoopt.py
-checkers --touched` runs every checker guarding a file an edit changes, so
-nobody reads a checker's code to learn how to run it.
-
 ## A cached scratch build
 
 When the build compiles every source of a binary in one compiler command
-(common in Makefiles), every variant or checker build pays the whole
+(common in Makefiles), every variant build pays the whole
 compile. A tool can take the build's exact commands (`make -n -B <goal>`),
 compile each source separately under ccache with the same flags, and link
 with the same command, so a one-file change rebuilds in seconds. Pitfalls:

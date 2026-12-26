@@ -52,7 +52,7 @@ autooptimize/
   mining/ledger-S<n>.txt the stage's ledger entries, appended by `mine --done`
   knowledge.md           what subagents established, one tagged entry each (references/shared-knowledge.md)
   test-artifacts.txt     files the unit-test runs created in a worktree, one per line: removed after each run, never committed or promoted (references/repo-mode.md, *The unit-test gate*)
-  tools/                 helpers and checkers later iterations reuse, each listed in its README.md; not the harness
+  tools/                 helpers later iterations reuse, listed in its README.md; not the harness
   briefs/<id>.md         the prompt each subagent was given (autoopt.py brief), with <id>.json, what `new --brief` reads; miner-<n>.md, each miner's (autoopt.py mine); setup.md, the setup subagent's (autoopt.py setup); loop-<n>.md, each main session phase's (autoopt.py loop)
   state.json             the root, the round and its history, the noise band's reference, the loop's, the miner's and setup's state
   watch.json             the running watch's pid (autoopt.py watch)
@@ -92,7 +92,7 @@ autooptimize/
 ```
 
 `init` creates `config.json`, `spec.md`, `state.json`, `ideas.md`,
-`knowledge.md`, `tools/README.md`, `tools/checkers/README.md`, `reference/`,
+`knowledge.md`, `tools/README.md`, `reference/`,
 `rounds/`, `repo.git/` and the baseline. In **repository mode** (`init
 --repo`) each iteration's worktree is `iterations/<id>/src/`, with the records
 above beside it (`references/repo-mode.md`, *Layout*).

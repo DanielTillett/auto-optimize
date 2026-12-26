@@ -35,8 +35,8 @@ them. When it refuses a key, it lists every key it accepts.
 
 ## Code a search shares
 
-`autooptimize/tools/` holds helpers later iterations reuse, and
-`tools/checkers/` the checkers; each is listed in its folder's `README.md`
+`autooptimize/tools/` holds helpers later iterations reuse, listed in its
+`README.md`
 (`references/shared-knowledge.md`). A benchmark reads the baseline's saved
 outputs from `AUTOOPT_REF`, which its command sets
 (`references/step2-baseline.md`).
