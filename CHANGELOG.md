@@ -114,6 +114,9 @@ runs again (`check --id`) against newly cached A0 outputs.
   `timeout_seconds` takes effect (#44).
 - `check --id` takes the GPU lease: it runs the iteration's code, and ran it
   without one (#57). Thanks @DanielTillett!
+- Caching A0's compare outputs takes the GPU lease, in the runner and in
+  `check --reference`, and so do a compare or the unit tests on saved runs.
+  Each ran without one.
 - A compare that writes under `checks/` is refused with the reason. Each write
   made every stored compare out of date (#44).
 - `status --resume` lists an iteration that was briefed but never started, with
@@ -146,6 +149,7 @@ runs again (`check --id`) against newly cached A0 outputs.
 - `config --set` and the `keep` block refuse `nan` and `inf`. A
   `keep.min_gain_pct` of `nan` was taken and set no minimum, and a
   `keep.band_k` of `nan` kept nothing (#56). Thanks @DanielTillett!
+- `init` refuses `nan` and `inf` for `--floor` and in `--after`.
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!

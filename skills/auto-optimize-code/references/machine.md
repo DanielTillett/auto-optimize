@@ -107,11 +107,11 @@ before a command (`srun --gres=gpu:1`); `setup --done` and `brief` refuse a GPU
 search without it. On a machine with no allocator that the user has to
 themselves, record `env CUDA_VISIBLE_DEVICES=<index>` with the index they named.
 
-- **Run these bare**: `run_iteration.py`, `check_seeding.py`, `prove`, `end`
-  and `final` start themselves again under it when `CUDA_VISIBLE_DEVICES` is
+- **Run these bare**: `run_iteration.py`, `check_seeding.py`, `prove`,
+  `check`, `end` and `final` start themselves again under it when `CUDA_VISIBLE_DEVICES` is
   unset, and wait while no GPU is free (a try a minute, a day at most).
 - **Put the allocator's words before anything else that runs the code**:
-  `paired.py`, `cold.py`, `width`, `check`, `validate`, a probe.
+  `paired.py`, `cold.py`, `width`, `validate`, a probe.
 
 Allocator words before `width --background` or `validate --background` hold
 the lease only until the command detaches, which is at once: the detached job
