@@ -172,12 +172,26 @@ def target_dir(args):
 	return user_skills_dir(args.agents)
 
 
+def wrote_marker(path, name):
+	"""Whether this installer, at any version, wrote the marker for `name`."""
+
+	try:
+		with open(path, encoding='utf-8') as handle:
+			marker = json.load(handle)
+	except (OSError, ValueError):
+		return False
+
+	return (isinstance(marker, dict) and marker.get('name') == name
+		and re.fullmatch(r'auto-optimize \d+\.\d+[\w.+-]*',
+			str(marker.get('installer'))) is not None)
+
+
 def ownership(dest, name):
 	"""What is at `dest`: ('missing'|'copy'|'link'|'stale'|'foreign', why).
 
-	`copy` carries this installer's marker; `link` is a symlink to a folder
-	whose SKILL.md is named `name`; `stale` is a symlink to nothing. Anything
-	else is `foreign`, and replacing it needs --force.
+	`copy` carries this installer's marker for `name`; `link` is a symlink to a
+	folder whose SKILL.md is named `name`; `stale` is a symlink to nothing.
+	Anything else is `foreign`, and replacing it needs --force.
 	"""
 
 	if not os.path.lexists(dest):
@@ -192,7 +206,10 @@ def ownership(dest, name):
 			os.readlink(dest), name)
 
 	if os.path.isdir(dest) and os.path.isfile(os.path.join(dest, MARKER)):
-		return 'copy', None
+		if wrote_marker(os.path.join(dest, MARKER), name):
+			return 'copy', None
+		return 'foreign', 'was not installed by auto-optimize (its {} is not ' \
+			'for {})'.format(MARKER, name)
 
 	return 'foreign', 'was not installed by auto-optimize (it has no ' \
 		'{})'.format(MARKER)

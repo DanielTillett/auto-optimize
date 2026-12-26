@@ -55,6 +55,9 @@ runs again (`check --id`) against newly cached A0 outputs.
   spawn its own, and `subagent_model` takes `inherit`, the session's own model.
   Nothing changes in Claude Code (#14, #46). Thanks @wfondrie and
   @DanielTillett!
+- `auto-optimize install` and `uninstall` need `--force` for a folder whose
+  `.install.json` the installer did not write for that skill. Any file of that
+  name let them replace or remove the folder.
 
 ### Promotion and shipping
 

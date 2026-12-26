@@ -137,6 +137,34 @@ def test_a_folder_it_did_not_create_needs_force(tmp_path):
 	assert (theirs / 'SKILL.md').exists()
 
 
+@pytest.mark.parametrize('marker', ['{"installer": "other"}', 'not json',
+	'[]', '{"name": "auto-optimize-code", "installer": "auto-optimizer 1"}',
+	'{"name": "auto-optimize-code", "installer": "auto-optimize "}',
+	'{"name": "auto-optimize-code", "installer": "auto-optimize 1/other"}',
+	'{"name": "auto-optimize-code", "installer": "auto-optimize other tool"}',
+	'{"name": "auto-optimize-other", "installer": "auto-optimize 1.0.0"}'])
+def test_another_installers_marker_is_foreign(tmp_path, marker):
+	theirs = tmp_path / 'auto-optimize-code'
+	theirs.mkdir()
+	(theirs / cli.MARKER).write_text(marker)
+
+	with pytest.raises(cli.InstallError, match='--force'):
+		cli.uninstall_one('auto-optimize-code', str(tmp_path))
+
+	assert theirs.exists()
+
+
+@pytest.mark.parametrize('version', ['1.0.0', '1.1.0rc1', '2.0.dev3+local'])
+def test_a_marker_from_any_version_is_its_own(tmp_path, version):
+	ours = tmp_path / 'auto-optimize-code'
+	ours.mkdir()
+	(ours / cli.MARKER).write_text(json.dumps({'name': 'auto-optimize-code',
+		'installer': 'auto-optimize ' + version}))
+
+	assert cli.uninstall_one('auto-optimize-code', str(tmp_path)) == str(ours)
+	assert not ours.exists()
+
+
 def test_symlink_points_at_the_source_and_is_replaced_in_place(tmp_path):
 	source = make_skill(str(tmp_path / 'src' / 'auto-optimize-code'))
 	skills = str(tmp_path / 's')
