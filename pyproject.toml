@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "auto-optimize"
 dynamic = ["version"]
-description = "Claude Code skills that search for faster, leaner or smaller code by running many small measured experiments."
+description = "Agentic skills that search for faster, leaner or smaller code by running many small measured experiments."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
