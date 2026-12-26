@@ -364,6 +364,7 @@ class RunScanner:
 	def __init__(self, root):
 		self.root = autoopt.resolve(root)
 		self.started_at = time.time()
+		self.harness_marks = None
 		self.hardware = Hardware(self.root, classify=classify, target=target)
 
 	###
@@ -373,6 +374,8 @@ class RunScanner:
 	def snapshot(self):
 		config = autoopt.load_config(self.root)
 		state = autoopt.load_state(self.root)
+
+		self.harness_marks = autoopt.accepted_marks(self.root)
 
 		iterations = self.iterations(config)
 		settled = [row for row in iterations if row['status'] != 'running']
@@ -745,6 +748,11 @@ class RunScanner:
 				'elapsed': self.elapsed(directory, meta)})
 
 			return row
+
+		if self.harness_marks and result.get('harness') not in \
+				self.harness_marks:
+			# Measured before the harness changed: off the frontier.
+			row['stale'] = True
 
 		objective = result.get('objective') or {}
 
