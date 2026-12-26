@@ -1135,10 +1135,13 @@ def load_meta(root, identifier):
 
 def all_results(root):
 	out = []
+	marks = accepted_marks(root)
 
 	for identifier in iteration_ids(root):
 		result = load_result(root, identifier)
 		if result is not None:
+			result['stale'] = bool(marks) and result.get(
+				'harness') not in marks
 			# The control flag may be recorded only in meta.json.
 			if 'control' not in result and (load_meta(root, identifier)
 					or {}).get('control'):
@@ -1172,14 +1175,15 @@ def frontier(results, direction, exclude=None):
 	Only `status == "ok"` counts. An iteration that broke a gate is not on
 	the frontier however good its objective, which is the entire point of a
 	gate. Nor is a same-code control: its code is its parent's, so a better
-	reading is the machine's drift, not an improvement.
+	reading is the machine's drift, not an improvement. Nor is a result
+	measured before the harness changed (`stale`, from `all_results`).
 	"""
 
 	best, best_id = None, None
 
 	for result in results:
 		if (result.get('status') != 'ok' or result.get('control')
-				or result.get('split')
+				or result.get('split') or result.get('stale')
 				or result.get('id') == exclude):
 			continue
 
@@ -1204,7 +1208,7 @@ def frontier_path(results, direction, seed=None):
 
 	for result in sorted(results, key=lambda r: r.get('id', 0)):
 		if result.get('status') != 'ok' or result.get('control') or \
-				result.get('split'):
+				result.get('split') or result.get('stale'):
 			continue
 
 		value = (result.get('objective') or {}).get('median')
@@ -1425,6 +1429,8 @@ def orphan_worktree(repo, directory, branch):
 
 
 HARNESS_MANIFEST = 'harness.json'
+# The manifest's reason until `harness --accept` records a change.
+HARNESS_SETUP = 'setup --done'
 
 
 def harness_files(root):
@@ -1461,7 +1467,68 @@ def record_harness(root, reason=None):
 		return
 
 	write_json(os.path.join(root, HARNESS_MANIFEST), {'recorded': now(),
-		'reason': reason or 'setup --done', 'files': files})
+		'reason': reason or HARNESS_SETUP, 'files': files})
+
+
+def harness_digest(root):
+	"""A short hash of the harness files, or None without any. A stored run
+	carries it, so a run measured on other harness inputs is not mistaken for
+	one measured on the current ones."""
+
+	path = os.path.join(root, HARNESS_MANIFEST)
+
+	# Before `setup --done` writes the manifest, A0 runs on the files as they
+	# are; afterwards a run refuses unless they match it.
+	files = read_json(path)['files'] if os.path.exists(path) else \
+		harness_files(root)
+
+	return hashlib.sha256(json.dumps(files, sort_keys=True).encode()
+		).hexdigest()[:16] if files else None
+
+
+def harness_marks(root):
+	"""What a run or result may record as its `harness` and still count as
+	measured on the current files, the current digest first; None when the
+	search has no harness. One from before runs recorded it (None) counts
+	unless a change has been accepted since `setup --done`."""
+
+	digest = harness_digest(root)
+
+	if digest is None:
+		return None
+
+	path = os.path.join(root, HARNESS_MANIFEST)
+	unchanged = not os.path.exists(path) or read_json(path).get(
+		'reason') == HARNESS_SETUP
+
+	return (digest, None) if unchanged else (digest,)
+
+
+def accepted_marks(root):
+	"""`harness_marks` once a manifest says what the harness is, else None."""
+
+	return harness_marks(root) if os.path.exists(os.path.join(root,
+		HARNESS_MANIFEST)) else None
+
+
+def stale_harness_problem(root, identifiers, marks=None):
+	"""Why nothing may be compared with the first of `identifiers` measured
+	on other harness files than the accepted ones (or than `marks`), or
+	None."""
+
+	marks = marks or accepted_marks(root)
+
+	for identifier in identifiers:
+		result = load_result(root, identifier)
+
+		if marks and result and result.get('harness') not in marks:
+			return ('{} was measured before the harness changed, so its '
+				'numbers are not comparable with new ones. Measure it again '
+				'first: python3 {} {}'.format(label(root, identifier),
+					os.path.join(SCRIPTS, 'run_iteration.py'),
+					iteration_dir(root, identifier)))
+
+	return None
 
 
 def harness_problem(root):
@@ -1496,9 +1563,23 @@ def harness(args):
 			fail('--accept needs --reason: the harness is fixed for the '
 				'whole search')
 
+		before = harness_digest(root)
 		record_harness(root, args.reason)
 		print('recorded the harness ({} files)'.format(
 			len(harness_files(root))))
+
+		if harness_digest(root) != before:
+			# The noise band's spread was the root's on the old files.
+			with Lock(root):
+				state = load_state(root)
+				if state.pop('band', None):
+					save_state(root, state)
+
+			print('Results from before this change are off the frontier until '
+				'they are measured again. Run `run_iteration.py` on A0, then '
+				'on the root and on every iteration still to be promoted; '
+				'nothing else is briefed or measured before A0 and its parent.')
+
 		return 0
 
 	problem = harness_problem(root)
@@ -2236,6 +2317,10 @@ def check_fork(root, config, state, parent):
 					label(root, state['root'])))
 
 	require_ok(parent, 'parent')
+	problem = stale_harness_problem(root, (0, parent))
+
+	if problem:
+		fail(problem)
 
 
 def pending_briefs(root):
@@ -2777,6 +2862,11 @@ def setup_missing(root, config):
 	elif baseline.get('status') != 'ok' or baseline.get('stage') != 'confirmed':
 		missing.append('A0 is {} ({}), not ok with its full count of runs'.format(
 			baseline.get('status'), baseline.get('stage')))
+	else:
+		# The files as they are: `setup --done` is about to accept them.
+		problem = stale_harness_problem(root, (0,), harness_marks(root))
+		if problem:
+			missing.append(problem)
 
 	if not os.path.exists(os.path.join(iteration_dir(root, 0), 'README.md')):
 		missing.append('A0 has no README.md: autoopt.py finish --id A0')
@@ -4653,6 +4743,11 @@ def end(args):
 			'`end` ends on by default'.format(label(root, resolve_id(root,
 				config, 'best'))))
 
+	problem = stale_harness_problem(root, (0, winner))
+
+	if problem:
+		fail(problem)
+
 	if winner != 0:
 		status = (load_result(root, winner) or {}).get('status', 'unfinished')
 		if status != 'ok':
@@ -6399,6 +6494,7 @@ def promote(args):
 		# stored runs, which their refusal asks for, runs the other two.
 		config = load_config(root)
 		problem = (measured_commit_problem(root, args.id, result)
+			or stale_harness_problem(root, (args.id,))
 			or numeric_gate_problem(root, config, result))
 		if problem:
 			fail(problem, see=PROMOTION_SECTION)
@@ -6663,7 +6759,8 @@ def search_frontier(root, results, direction):
 	if 0 not in {r.get('id') for r in results}:
 		seed = load_result(root, 0)
 
-		if seed is not None and seed.get('status') == 'ok':
+		if seed is not None and seed.get('status') == 'ok' and \
+				not stale_harness_problem(root, (0,)):
 			value = (seed.get('objective') or {}).get('median')
 
 			if better(value, best, direction):
@@ -8319,7 +8416,7 @@ def write_round_summary(root, config, round_number):
 # were ever real and is tiny; `log.txt` is the only record of why a run
 # failed. Everything else in a run directory is the artifact -- output
 # files, saved arrays -- and that is what the disk went to.
-KEEP_IN_RUN = ('metrics.json', 'log.txt', 'commit')
+KEEP_IN_RUN = ('metrics.json', 'log.txt', 'commit', 'harness')
 
 # Saved output arrays: results, alignments, comparison copies. Each can be
 # regenerated exactly from what the search keeps (the iteration's code on its
@@ -9210,7 +9307,9 @@ def best_id(root, config):
 				or {}).get('verdict') == 'pass'):
 			chosen.append(result)
 	if chosen:
-		return frontier(chosen, direction)[1]
+		# All of them stale after a harness change: the root is still the one.
+		return frontier(chosen, direction)[1] if any(not result['stale']
+			for result in chosen) else state.get('root', 0) or 0
 
 	value, found = frontier(all_results(root), direction)
 

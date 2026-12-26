@@ -105,6 +105,13 @@ runs again (`check --id`) against newly cached A0 outputs.
   the command that prints its prompt. A session that stopped between the two
   left a brief that held the only slot, and the next session was not told of
   it (#14). Thanks @wfondrie!
+- A stored run is measured again when a harness file has changed since. After
+  `harness --accept` a resumed iteration kept the score of the old input. A
+  result from before the change is off the frontier, and `run_iteration.py`,
+  `brief`, `new`, `promote` and `end` refuse to compare with it, until it is
+  measured again. A search in progress carries over, unless it accepted a
+  harness change under an earlier version: then A0 and the root are measured
+  again first (#26, #50). Thanks @rpinho and @Paradoxicaly!
 
 ### Proofs and setup
 

@@ -55,6 +55,15 @@ iteration, at what the search cost. `config --set` refuses the objective and
 `seed_base` for this reason, and the command once A0 has run; before that,
 nothing was measured under the command, so it may be fixed.
 
+### Changing the harness in place
+
+`autoopt.py harness $WORK --accept --reason '<why>'` records a changed file
+under `harness/`. Every earlier result measured the old files, so it leaves the
+frontier. Run `run_iteration.py` on A0, then on the root, then on any other
+iteration still to be promoted: each measures its runs again, and until A0 and
+the parent have been, `brief`, `new` and the runner refuse. A harness that
+computes the objective differently is a new search (above).
+
 ### Changing a gate in place
 
 When the user asks for it:

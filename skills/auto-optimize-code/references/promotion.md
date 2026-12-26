@@ -45,7 +45,8 @@ python3 $AO/autoopt.py promote $WORK --id A7
 ```
 
 - `promote` refuses anything not `ok`; a same-code control; one whose branch
-  moved past the measured commit, or whose stored runs do not meet the gates
+  moved past the measured commit, that was measured before the harness
+  changed, or whose stored runs do not meet the gates
   as they are now (`run_iteration.py <dir>` measures or re-judges it); one
   with no full unit-test pass under the current test settings, because the
   last pass was a subset or the settings changed since (it prints the

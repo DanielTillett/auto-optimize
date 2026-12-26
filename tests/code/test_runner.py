@@ -480,11 +480,136 @@ def compare_baseline_revision(suite, base):
 	with open(fixture, 'w') as handle:
 		handle.write('changed')
 	call([AUTOOPT, 'harness', search, '--accept', '--reason', 'changed input'])
+	text = call([RUNNER, baseline])
+	suite.check('an accepted harness change measures the baseline again',
+		'already done' not in text, text)
 	call([RUNNER, autoopt.iteration_dir(search, 1)])
 	resumed = autoopt.load_result(search, 1)
 	suite.equal('an accepted harness change compares the candidate again',
 		(resumed['commit'], resumed['status'], resumed['check']['compare']['verdict']),
 		(first['commit'], 'gate-failed', 'differ'))
+
+	text = call([RUNNER, baseline])
+	suite.check('an unchanged harness reuses the baseline\'s saved seeds',
+		'already done' in text, text)
+
+	# Step 2 measures A0 before `setup --done` writes the manifest.
+	os.remove(os.path.join(search, autoopt.HARNESS_MANIFEST))
+	call([RUNNER, baseline, '--rerun'])
+	text = call([AUTOOPT, 'harness', search, '--accept', '--reason', 'first'])
+	suite.check('recording an unchanged harness asks for no new runs',
+		'measured again' not in text, text)
+	text = call([RUNNER, baseline])
+	suite.check('and keeps the seeds measured before the manifest',
+		'already done' in text, text)
+	with open(fixture, 'w') as handle:
+		handle.write('changed again')
+	text = call([AUTOOPT, 'harness', search, '--accept', '--reason', 'new'])
+	suite.check('and a changed one asks for them', 'measured again' in text,
+		text)
+
+
+def harness_change(suite, base):
+	"""After an accepted harness change nothing is compared with a result
+	measured before it, until that result is measured again."""
+
+	search = make_search(os.path.join(base, 'harness-change'))
+	fixture = os.path.join(search, 'harness', 'input.txt')
+	manifest = os.path.join(search, autoopt.HARNESS_MANIFEST)
+	os.makedirs(os.path.dirname(fixture))
+	where = lambda number: autoopt.iteration_dir(search, number)
+	refused = 'was measured before the harness changed'
+
+	def write(text):
+		with open(fixture, 'w') as handle:
+			handle.write(text)
+
+	def accept():
+		return call([AUTOOPT, 'harness', search, '--accept', '--reason', 'new'])
+
+	def best():
+		return autoopt.search_frontier(search, autoopt.all_results(search),
+			'max')
+
+	write('one')
+	call([RUNNER, where(0), '--rerun'])
+	write('two')
+	suite.check('step 2 does not close on an A0 measured before an edit',
+		any(refused in line for line in autoopt.setup_missing(search,
+			autoopt.load_config(search))))
+	call([RUNNER, where(0)])
+	suite.check('and does once A0 has run again', not any(refused in line
+		for line in autoopt.setup_missing(search, autoopt.load_config(search))))
+	autoopt.record_harness(search)
+
+	add(search, 1, 0.60)
+	call([AUTOOPT, 'promote', search, '--id', '1'])
+	add(search, 2, 0.70)
+	call([AUTOOPT, 'promote', search, '--id', '2'])
+	kept = add(search, 3, 0.80)
+	suite.equal('before any change the frontier is the best iteration',
+		best()[1], 3)
+
+	# Results and runs written before either recorded the harness.
+	path = os.path.join(where(3), 'result.json')
+	autoopt.write_json(path, {key: value for key, value in kept.items()
+		if key != 'harness'})
+	for seed in seeds_of(kept):
+		os.remove(os.path.join(where(3), 'runs', 'seed-{}'.format(seed),
+			'harness'))
+	suite.equal('an unmarked result counts while the harness is setup\'s',
+		best()[1], 3)
+	suite.check('and so do its runs', 'already done' in call([RUNNER,
+		where(3)]))
+
+	# `end` looks at the harness once every iteration has its README.
+	for number in (1, 2, 3):
+		with open(os.path.join(where(number), 'README.md'), 'w') as handle:
+			handle.write('done')
+
+	write('three')
+	text = accept()
+	suite.check('accepting a change says what to run again',
+		'off the frontier' in text and 'band' not in autoopt.load_state(search),
+		text)
+	suite.equal('and empties the frontier', best(), (None, None))
+	suite.equal('best is still the root', autoopt.best_id(search,
+		autoopt.load_config(search)), 2)
+	new = [AUTOOPT, 'new', search, '--title', 'x', '--category', 'MISC']
+	for what, command in (('new', new), ('the runner', [RUNNER, where(3)]),
+			('promote', [AUTOOPT, 'promote', search, '--id', '3']),
+			('end', [AUTOOPT, 'end', search, '--id', '3', '--reason', 'user'])):
+		text = call(command, expect=(1,))
+		suite.check(what + ' refuses to compare with a result from before it',
+			refused in text, text)
+
+	call([RUNNER, where(0)])
+	text = call(new, expect=(1,))
+	suite.check('with A0 measured again, a stale parent is still refused',
+		'A2 ' + refused in text, text)
+	verdict = autoopt.load_result(search, 2)['keep']
+	call([RUNNER, where(2)])
+	suite.equal('the root is measured again without its ancestry, and keeps '
+		'its verdict', (autoopt.load_result(search, 2)['keep'], best()[1]),
+		(verdict, 2))
+	text = call([AUTOOPT, 'promote', search, '--id', '3'], expect=(1,))
+	suite.check('promote refuses an iteration not measured again',
+		'A3 ' + refused in text, text)
+	text = call([RUNNER, where(3)])
+	suite.check('a candidate is measured again and leads', 'already done'
+		not in text and best()[1] == 3, text)
+	call([AUTOOPT, 'promote', search, '--id', '3'], expect=(0,))
+	call(new, expect=(0,))
+
+	# An unmarked result after a change may be from before it.
+	path = os.path.join(where(3), 'result.json')
+	record = autoopt.load_result(search, 3)
+	record.pop('harness')
+	autoopt.write_json(path, record)
+	suite.check('an unmarked result does not count after a change',
+		best()[1] != 3)
+	suite.equal('and the manifest names the change', autoopt.read_json(
+		manifest)['reason'], 'new')
 
 
 def task_checks(suite, base):
@@ -5117,6 +5242,7 @@ def main(argv=None):
 		print('\ntask checks')
 		task_checks(suite, base)
 		compare_baseline_revision(suite, base)
+		harness_change(suite, base)
 		cold_command_change(suite, base)
 
 		print('\nautomatic promotion')

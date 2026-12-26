@@ -421,12 +421,27 @@ def start_load(run_dir, name='load'):
 		return None
 
 
-def reusable(run_dir, config, commit):
-	"""A stored run's record, if it completed successfully on this commit."""
+def measured_harness(run_dir):
+	"""The harness digest a stored run recorded, or None."""
+
+	try:
+		with open(os.path.join(run_dir, 'harness')) as infile:
+			return infile.read().strip() or None
+	except OSError:
+		return None
+
+
+def reusable(run_dir, config, commit, harness=None):
+	"""A stored run's record, if it completed successfully on this commit and,
+	when the search has a harness, on its current files (`harness`, from
+	`autoopt.harness_marks`)."""
 
 	# The runner writes the commit marker only after the command exits
 	# successfully. A failed or interrupted run can still leave metrics.
 	if measured_commit(run_dir) != commit:
+		return None
+
+	if harness is not None and measured_harness(run_dir) not in harness:
 		return None
 
 	record = load_metrics(run_dir, config)[0]
@@ -873,6 +888,8 @@ def main(argv=None):
 	if problem:
 		fail(problem)
 
+	harness = autoopt.harness_marks(root)
+
 	meta = autoopt.load_meta(root, os.path.basename(iteration))
 
 	if meta is None:
@@ -909,6 +926,20 @@ def main(argv=None):
 				checkout, os.path.join(HERE, 'autoopt.py'), root,
 				meta['id']))
 
+	# Its frontier, noise band and keep verdict come from A0 and its parent.
+	# An iteration already promoted keeps its verdict, so after a harness
+	# change the root is measured again without its whole ancestry.
+	parent = meta.get('parent')
+	promoted = meta['id'] in autoopt.known_lineage(root, autoopt.load_state(root)[
+		'root'])
+	stale_parent = parent is not None and autoopt.stale_harness_problem(root,
+		(parent,))
+	problem = meta['id'] != 0 and (autoopt.stale_harness_problem(root, (0,))
+		or not promoted and stale_parent)
+
+	if problem:
+		fail(problem)
+
 	meta['commit'] = commit_worktree(checkout, meta)
 	autoopt.write_meta(root, meta['id'], meta)
 
@@ -942,7 +973,7 @@ def main(argv=None):
 	if not args.rerun:
 		while already < full and reusable(os.path.join(iteration, 'runs',
 				'seed-{}'.format(config['seed_base'] + already)), config,
-				meta['commit']) is not None:
+				meta['commit'], harness) is not None:
 			already += 1
 
 	# Only when a run could actually happen. Re-aggregating an iteration
@@ -991,7 +1022,7 @@ def main(argv=None):
 		"""Run or recover a single seed. Returns a record, or None."""
 
 		run_dir = os.path.join(iteration, 'runs', 'seed-{}'.format(seed))
-		record = reusable(run_dir, config, meta['commit'])
+		record = reusable(run_dir, config, meta['commit'], harness)
 
 		if record is not None and not args.rerun:
 			record.update(seed=seed, dir=os.path.relpath(run_dir, iteration),
@@ -1029,6 +1060,10 @@ def main(argv=None):
 
 		with open(os.path.join(run_dir, 'commit'), 'w') as out:
 			out.write(meta['commit'] + '\n')
+
+		if harness is not None:
+			with open(os.path.join(run_dir, 'harness'), 'w') as out:
+				out.write(harness[0] + '\n')
 
 		if idle is not None:
 			with open(os.path.join(run_dir, 'idle'), 'w') as out:
@@ -1175,6 +1210,8 @@ def main(argv=None):
 		whole test suite."""
 		if meta.get('control') or meta.get('parent') is None or not records:
 			return False
+		if stale_parent:
+			return True
 		probe = {'status': 'ok', 'stage': stage, 'noise_band': band,
 			'objective': {'median': statistics.median(
 				[r['objective'] for r in records])}}
@@ -1191,6 +1228,9 @@ def main(argv=None):
 		frontier_value, band, tests)
 	if config.get('workers'):
 		result['workers'] = workers_seen(iteration, records, config['workers'])
+
+	if harness is not None:
+		result['harness'] = harness[0]
 
 	result['frontier_holder'] = (autoopt.label(root, frontier_id)
 		if frontier_id is not None else None)
@@ -1216,9 +1256,14 @@ def main(argv=None):
 	# so promotion and the status tables read it.
 	if (meta.get('parent') is not None and result['status'] == 'ok'
 		and not meta.get('control') and not meta.get('split')):
-		passes, why = autoopt.keep_verdict(config, result,
-			autoopt.load_result(root, meta['parent']))
-		result['keep'] = {'verdict': 'pass' if passes else 'fail', 'why': why}
+		if stale_parent:
+			if earlier.get('keep'):
+				result['keep'] = earlier['keep']
+		else:
+			passes, why = autoopt.keep_verdict(config, result,
+				autoopt.load_result(root, meta['parent']))
+			result['keep'] = {'verdict': 'pass' if passes else 'fail',
+				'why': why}
 
 	autoopt.write_json(os.path.join(iteration, 'result.json'), result)
 	keep_lines = promote_on_keep(root, config, meta, result,
