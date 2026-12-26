@@ -40,6 +40,7 @@ import re
 import sys
 import subprocess
 import argparse
+import functools
 
 QUALIFIERS = (r'binary|linear|interpolation|bisect|bisection|string|substring|'
 	r'regex|regular expression|text|full-text|tree|hash|depth-first|'
@@ -134,6 +135,20 @@ def is_label_cell(cell):
 		r'[.!?]$', cell) and not re.fullmatch(r'[-: ]+', cell)
 
 
+@functools.lru_cache(maxsize=None)
+def any_case(pattern):
+	"""`pattern` compiled to ignore case, once."""
+
+	return re.compile(pattern, re.I)
+
+
+@functools.lru_cache(maxsize=None)
+def exact_case(pattern):
+	"""`pattern` compiled as written, once."""
+
+	return re.compile(pattern)
+
+
 def scan(line, number, words, labels, hits, fenced=False):
 	"""Add the hits of one line to `hits`: `words` are read in what is left
 	after the names in code spans and the URLs are blanked."""
@@ -142,14 +157,14 @@ def scan(line, number, words, labels, hits, fenced=False):
 	named = plain if fenced else code_masks(plain, False)
 
 	for rule, pattern, hint in words:
-		for match in re.finditer(pattern, named, re.I):
+		for match in any_case(pattern).finditer(named):
 			if match.re.groups and match.group(1):
 				continue
 
 			hits.append(Hit(number, rule, match.group(0), hint, line))
 
 	for rule, pattern, hint in PATHS:
-		for match in re.finditer(pattern, plain):
+		for match in exact_case(pattern).finditer(plain):
 			hits.append(Hit(number, rule, match.group(0), hint, line))
 
 	if labels:
