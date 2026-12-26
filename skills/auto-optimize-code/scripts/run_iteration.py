@@ -456,6 +456,19 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 	return record
 
 
+def reusable_paired(record, parent_commit, commit, command, fingerprint):
+	"""Whether a stored paired confirmation still answers for these two
+	commits. One that was never made (over its cap, hung, failed) does not:
+	what stopped it may have been put right since."""
+
+	return (isinstance(record, dict)
+		and record.get('parent_commit') == parent_commit
+		and record.get('commit') == commit
+		and record.get('command') == command
+		and record.get('env_fingerprint') == fingerprint
+		and record.get('verdict') not in (None,) + autoopt.PAIRED_NOT_MADE)
+
+
 def env_fingerprint(config):
 	"""Stable SHA-256 prefix capturing the execution environment so cached
 	seed runs are invalidated when the command, build_env, GPU mode, Python
@@ -1024,12 +1037,9 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 				'unavailable ({})'.format('already on the root\'s path'
 					if already_promoted else 'not promoted', why_unavail)]
 
-		cached = keep.get('paired') or {}
-		if (not rerun and cached.get('parent_commit') == parent_commit
-				and cached.get('commit') == own_commit
-				and cached.get('command') == time_cmd
-				and cached.get('env_fingerprint') == fp
-				and 'verdict' in cached):
+		cached = keep.get('paired')
+		if not rerun and reusable_paired(cached, parent_commit, own_commit,
+				time_cmd, fp):
 			paired_rec = cached
 		else:
 			if keep['verdict'] != 'pending-confirm':
@@ -1708,12 +1718,8 @@ def _run_main_body(argv, stack):
 		cached_paired = prior_keep.get('paired') if same_measurement else None
 		fp = env_fingerprint(config)
 		time_cmd = (config.get('checks') or {}).get('time')
-		paired_valid = (isinstance(cached_paired, dict)
-			and cached_paired.get('parent_commit') == parent_commit
-			and cached_paired.get('commit') == meta['commit']
-			and cached_paired.get('command') == time_cmd
-			and cached_paired.get('env_fingerprint') == fp
-			and 'verdict' in cached_paired)
+		paired_valid = reusable_paired(cached_paired, parent_commit,
+			meta['commit'], time_cmd, fp)
 		confirmed_pass = needs_confirm and paired_valid and cached_paired.get('verdict') == 'B better'
 		result['keep'] = {
 			'verdict': 'pass' if confirmed_pass

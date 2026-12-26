@@ -231,6 +231,18 @@ def main():
 			autoopt.best_id(root, cfg_paired), 2)
 		suite.equal('paired cache reused on same env and invalidated on build_env change',
 			mocked_paired.call_count, 2)
+
+		# A comparison that was never made is no verdict to reuse.
+		for verdict in ('over cap', 'timed out', 'deadline', 'error'):
+			with mock.patch.object(autoopt, 'run_paired', return_value={
+					'verdict': verdict, 'summary': 'not made'}) as again:
+				for _ in range(2):
+					pending = autoopt.load_result(root, 1)
+					pending['keep'] = dict(pending['keep'],
+						verdict='pending-confirm', screen_verdict='pass')
+					run_iteration.promote_on_keep(root, cfg_paired, meta1, pending)
+			suite.equal('a paired confirmation that ended `{}` is made again'
+				.format(verdict), again.call_count, 2)
 		suite.check('paired confirmation exports under check/confirm, not confirm_paired',
 			os.path.isdir(os.path.join(autoopt.iteration_dir(root, 1), 'check', 'confirm'))
 			and not os.path.exists(os.path.join(autoopt.iteration_dir(root, 1), 'confirm_paired')))

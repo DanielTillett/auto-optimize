@@ -4370,6 +4370,10 @@ def _run_child_forward_termination(command):
 		raise
 
 
+# The verdicts of a paired timing that was not made, so settled nothing.
+PAIRED_NOT_MADE = ('error', 'over cap', 'timed out', 'deadline')
+
+
 def run_paired(config, a, b, log, threads=None, fixed_pairs=None):
 	"""paired.py on the task's timing probe; at `threads`, every common
 	thread-pool variable is set to it. A comparison that `after.
@@ -4662,8 +4666,8 @@ def run_final(root, config, winner):
 		'paired': run_paired(config, a, b, os.path.join(folder, 'paired.log'))}
 
 	# Not after a main comparison that was not made: it would cost as much.
-	if checks.get('threads') and record['paired']['verdict'] not in ('error',
-			'over cap', 'timed out', 'deadline'):
+	if checks.get('threads') and record['paired']['verdict'] not in \
+			PAIRED_NOT_MADE:
 		record['threads'] = run_paired(config, a, b, os.path.join(folder,
 			'threads.log'), threads=checks['threads'])
 
@@ -4687,8 +4691,7 @@ def run_final(root, config, winner):
 			'the summary and {}); find why before running this again'.format(
 			os.path.join(folder, 'paired.log')))
 
-	return 0 if record['paired']['verdict'] not in ('error', 'over cap',
-		'timed out', 'deadline') else 1
+	return 1 if record['paired']['verdict'] in PAIRED_NOT_MADE else 0
 
 
 ###
