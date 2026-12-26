@@ -6818,6 +6818,21 @@ def resume_lines(root, config, state):
 		verdicts.append('  {} ({}): {}'.format(name, meta.get('title') or '',
 			verdict))
 
+	for identifier in sorted(pending_briefs(root)):
+		brief = os.path.join(root, 'briefs', str(identifier))
+		try:
+			title = read_json(brief + '.json').get('title') or ''
+		except OSError:
+			# `brief` writes the .json last, and `new --brief` needs it.
+			verdicts.append('  {}: its brief was cut off before {}.json was '
+				'written: withdraw it by deleting {}.md'.format(label(root,
+					identifier), identifier, brief))
+			continue
+		verdicts.append('  {} ({}): briefed, not started: unless its subagent '
+			'is still alive, spawn a new one with the prompt `autoopt.py brief '
+			'<work> --prompt {}` prints'.format(label(root, identifier), title,
+				identifier))
+
 	lines += ['', '## Unfinished iterations', '']
 	lines += verdicts or ['  none']
 

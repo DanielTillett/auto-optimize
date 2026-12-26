@@ -98,6 +98,10 @@ runs again (`check --id`) against newly cached A0 outputs.
   `timeout_seconds` takes effect (#44).
 - A compare that writes under `checks/` is refused with the reason. Each write
   made every stored compare out of date (#44).
+- `status --resume` lists an iteration that was briefed but never started, with
+  the command that prints its prompt. A session that stopped between the two
+  left a brief that held the only slot, and the next session was not told of
+  it (#14). Thanks @wfondrie!
 
 ### Proofs and setup
 
