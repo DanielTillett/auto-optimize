@@ -555,11 +555,16 @@ def branch(args):
 	if subprocess.run(['git', 'check-ref-format', 'refs/heads/' + name],
 			capture_output=True).returncode != 0:
 		fail('{!r} is not a valid branch name: pass --name'.format(name))
-	# Git keeps no branch `a` beside a branch `a/b`.
+	# Git keeps no branch `a` beside a branch `a/b`, nor `A` where the file
+	# system ignores case.
+	folds = subprocess.run(['git', '-C', path, 'config', '--type=bool',
+		'core.ignorecase'], capture_output=True, text=True).stdout.strip() == 'true'
+	fold = str.casefold if folds else str
+	ours = fold(name) + '/'
 	for other in autoopt.git('-C', path, 'for-each-ref',
 			'--format=%(refname:lstrip=2)', 'refs/heads').splitlines():
-		if (other + '/').startswith(name + '/') != (name + '/').startswith(
-				other + '/'):
+		theirs = fold(other) + '/'
+		if theirs.startswith(ours) != ours.startswith(theirs):
 			fail('{} has a branch {}, so it cannot have {}: pass --name'.format(
 				path, other, name))
 

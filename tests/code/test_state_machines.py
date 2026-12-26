@@ -848,6 +848,39 @@ this.__r9 = { state, draw, wireDragBar, startAutoopt: window.startAutoopt };
 			run_iteration.main([iter1, '--no-promote'])
 			self.assertEqual(ran.call_count, 2)
 
+	def test_fix2d_rerun_cancelled_around_the_new_measurement_id(self):
+		self.make_plain_search()
+		iter1 = str(self.root / 'iterations' / '1')
+		real_replace = os.replace
+
+		def measure(command, iteration, seed, run_dir, *rest):
+			os.makedirs(run_dir, exist_ok=True)
+			(Path(run_dir) / 'metrics.json').write_text('{"objective": 20.0}')
+			return 0, 0.1
+
+		for after in (True, False):
+			# One seed measured at 5, and none after it.
+			call_script('run_iteration.py', iter1, '--runs', '1', '--rerun',
+				'--no-promote')
+
+			def cancel(source, target, after=after):
+				ours = os.path.basename(target) == '.measurement_id'
+				if after or not ours:
+					real_replace(source, target)
+				if ours:
+					raise KeyboardInterrupt('cancelled at the new id')
+
+			with patch.object(os, 'replace', side_effect=cancel), \
+					self.assertRaises(KeyboardInterrupt):
+				run_iteration.main([iter1, '--rerun', '--no-promote'])
+
+			before = autoopt.load_result(str(self.root), 1)['measurement_id']
+			with patch.object(run_iteration, 'execute', side_effect=measure):
+				run_iteration.main([iter1, '--no-promote'])
+			result = autoopt.load_result(str(self.root), 1)
+			self.assertEqual(result['objective']['values'], [20.0, 20.0])
+			self.assertNotEqual(result['measurement_id'], before)
+
 	def test_fix2e_leased_child_acknowledges_before_a_busy_lock(self):
 		self.make_plain_search()
 		iteration = self.root / 'iterations' / '1'
@@ -1339,9 +1372,13 @@ this.__r9 = { state, draw, wireDragBar, startAutoopt: window.startAutoopt };
 		# A missing repository or an unusable name changed nothing, so neither
 		# holds the search closed.
 		autoopt.git('-C', str(repo), 'branch', 'team/topic')
-		for words in (('--repo', str(self.base / 'moved'), '--name', 'faster'),
-				('--name', 'bad..name'), ('--name', 'main/faster'),
-				('--name', 'team')):
+		names = ['bad..name', 'main/faster', 'team']
+		# `git init` records whether the file system ignores case.
+		if autoopt.git('-C', str(repo), 'config', '--default', 'false',
+				'--type=bool', 'core.ignorecase').strip() == 'true':
+			names += ['Main/faster', 'TEAM']
+		for words in [('--repo', str(self.base / 'moved'), '--name', 'faster')] \
+				+ [('--name', name) for name in names]:
 			call_script('ship.py', 'branch', str(self.work), *words, '--yes', ok=False)
 			self.assertEqual(list(autoopt.reopen_holds(str(self.root))), [])
 

@@ -1247,12 +1247,10 @@ def _run_main_body(argv, stack):
 	clearing_path = os.path.join(iteration, 'runs', '.clearing')
 
 	def clear_markers():
-		"""Make every earlier seed unusable. `.clearing` stays until the last
-		marker is gone, so a retry finishes an interrupted clearing before it
-		reuses a seed."""
+		"""Make every earlier seed unusable. `.clearing` exists from before a
+		rerun changes anything until the last marker is gone, so a retry
+		finishes an interrupted clearing before it reuses a seed."""
 
-		os.makedirs(os.path.dirname(clearing_path), exist_ok=True)
-		open(clearing_path, 'w').close()
 		for marker in glob.glob(os.path.join(glob.escape(iteration), 'runs',
 				'seed-*', 'commit')):
 			os.unlink(marker)
@@ -1343,6 +1341,8 @@ def _run_main_body(argv, stack):
 		os.replace(tmp, gen_path)
 
 	if args.rerun:
+		os.makedirs(os.path.dirname(clearing_path), exist_ok=True)
+		open(clearing_path, 'w').close()
 		current_mid = uuid.uuid4().hex
 		write_measurement_id(current_mid)
 		# A retry after an interruption must not mix earlier seeds with the
