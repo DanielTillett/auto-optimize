@@ -343,6 +343,9 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 				record.get('scope', 'full')))
 			return record
 
+	# With every run saved, this can be the first code to run. Everything
+	# before it was read from disk, so starting again under the lease is safe.
+	autoopt.hold_lease(config)
 	selected, reason = ((None, 'the full suite was asked for') if full
 		else select_tests(config, checkout, parent_commit, commit))
 	scope = 'full' if selected is None else 'subset'

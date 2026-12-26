@@ -246,6 +246,69 @@ def main():
 				got = run(2)
 				suite.check(name, got[:3] == (0, leased, 2) and 'cold' in got[3],
 					got)
+
+			# The runs are saved, and code runs for another reason. Each
+			# command writes down the devices it saw.
+			seen = os.path.join(base, 'seen')
+			record = 'echo "{{}}[$CUDA_VISIBLE_DEVICES]" >> {}'.format(seen)
+
+			def devices(*command):
+				"""The exit code and what ran, on which devices."""
+
+				open(seen, 'w').close()
+				done = subprocess.run([sys.executable] + list(command),
+					capture_output=True, text=True, timeout=300)
+				with open(seen) as infile:
+					return done.returncode, sorted(set(infile.read().split())), \
+						done.stdout + done.stderr
+
+			def configure(**changes):
+				with open(path) as infile:
+					config = json.load(infile)
+				config.update(changes)
+				with open(path, 'w') as out:
+					json.dump(config, out)
+
+			def compare(word):
+				return {'compare': record.format(word) + '; touch '
+					'{reference}/saved'}
+
+			runner = (os.path.join(SCRIPTS, 'run_iteration.py'), zero)
+			check = (os.path.join(SCRIPTS, 'autoopt.py'), 'check', work)
+			configure(checks=compare('one'))
+			got = devices(*runner)
+			suite.check('the runner caches A0\'s compare outputs under a lease',
+				got[:2] == (0, ['one[7]']), got)
+			configure(checks=compare('two'))
+			got = devices(*check, '--reference')
+			suite.check('so does check --reference', got[:2] == (0,
+				['two[7]']), got)
+			got = devices(*check, '--reference')
+			suite.check('which leases nothing when they are cached',
+				got[:2] == (0, []) and 'no GPU lease held' not in got[2], got)
+			got = devices(*runner)
+			suite.check('a compare on saved runs is leased', got[:2] == (0,
+				['two[7]']), got)
+			configure(tests={'command': record.format('tests'),
+				'timeout_seconds': 60})
+			got = devices(*runner, '--full-tests')
+			suite.check('so are the unit tests', got[:2] == (0, ['tests[7]']),
+				got)
+			got = devices(*runner, '--full-tests')
+			suite.check('and both are read again without a lease', got[:2] == (0,
+				[]) and 'no GPU lease held' not in got[2], got)
+
+			for flag, value in (('--floor', 'nan'), ('--after',
+					'{"pair_cap_hours": NaN}'), ('--after',
+					'{"budget_hours": 1e999}')):
+				done = subprocess.run([sys.executable, os.path.join(SCRIPTS,
+					'autoopt.py'), 'init', os.path.join(base, 'refused'),
+					'--task', 't', '--command', 'true {seed} {out}',
+					'--objective', 'score', '--direction', 'min', '--no-gpu',
+					flag, value], capture_output=True, text=True)
+				suite.check('init {} {} is refused'.format(flag, value),
+					done.returncode != 0 and 'finite' in done.stderr,
+					done.stderr[-300:])
 		finally:
 			if kept is not None:
 				os.environ['CUDA_VISIBLE_DEVICES'] = kept

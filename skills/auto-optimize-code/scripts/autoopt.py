@@ -101,6 +101,18 @@ def finite_number(value):
 		return False
 
 
+def finite_float(text):
+	"""An argparse type: a float that is neither NaN nor Infinity."""
+
+	value = float(text)
+
+	if not math.isfinite(value):
+		raise argparse.ArgumentTypeError('{!r} is not a finite number'.format(
+			text))
+
+	return value
+
+
 def cache_dir(iteration, commit):
 	"""`{cache}`: one compiler cache per iteration per commit.
 
@@ -241,6 +253,10 @@ def after_from(text):
 		given = json.loads(text) if text else {}
 	except ValueError as error:
 		fail('--after is not valid JSON ({})'.format(error))
+
+	for key, value in given.items():
+		if isinstance(value, float) and not math.isfinite(value):
+			fail('--after "{}" is {}; a finite number or null'.format(key, value))
 
 	return check_after(dict(AFTER_DEFAULTS, **given))
 
@@ -3971,6 +3987,20 @@ def run_compare(config, src, reference, log, cwd, write=False):
 		'summary': (tail[-1] if tail else '')[:240], 'log': log}
 
 
+def stored_reference(root, config, fingerprint):
+	"""The manifest of A0's cached compare outputs, when they are there and
+	were made from `fingerprint`, else None."""
+
+	path = os.path.join(reference_dir(root), 'manifest.json')
+	manifest = read_json(path) if os.path.exists(path) else None
+
+	if (manifest and manifest.get('fingerprint') == fingerprint
+			and os.path.isdir(os.path.join(reference_dir(root), 'outputs'))):
+		return manifest
+
+	return None
+
+
 def ensure_reference(root, config):
 	"""The outputs every compare reads, cached from A0's commit when they are
 	missing or what they depend on changed (checks_fingerprint). Returns the
@@ -3980,27 +4010,39 @@ def ensure_reference(root, config):
 	original, never from an iteration's own output. The new outputs are
 	written beside the old, checked by comparing A0 against them, then
 	swapped in; the old ones are kept. A flock serializes runners that start
-	together after a change.
+	together after a change. The GPU lease is taken before the flock, since
+	`hold_lease` runs this script again.
 	"""
 
 	folder = reference_dir(root)
 	os.makedirs(folder, exist_ok=True)
 	manifest_path = os.path.join(folder, 'manifest.json')
 	outputs = os.path.join(folder, 'outputs')
+	commit = compare_base_commit(root)
+
+	if not commit:
+		fail('A0 has no commit, so there is nothing to cache the compare '
+			'from: run the baseline first')
+
+	manifest = stored_reference(root, config, checks_fingerprint(root, config,
+		commit))
+
+	if manifest:
+		return manifest
+
+	hold_lease(config)
+
 	with open(os.path.join(folder, '.lock'), 'w') as handle:
 		fcntl.flock(handle, fcntl.LOCK_EX)
-		commit = compare_base_commit(root)
-		if not commit:
-			fail('A0 has no commit, so there is nothing to cache the compare '
-				'from: run the baseline first')
+		# Another runner may have cached them while this one waited.
 		fingerprint = checks_fingerprint(root, config, commit)
-		manifest = read_json(manifest_path) if os.path.exists(
-			manifest_path) else None
+		manifest = stored_reference(root, config, fingerprint)
 
-		if (manifest and manifest.get('fingerprint') == fingerprint
-				and os.path.isdir(outputs)):
+		if manifest:
 			return manifest
 
+		manifest = read_json(manifest_path) if os.path.exists(
+			manifest_path) else None
 		stamp = '{}-{}'.format(time.strftime('%Y%m%d-%H%M%S'), os.getpid())
 		fresh = os.path.join(folder, 'outputs.new-' + stamp)
 		os.makedirs(fresh)
@@ -4060,6 +4102,7 @@ def check_compare(root, config, identifier, commit, fresh=False):
 			'reference') == manifest['fingerprint'] and 'compare' in earlier):
 		return earlier
 
+	hold_lease(config)
 	folder = os.path.join(directory, 'check')
 	tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
 	compare = run_compare(config, tree, os.path.join(reference_dir(root),
@@ -11969,7 +12012,7 @@ def build_parser():
 		help='seconds before one run is killed; 0 disables')
 	one.add_argument('--no-gpu', action='store_true',
 		help='the benchmark does not need a GPU, so runs need no lease')
-	one.add_argument('--floor', type=float, help='a minimized objective: '
+	one.add_argument('--floor', type=finite_float, help='a minimized objective: '
 		'the smallest value still worth measuring, in its unit (the user\'s '
 		'answer). The search hands back when the root reaches it, and the '
 		'price table says how many times A0 is above it')
