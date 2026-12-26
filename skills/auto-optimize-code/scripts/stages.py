@@ -509,6 +509,15 @@ def search_action(work, root, state, config, after, rows):
 		return 'agent', ('python3 {} loop {}; spawn the orchestrator from '
 			'its prompt'.format(ao, work))
 
+	validated = autoopt.last_validation(root, state.get('root'))
+
+	if validated and not validated.get('ok') and word != 'floor':
+		return 'stop', ('the search reached `{}`, and the winner failed its '
+			'validation. {}. Show the user the record and ask whether to end '
+			'on it (python3 {} end {} --reason {} --background) or go on'
+			.format(word, autoopt.validation_line(root, validated), ao, work,
+			word))
+
 	if after['stop'] == 'auto' and word != 'floor':
 		return 'run', 'python3 {} end {} --reason {} --background'.format(
 			ao, work, word)

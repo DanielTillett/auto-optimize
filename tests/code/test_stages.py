@@ -105,6 +105,24 @@ def handoffs(suite):
 		kind == 'run' and ' end ' in text and '--reason budget' in text
 		and '--background' in text, text)
 
+	def validated(number, iteration, ok):
+		put(autoopt.validation_path(root, number), {'round': number,
+			'iteration': iteration, 'seconds': 1.0, 'ok': ok, 'measures':
+			{'mismatches': 0 if ok else 7}})
+
+	auto = {'budget_hours': 0.001, 'stop': 'auto'}
+	kept = dict(done, root=2)
+	validated(1, 1, False)
+	validated(2, 2, True)
+	suite.equal('a failed validation of an earlier root does not hold it',
+		step(kept, auto)[1], 'run')
+	validated(3, 2, False)
+	name, kind, text = step(kept, auto)
+	suite.check('the winner\'s failed validation asks, even under auto',
+		kind == 'stop' and 'round 3' in text and 'mismatches 7' in text
+		and ' end ' in text, text)
+	shutil.rmtree(os.path.join(root, 'validations'))
+
 	put(os.path.join(root, 'end.log'), 'working\n')
 	suite.check('an end still running is waited on, not started again',
 		stages.next_action(work, stages.collect(work))[1] == 'agent'

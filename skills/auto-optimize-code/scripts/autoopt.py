@@ -4709,6 +4709,11 @@ def ended_markdown(root, config, ended):
 		lines.append('- No paired timing: the search has no timing probe '
 			'(`checks.time`), so the medians are the result.')
 
+	validated = last_validation(root, winner['id'])
+
+	if validated:
+		lines.append('- {}.'.format(validation_line(root, validated)))
+
 	lines += ['- Every number here was measured inside the search, on its own '
 		'input and machine.', '', '## Winning iterations, by category', '']
 	by_category = {}
@@ -7136,6 +7141,34 @@ def load_validation(root, round_number):
 		return None
 
 	return read_json(path)
+
+
+def last_validation(root, identifier):
+	"""The newest round's validation record of one iteration, or None."""
+
+	folder = os.path.join(root, 'validations')
+	rounds = sorted(int(name[len('round-'):-len('.json')]) for name in
+		(os.listdir(folder) if os.path.isdir(folder) else [])
+		if re.fullmatch(r'round-\d+\.json', name))
+
+	for number in reversed(rounds):
+		record = load_validation(root, number)
+
+		if record.get('iteration') == identifier:
+			return record
+
+	return None
+
+
+def validation_line(root, record):
+	"""One validation record on one line, for `ended.md` and `stages.py`."""
+
+	measures = ', '.join('{} {}'.format(name, fmt(value)) for name, value in
+		(record.get('measures') or {}).items())
+
+	return 'External validation of {}, round {}: {}{}'.format(label(root,
+		record['iteration']), record['round'], 'ok' if record.get('ok') else
+		'NEEDS ATTENTION', ' ({})'.format(measures) if measures else '')
 
 
 def validate(args):
