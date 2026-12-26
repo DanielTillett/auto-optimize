@@ -33,6 +33,9 @@ runs again (`check --id`) against newly cached A0 outputs.
   and the budget) and shows every other setting as one list to accept or edit.
 - More refusals name the section to read or the fix, and
   `references/symptoms.md` no longer lists those.
+- The runner's `keep: … not promoted` line gives the whole reason `promote`
+  refused, on one line. It gave the last line of it, which for a failed
+  preflight was one item of the list.
 - `references/step2-baseline.md` is split: the task's checks are in
   `references/step2-checks.md`, and concurrency, busy machines and GPU leases in
   `references/machine.md`.

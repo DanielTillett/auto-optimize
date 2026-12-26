@@ -783,8 +783,11 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 		text=True)
 
 	if done.returncode != 0:
-		message = (done.stderr or done.stdout).strip().splitlines()[-1:]
-		message = message[0] if message else 'exit {}'.format(done.returncode)
+		# The reason on one line, without the section `fail(see=)` adds.
+		message = ' '.join(line.strip() for line in (done.stderr
+			or done.stdout).splitlines() if line.strip()
+			and not line.startswith('read references/')) or 'exit {}'.format(
+			done.returncode)
 		keep['promoted'] = False
 		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 			meta['id']), 'result.json'), result)

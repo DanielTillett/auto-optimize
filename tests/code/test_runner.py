@@ -817,6 +817,10 @@ def auto_promotion(suite, base):
 	suite.check('two winners at once: one becomes the root, the other is '
 		'refused', head in (4, 5) and pair[head]['promoted']
 		and pair[loser]['promoted'] is False, pair)
+	out = call([RUNNER, autoopt.iteration_dir(search, loser)])
+	suite.check('and its keep: line gives the reason, not the section to read',
+		'not promoted: iteration A{} does not descend from the root'.format(
+			loser) in out and 'read references/' not in out, out[-600:])
 
 	out = call([AUTOOPT, 'status', search, '--brief'])
 	suite.check('status prints how idle the machine is, from /proc/stat',
