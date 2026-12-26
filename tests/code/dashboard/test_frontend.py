@@ -1508,7 +1508,7 @@ deleted file mode 100644
 		scanner.diffs(snapshot['iterations'], budget=0), {})
 	one = next(iter(got.values()))[0]
 	check('the payload names its iteration and its parent', set(one)
-		== {'id', 'parent', 'files'} and one['files'], one.keys())
+		== {'id', 'parent', 'base', 'commit', 'files'} and one['files'], one.keys())
 
 
 def check_dead_code(root=None, work=None):
@@ -2418,7 +2418,7 @@ def run(base, snapshot, resources, exported, args):
 			autooptDashboard.renderMain();
 			const type = document.getElementById('main-chart').data
 				.find((t) => t.type !== 'scatter' || t.mode === 'markers').type;
-			const mid = Array.from({length: 1200}, (_, i) => Object.assign(
+			const mid = Array.from({length: 2000}, (_, i) => Object.assign(
 				{}, done[i % done.length], {id: 1000 + i, on_frontier: false}));
 			s.iterations = mid;
 			autooptDashboard.renderMain();

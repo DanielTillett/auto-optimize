@@ -246,8 +246,9 @@ def main(argv=None):
 		'"JupyterLab Dark" (default: Lab\'s light theme)')
 	args = parser.parse_args(argv)
 
-	# A fresh mkdtemp, left for the system to clean.
-	root = tempfile.mkdtemp(prefix='autoopt-jupyter-')
+	# A fresh mkdtemp, left for the system to clean. Its real path: macOS's is
+	# under a symlink, and Jupyter does not serve the payload through one.
+	root = os.path.realpath(tempfile.mkdtemp(prefix='autoopt-jupyter-'))
 	payload = os.path.join(root, 'monitor-payload')
 	search = (autoopt_monitor.check_run(args.run) if args.run
 		else make_fixture.build(os.path.join(root, 'fixture')))
