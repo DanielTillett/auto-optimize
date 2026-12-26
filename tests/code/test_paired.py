@@ -131,10 +131,12 @@ def main():
 	suite.equal('speedup (max) > 1 when B is better',
 		(code_max, rec_max['speedup']), (0, 2.0))
 
-	# Hard deadline stops cleanly after >= 1 pair with inconclusive verdict.
+	# Hard deadline stops cleanly after >= 1 pair with inconclusive verdict:
+	# time for the warm-up and a pair on a slow machine, and too little for the
+	# 8 pairs' 8 s of sleep on any.
 	slow_probe = (
 		'import sys, time\n'
-		'time.sleep(0.08)\n'
+		'time.sleep(0.5)\n'
 		'print(1.0)\n'
 	)
 	with tempfile.TemporaryDirectory(prefix='paired-deadline-') as folder:
@@ -146,7 +148,7 @@ def main():
 			'--a', folder, '--b', folder,
 			'--cmd', '{} {}'.format(sys.executable, probe),
 			'--min-pairs', '8', '--max-pairs', '24',
-			'--deadline-hours', str(0.55 / 3600.0),
+			'--deadline-hours', str(6 / 3600.0),
 			'--json',
 		], capture_output=True, text=True)
 		suite.equal('deadline run exits 0 with partial pairs', done.returncode, 0)
