@@ -221,6 +221,15 @@ def main():
 		suite.check('and carries the winner\'s failed validation, which did '
 			'not stop the end', '- External validation of A2, round 2: NEEDS '
 			'ATTENTION (mismatches 7).' in summary, summary)
+		config = autoopt.read_json(os.path.join(search, 'config.json'))
+		autoopt.write_json(os.path.join(search, 'config.json'), dict(config,
+			external_validation={'command': 'true {iteration} {out}',
+			'measures': ['mismatches'], 'approved': True}))
+		tr.call([AUTOOPT, 'validate', search, '--round', '3', '--id', '2'])
+		suite.check('a validation after the end is in ended.md too',
+			'- External validation of A2, round 3: ok.' in read(os.path.join(
+			search, 'ended.md')), read(os.path.join(search, 'ended.md')))
+		autoopt.write_json(os.path.join(search, 'config.json'), config)
 		suite.check('ended.md grades the gain, the gates and the categories',
 			'from {} in A0 to {} in A2'.format(autoopt.fmt(results[0][
 			'objective']['median']), autoopt.fmt(results[2]['objective'][

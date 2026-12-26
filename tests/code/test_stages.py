@@ -112,6 +112,9 @@ def handoffs(suite):
 
 	auto = {'budget_hours': 0.001, 'stop': 'auto'}
 	kept = dict(done, root=2)
+	for one, parent in ((1, 0), (2, 1), (4, 2)):
+		put(os.path.join(root, 'iterations', str(one), 'meta.json'), {'id': one,
+			'parent': parent})
 	validated(1, 1, False)
 	validated(2, 2, True)
 	suite.equal('a failed validation of an earlier root does not hold it',
@@ -121,7 +124,11 @@ def handoffs(suite):
 	suite.check('the winner\'s failed validation asks, even under auto',
 		kind == 'stop' and 'round 3' in text and 'mismatches 7' in text
 		and ' end ' in text, text)
+	name, kind, text = step(dict(done, root=4), auto)
+	suite.check('so does its parent\'s, when the winner has none', kind ==
+		'stop' and 'of A2, round 3' in text, text)
 	shutil.rmtree(os.path.join(root, 'validations'))
+	shutil.rmtree(os.path.join(root, 'iterations'))
 
 	put(os.path.join(root, 'end.log'), 'working\n')
 	suite.check('an end still running is waited on, not started again',

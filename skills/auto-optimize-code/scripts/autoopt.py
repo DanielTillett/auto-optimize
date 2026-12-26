@@ -7144,20 +7144,24 @@ def load_validation(root, round_number):
 
 
 def last_validation(root, identifier):
-	"""The newest round's validation record of one iteration, or None."""
+	"""The newest round's validation record of an iteration, or of its
+	nearest ancestor that has one, whose changes it carries; else None."""
 
 	folder = os.path.join(root, 'validations')
 	rounds = sorted(int(name[len('round-'):-len('.json')]) for name in
 		(os.listdir(folder) if os.path.isdir(folder) else [])
 		if re.fullmatch(r'round-\d+\.json', name))
 
-	for number in reversed(rounds):
+	newest = {}
+
+	for number in rounds:
 		record = load_validation(root, number)
+		newest[record.get('iteration')] = record
 
-		if record.get('iteration') == identifier:
-			return record
+	line = known_lineage(root, identifier) if newest else []
 
-	return None
+	return next((newest[one] for one in reversed(line) if one in newest),
+		None)
 
 
 def validation_line(root, record):
@@ -7281,6 +7285,10 @@ def validate(args):
 
 	write_json(os.path.join(out, 'record.json') if args.out
 		else validation_path(root, round_number), record)
+	ended = load_ended(root)
+
+	if ended and not args.out:
+		write_ended(root, config, ended)
 
 	print()
 	print(validation_block(config, record))

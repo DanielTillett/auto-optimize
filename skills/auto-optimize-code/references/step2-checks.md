@@ -23,7 +23,8 @@ input can hold them:
 
 - **Floating-point values:** NaN, inf and `-0.0`; values shifted by a large
   constant; one value far larger than the rest; an input longer than the
-  benchmark's. A prefix sum spreads one NaN to every later position.
+  benchmark's. A prefix sum spreads one NaN to every later position. Count a
+  NaN in only one of the two outputs as a difference: `nanmax` hides it.
 - **Text formats:** `\r\n` line endings, no newline at the end, blank lines, and
   a separator inside a field, such as `>` inside a FASTA header.
 
