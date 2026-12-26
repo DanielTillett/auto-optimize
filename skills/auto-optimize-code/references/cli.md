@@ -12,7 +12,7 @@ command*). What the commands read and write on disk is in
 
 ```bash
 python3 $AO/autoopt.py init <work> --task … --command … --objective … --direction max|min [--unit U] [--gates JSON] [--observers a,b]
-                              [--runs 5] [--staged [--confirm-runs 10]] [--seed-base N] [--gpus-per-agent 1] [--timeout S]
+                              [--runs 5] [--seed-base N] [--gpus-per-agent 1] [--timeout S]
                               [--no-gpu | --gpu-command '<allocator> --'] [--floor V] [--workers N] [--build-env VAR=VALUE …]
                               [--subagent-model opus|sonnet|haiku|fable] [--promote auto|orchestrator] [--after JSON]
                               [--validation-command CMD --validation-measures a,b --validation-note TEXT]
@@ -143,7 +143,6 @@ python3 $AO/run_iteration.py $WORK/autooptimize/iterations/3
 | Flag | Meaning |
 |---|---|
 | `--runs N` | run N seeds instead of `runs_per_iteration`; below it, the iteration is `partial` |
-| `--confirm-runs N`, `--stage {screen,confirm,all}` | a search made with `init --staged` only: override `confirm_runs`; stop after the screening runs, go straight to `confirm_runs`, or screen then confirm (the default) |
 | `--rerun` | re-run seeds already measured on the current commit |
 | `--no-promote` | never promote, whatever `promote` says, and run no external validation: a re-measurement of a settled iteration |
 | `--full-tests` | run the whole unit-test suite instead of the subset; reuses finished runs, so on a settled iteration it runs only the suite |

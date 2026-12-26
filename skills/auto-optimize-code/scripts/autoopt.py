@@ -942,8 +942,15 @@ def check_config(config):
 	config.setdefault('gates', [])
 	config.setdefault('observers', [])
 	config.setdefault('runs_per_iteration', 3)
-	config.setdefault('confirm_runs', 10)
-	config.setdefault('staged', True)
+
+	# A search that screened at `runs_per_iteration` and confirmed to
+	# `confirm_runs` measured its baseline at the deeper count, so every
+	# iteration runs that.
+	deeper = config.pop('confirm_runs', None)
+	if config.pop('staged', deeper is not None) and deeper:
+		config['runs_per_iteration'] = max(deeper,
+			config['runs_per_iteration'])
+
 	config.setdefault('seed_base', 0)
 	config.setdefault('gpus_per_agent', 1)
 	config.setdefault('timeout_seconds', 0)
@@ -977,11 +984,6 @@ def check_config(config):
 		check_placeholders('config.json "tests" command', tests['command'],
 			'tests')
 		tests.setdefault('timeout_seconds', 0)
-
-	if config['staged'] and config['confirm_runs'] < config['runs_per_iteration']:
-		fail('"confirm_runs" ({}) is below "runs_per_iteration" ({}); the '
-			'confirmation stage has to be the deeper one'.format(
-				config['confirm_runs'], config['runs_per_iteration']))
 
 	return config
 
@@ -1745,10 +1747,6 @@ def init(args):
 		fail('{} already exists; pass --force to rewrite its config'.format(
 			os.path.join(root, 'config.json')))
 
-	if args.confirm_runs is not None and not args.staged:
-		fail('--confirm-runs is the confirmation depth of a --staged search; '
-			'without --staged every iteration runs --runs')
-
 	try:
 		gates = json.loads(args.gates) if args.gates else []
 	except ValueError as error:
@@ -1766,11 +1764,6 @@ def init(args):
 		'observers': ([{'name': name} for name in args.observers.split(',')]
 			if args.observers else []),
 		'runs_per_iteration': args.runs,
-		# One count of runs per iteration; a staged search (--staged) screens
-		# at --runs and confirms to --confirm-runs.
-		'confirm_runs': (args.confirm_runs or 10) if args.staged
-			else args.runs,
-		'staged': bool(args.staged),
 		'seed_base': args.seed_base,
 		'gpus_per_agent': args.gpus_per_agent,
 		'timeout_seconds': args.timeout,
@@ -1986,7 +1979,7 @@ unanswered. Mark an answer the user did not give yourself as
   adopted)
 - Observers: {observers}
 - Thread counts timed, tracking inputs: TODO (or "none")
-- Plan: {runs} runs per iteration{confirm}; one iteration at a time on
+- Plan: {runs} runs per iteration; one iteration at a time on
   {devices}
 - Machine and environment: TODO (whose machine this is and what else runs
   on it; the CPU cores and memory the search may use; the environment or
@@ -2339,8 +2332,7 @@ def write_spec_template(root, config):
 			for g in gates) or 'none',
 		observers=', '.join(o['name'] for o in config.get('observers') or [])
 			or 'none',
-		runs=config['runs_per_iteration'], confirm=', confirming to {}'.format(
-			config['confirm_runs']) if config.get('staged') else '',
+		runs=config['runs_per_iteration'],
 		# Without a GPU, gpus_per_agent is how many of an iteration's runs
 		# go at once (run_iteration.leased_devices).
 		devices=('{} GPU(s)' if config.get('gpu', True) else
@@ -6450,10 +6442,8 @@ def _brief_write(root, config, args):
 				for g in config['gates']) or 'none'),
 		'- Observers to emit: {}.'.format(', '.join('`{}`'.format(o['name'])
 			for o in config['observers']) or 'none'),
-		'- Runs: {}{}; the runner makes them.'.format(
-			config['runs_per_iteration'], ', confirming to {} if the screening '
-				'median earns it'.format(config['confirm_runs'])
-				if config.get('staged', True) else ' per iteration')]
+		'- Runs: {} per iteration; the runner makes them.'.format(
+			config['runs_per_iteration'])]
 
 	if bench_line and 'TODO' not in bench_line:
 		lines.append('- What one run does (`spec.md`, *Benchmark*): {}'.format(
@@ -7598,8 +7588,8 @@ def promote(args):
 # every earlier number incommensurable, which is a new search
 # (references/changes.md).
 SETTABLE = {
-	'task': str, 'gpus_per_agent': int, 'runs_per_iteration': int, 'confirm_runs': int,
-	'staged': bool, 'timeout_seconds': float, 'gpu': bool, 'gpu_command': str,
+	'task': str, 'gpus_per_agent': int, 'runs_per_iteration': int,
+	'timeout_seconds': float, 'gpu': bool, 'gpu_command': str,
 	'floor': float, 'workers': int, 'busy_percent': float,
 	'control_every': int,
 	'keep.band_k': float, 'keep.min_gain_pct': float, 'keep.confirm': str,
@@ -7754,9 +7744,10 @@ def config_change(args):
 			holder[field] = value
 			changes.append((key, old, value))
 
-			# An unstaged search runs one count: the depth follows it.
-			if key == 'runs_per_iteration' and not raw.get('staged', True):
-				raw['confirm_runs'] = value
+			if key == 'runs_per_iteration':
+				# load_config reads the deeper of the two counts.
+				raw.pop('confirm_runs', None)
+				raw.pop('staged', None)
 
 		for name in args.add_observer or []:
 			if any(o.get('name') == name for o in raw.get('observers', [])):
@@ -7793,8 +7784,8 @@ def config_change(args):
 				os.path.join(os.path.dirname(os.path.abspath(__file__)),
 					'run_iteration.py'), iteration_dir(root, 0)))
 
-	if any(key in ('runs_per_iteration', 'confirm_runs', 'staged')
-		or key.startswith('gates.') for key, _, _ in changes):
+	if any(key == 'runs_per_iteration' or key.startswith('gates.')
+		for key, _, _ in changes):
 		print('tell the user with the next round summary: it changes what '
 			'the later numbers mean')
 
@@ -8993,7 +8984,7 @@ def price_lines(root, config):
 	after = dict(AFTER_DEFAULTS, **(config.get('after') or {}))
 	one = result['seconds'] / runs
 	tests = (result.get('tests') or {}).get('seconds') or 0.0
-	depth = config.get('confirm_runs') or config.get('runs_per_iteration') or 1
+	depth = config.get('runs_per_iteration') or 1
 	rows = [('one run of the benchmark on the base', one),
 		('an iteration at the base\'s speed ({} run(s))'.format(depth),
 			depth * one)]
@@ -10598,7 +10589,8 @@ def keep_verdict(config, result, parent_result):
 	if result.get('control'):
 		return False, 'a same-code control is never kept'
 	if result.get('stage') != 'confirmed':
-		return False, 'not confirmed: the screening median did not earn it'
+		return False, 'it stopped at {} run(s), short of the full count'.format(
+			result.get('n_runs', 0))
 
 	direction = config['objective']['direction']
 	median = (result.get('objective') or {}).get('median')
@@ -13379,12 +13371,6 @@ def build_parser():
 		'but never optimized or gated')
 	one.add_argument('--runs', type=int, default=5,
 		help='runs per iteration, each one seed (default: %(default)s)')
-	one.add_argument('--staged', action='store_true', help='screen at --runs, '
-		'then confirm to --confirm-runs when the median nears the frontier')
-	one.add_argument('--confirm-runs', type=int, help='with --staged, the '
-		'confirmation depth (default 10)')
-	one.add_argument('--no-staged', action='store_true',
-		help=argparse.SUPPRESS)
 	one.add_argument('--seed-base', type=int, default=0)
 	one.add_argument('--subagent-model', type=worker_model,
 		default='inherit', help='the model iteration subagents are spawned '

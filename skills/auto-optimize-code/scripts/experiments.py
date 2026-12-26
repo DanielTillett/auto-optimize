@@ -264,8 +264,6 @@ def measure(root, config, index):
 	directory = autoopt.iteration_dir(root, index)
 	command = [sys.executable, os.path.join(autoopt.SCRIPTS, 'run_iteration.py'),
 		directory, '--full-tests', '--no-promote']
-	if config.get('staged'):
-		command.extend(['--stage', 'confirm'])
 	code, stdout, stderr = autoopt._run_child_forward_termination(command)
 	(root / 'runner-{}.log'.format(index)).write_text(stdout + stderr)
 	result = autoopt.load_result(root, index) or {}

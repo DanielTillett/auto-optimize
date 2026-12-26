@@ -21,7 +21,7 @@ def evidence(config, result):
 	reasons = []
 	if result.get('stage') != 'confirmed':
 		reasons.append('screen only')
-	depth = config['confirm_runs'] if config.get('staged') else config['runs_per_iteration']
+	depth = config['runs_per_iteration']
 	first = config.get('seed_base', 0)
 	if (len(runs) < depth or len(runs) != result.get('n_runs')
 			or {r.get('seed') for r in runs} != set(range(first, first + len(runs)))):

@@ -27,9 +27,7 @@ What it does, in order:
 8. Writes `result.json` and a report for the subagent to paste back to
    the orchestrator.
 
-Each stage runs only when the stages before it passed. A search made with
-`init --staged` screens at `runs_per_iteration` and confirms to
-`confirm_runs` when the median nears the frontier.
+Each stage runs only when the stages before it passed.
 
 Every run's own output stays in `runs/seed-<N>/`: its `metrics.json`, its
 `log.txt`, and whatever the benchmark saved beside them.
@@ -750,29 +748,6 @@ def commit_worktree(iteration, meta):
 	return git('-C', iteration, 'rev-parse', 'HEAD').strip()
 
 
-def decide(config, median, frontier_value, band):
-	"""A staged search: is this iteration close enough to the frontier to
-	confirm?
-
-	Close enough means "within one seed-noise band", not "better": a real
-	improvement read through three seeds lands below the frontier often
-	enough that a strict test throws most of them away. The band is the wider
-	of the reference spread (the root's, as measured when the phase opened)
-	and this iteration's.
-	"""
-
-	if frontier_value is None or median is None:
-		return True, 'no frontier yet'
-
-	if config['objective']['direction'] == 'max':
-		promote = median >= frontier_value - band
-	else:
-		promote = median <= frontier_value + band
-
-	return promote, '{} vs frontier {} ± band {}'.format(fmt(median),
-		fmt(frontier_value), fmt(band))
-
-
 def run_rows(result, config, parent, parent_label):
 	"""One line per run: its objective and each observer, the parent's run
 	of the same seed in brackets, any gate the run broke, and how idle the
@@ -834,8 +809,7 @@ def report(result, config, reason, parent=None, parent_label=None):
 	lines = ['', 'iteration {}{}  {}  [{}]'.format(
 		autoopt.LABEL_LETTER, result['id'],
 		result.get('title'), result.get('category')),
-		row('status', '{} ({}{} run{})'.format(result['status'],
-			result['stage'] + ', ' if config.get('staged') else '',
+		row('status', '{} ({} run{})'.format(result['status'],
 			result['n_runs'],
 			'' if result['n_runs'] == 1 else 's')),
 		row(objective['name'], '{} median, {} ± {} (min {}, max {})'.format(
@@ -1144,13 +1118,6 @@ def _run_main_body(argv, stack):
 	parser.add_argument('iteration', help='autooptimize/iterations/<id>')
 	parser.add_argument('--runs', type=int, help='override '
 		'runs_per_iteration from config.json')
-	parser.add_argument('--confirm-runs', type=int, help='a search made with '
-		'init --staged: override confirm_runs from config.json')
-	parser.add_argument('--stage', choices=('screen', 'confirm', 'all'),
-		default='all', help='a search made with init --staged: screen stops '
-			'after the screening runs; confirm goes straight to the full '
-			'count; all screens, then confirms if the median earns it '
-			'(default)')
 	parser.add_argument('--rerun', action='store_true',
 		help='re-run seeds that already have a metrics.json')
 	parser.add_argument('--no-promote', action='store_true',
@@ -1199,27 +1166,8 @@ def _run_main_body(argv, stack):
 		fail('{} has no meta.json; make the iteration with `autoopt.py new` '
 			'rather than by hand'.format(iteration))
 
-	screen = args.runs or config['runs_per_iteration']
-	confirm = args.confirm_runs or config['confirm_runs']
-	staged = config['staged'] and args.stage != 'screen'
-
-	# One count of runs: every iteration runs it, and it is the depth.
-	if not config['staged']:
-		if args.confirm_runs or args.stage == 'confirm':
-			fail('--confirm-runs and --stage confirm are for a staged search; '
-				'this one runs runs_per_iteration ({}) on every iteration'
-				.format(config['runs_per_iteration']))
-		confirm = config['runs_per_iteration']
-
-	# A staged search measures the baseline, which sets the frontier and the
-	# noise band, at the full count, unless the caller asked for a count: a
-	# smoke run on the baseline stays one run.
-	if (meta['id'] == 0 and config['staged'] and args.runs is None
-		and args.stage == 'all'):
-		screen = confirm
-
-	if args.stage == 'confirm':
-		screen = confirm
+	full = config['runs_per_iteration']
+	runs = args.runs or full
 
 	# A checked-only iteration (`meta.split`) is not measured: one run for
 	# the gates and the tests, since several runs would cost a slow base's
@@ -1228,20 +1176,18 @@ def _run_main_body(argv, stack):
 
 	if meta.get('split') and args.runs is None and earlier.get('n_runs', 0) \
 			<= 1:
-		screen = confirm = 1
-		staged = False
+		runs = full = 1
 
 	if linked:
 		available = autoopt.linked_reference(root).get('reference_seeds')
-		depth = max(screen, confirm) if staged else screen
 		if available is not None and not set(range(config['seed_base'],
-				config['seed_base'] + depth)).issubset(available):
+				config['seed_base'] + runs)).issubset(available):
 			fail('missing linked seed references. Measure the extra seeds on the '
 				'original search’s A0, then create a new linked search.')
 
 	if args.dry_run:
 		print('would run seeds {} in {}'.format(
-			list(range(config['seed_base'], config['seed_base'] + screen)),
+			list(range(config['seed_base'], config['seed_base'] + runs)),
 			iteration))
 		return 0
 
@@ -1298,12 +1244,6 @@ def _run_main_body(argv, stack):
 	# spread is far wider than the noise at the new scale.
 	baseline_spread = autoopt.band_spread(root, state)
 
-	# Count the contiguous prefix of saved runs. A staged search also
-	# looks past gaps: a parallel run may have finished a later seed
-	# before it was interrupted. Saved confirmation seeds show that the
-	# decision was already made, even if the frontier has since moved.
-	# A seed within the deepest screening of this commit is no confirmation
-	# seed, even when `runs_per_iteration` has been lowered since.
 	clearing_path = os.path.join(iteration, 'runs', '.clearing')
 
 	def clear_markers():
@@ -1321,27 +1261,14 @@ def _run_main_body(argv, stack):
 	if os.path.exists(clearing_path):
 		clear_markers()
 
+	# The contiguous prefix of saved runs.
 	already = 0
-	confirmation_started = False
-	screen_runs = 0 if args.stage == 'confirm' else screen
-
-	if not args.rerun and earlier.get('commit') == meta['commit']:
-		screen_runs = max(screen_runs, earlier.get('screen_runs') or 0)
 
 	if not args.rerun:
-		for index in range(confirm):
-			run_dir = os.path.join(iteration, 'runs',
-				'seed-{}'.format(config['seed_base'] + index))
-
-			if reusable(run_dir, config, meta['commit']) is None:
-				if not staged or screen >= confirm:
-					break
-				continue
-
-			if index == already:
-				already += 1
-			if index >= max(screen, screen_runs):
-				confirmation_started = True
+		while already < full and reusable(os.path.join(iteration, 'runs',
+				'seed-{}'.format(config['seed_base'] + already)), config,
+				meta['commit']) is not None:
+			already += 1
 
 	# Only when a run could actually happen. Re-aggregating an iteration
 	# whose seeds are all on disk needs no GPU, and demanding a lease for it
@@ -1352,7 +1279,7 @@ def _run_main_body(argv, stack):
 		and not args.no_promote and meta['id'] != 0
 		and not meta.get('control')
 	)
-	if already < confirm or needs_paired_confirm:
+	if already < full or needs_paired_confirm:
 		# Without a lease, check_lease runs this script again under gpu_command
 		# and exits with its code: release the locks for that child.
 		if config.get('gpu', True) and not os.environ.get('CUDA_VISIBLE_DEVICES'):
@@ -1365,7 +1292,7 @@ def _run_main_body(argv, stack):
 	# load is the user's call, asked before this runs (`autoopt.py busy`);
 	# what was busy is recorded.
 	busy_at_start = []
-	if (meta['id'] == 0 and already < confirm and not config.get('gpu', True)
+	if (meta['id'] == 0 and already < full and not config.get('gpu', True)
 			and not os.environ.get('AUTOOPT_SKIP_QUIET_CHECK')):
 		busy_at_start = [{'pid': pid, 'user': user, 'percent': round(percent),
 			'command': command} for pid, user, percent, command in
@@ -1377,14 +1304,6 @@ def _run_main_body(argv, stack):
 				.format(autoopt.busy_words(busy_at_start[:8])), flush=True)
 
 	records, failures = [], []
-	stage = 'screen'
-	promoted = False
-	reason = ('the baseline: the frontier and the noise band start here'
-		if meta['id'] == 0 else 'not evaluated')
-
-	if already > screen:
-		stage = 'confirmed' if already >= confirm else 'screen'
-		reason = 're-run of {} run(s) already on disk'.format(already)
 
 	print('iteration {} ({}), frontier {} = {} from iteration {}'.format(
 		autoopt.label(root, meta['id']), meta.get('title'),
@@ -1592,7 +1511,7 @@ def _run_main_body(argv, stack):
 
 	# One run, then the unit tests and the compare, then the other runs: a
 	# broken edit costs one run, not the whole count.
-	first = max(screen, already)
+	first = max(runs, already)
 	if cold_ok:
 		batch(0, 1)
 
@@ -1602,7 +1521,7 @@ def _run_main_body(argv, stack):
 	# Each stage runs only when the ones before it passed: a verdict of
 	# `error` or `gate-failed` is settled by the first that fails, and the
 	# rest would spend minutes measuring nothing.
-	def screened():
+	def passing():
 		return bool(records) and not failures and gates_hold()
 
 	tests = None
@@ -1613,11 +1532,11 @@ def _run_main_body(argv, stack):
 
 	# The unit tests and the compare are gates on the code, so each runs
 	# once, after the first run, and the compare only once the tests pass.
-	if config.get('tests') and screened():
+	if config.get('tests') and passing():
 		tests = run_tests(config, iteration, checkout, meta['commit'],
 			args.rerun or linked, parent_commit, full=args.full_tests, pending=pending)
 
-	if ((config.get('checks') or {}).get('compare') and screened()
+	if ((config.get('checks') or {}).get('compare') and passing()
 		and (tests is None or tests['pass'])):
 		checked = autoopt.check_compare(root, config, meta['id'],
 			meta['commit'], fresh=args.rerun or linked, pending=pending)
@@ -1625,48 +1544,11 @@ def _run_main_body(argv, stack):
 
 	compared = checked is None or checked['compare']['verdict'] == 'pass'
 
-	if cold_ok and screened() and (tests is None or tests['pass']) and compared:
+	if cold_ok and passing() and (tests is None or tests['pass']) and compared:
 		batch(1, first)
 
-	# A staged search: decide whether confirming is worth its runs.
-	if not cold_ok:
-		reason = 'not run: the cold first call crashed'
-	elif staged and first < confirm:
-		if tests is not None and not tests['pass']:
-			reason = 'not confirmed: the unit tests failed'
-		elif not compared:
-			reason = 'not confirmed: the compare {}'.format(
-				'found outputs that differ' if checked['compare']['verdict']
-				== 'differ' else 'crashed')
-		elif failures:
-			reason = 'not confirmed: {} run(s) failed'.format(len(failures))
-		elif not records:
-			reason = 'not confirmed: no run produced a number'
-		else:
-			median = statistics.median([r['objective'] for r in records])
-			band = max(baseline_spread, spread(
-				[r['objective'] for r in records]))
-			if not gates_hold():
-				reason = 'not confirmed: a gate is broken'
-			elif confirmation_started:
-				promoted, reason = True, 'resuming confirmation'
-			else:
-				promoted, why = decide(config, median, frontier_value, band)
-				reason = ('confirming: ' if promoted else
-					'not confirmed: ') + why
-
-		print('  {}'.format(reason))
-
-		if promoted:
-			stage = 'confirmed'
-			batch(first, confirm)
-
 	band = max(baseline_spread, spread([r['objective'] for r in records]))
-
-	if not staged or confirm <= screen:
-		stage = 'confirmed' if len(records) >= confirm else 'screen'
-		reason = 'noise band {}'.format(fmt(band)) if not config['staged'] \
-			else reason
+	stage = 'confirmed' if len(records) >= full else 'screen'
 
 	# An iteration whose median passes the keep rule is a candidate for the
 	# root, and a subset of the suite is not enough to promote on: run the
@@ -1685,7 +1567,7 @@ def _run_main_body(argv, stack):
 			meta['parent']))[0]
 
 	if (tests is not None and tests['pass'] and tests.get('scope') == 'subset'
-		and stage == 'confirmed' and compared and screened()
+		and stage == 'confirmed' and compared and passing()
 		and (args.full_tests or keep_candidate())):
 		tests = run_tests(config, iteration, checkout, meta['commit'],
 			args.rerun or linked, parent_commit, full=True, pending=pending)
@@ -1703,8 +1585,6 @@ def _run_main_body(argv, stack):
 	result = aggregate(root, config, meta, records, failures, stage,
 		frontier_value, band, tests)
 	result['harness_fingerprint'] = config['_harness']
-	if config['staged'] and screen_runs:
-		result['screen_runs'] = screen_runs
 	if config.get('workers'):
 		result['workers'] = workers_seen(iteration, records, config['workers'])
 
@@ -1788,7 +1668,7 @@ def _run_main_body(argv, stack):
 	keep_lines = promote_on_keep(root, config, meta, result,
 		args.no_promote, rerun=args.rerun)
 
-	text = report(result, config, reason, autoopt.load_result(root,
+	text = report(result, config, 'noise band ' + fmt(band), autoopt.load_result(root,
 		meta['parent']) if meta.get('parent') is not None else None,
 		autoopt.label(root, meta['parent'])
 		if meta.get('parent') is not None else None)

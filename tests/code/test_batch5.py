@@ -599,7 +599,7 @@ elapsed = time.perf_counter() - start
 
 	def test_maximise(self):
 		self.root.mkdir(parents=True)
-		config = {'task': 'throughput', 'staged': False, 'objective': {'direction': 'max', 'name': 'rate'},
+		config = {'task': 'throughput', 'objective': {'direction': 'max', 'name': 'rate'},
 			'command': 'measure {seed} {out}', 'observers': [{'name': 'capacity'}]}
 		autoopt.write_json(self.root / 'config.json', config)
 		for i, median in enumerate((100, 98, 97.99, 102)):
@@ -617,7 +617,7 @@ elapsed = time.perf_counter() - start
 	def test_decimal_boundary(self):
 		self.root.mkdir(parents=True)
 		config = {'task': 'time', 'objective': {'direction': 'min', 'name': 'time'},
-			'command': 'measure {seed} {out}', 'staged': False}
+			'command': 'measure {seed} {out}'}
 		autoopt.write_json(self.root / 'config.json', config)
 		for i, median in enumerate((0.09, 0.0918, 0.0918001)):
 			path = self.root / 'iterations' / str(i)
@@ -676,8 +676,8 @@ elapsed = time.perf_counter() - start
 			self.assertEqual(experiments.seconds({'objective': {'unit': unit}}, 1), scale)
 
 	def test_seed_coverage(self):
-		config = {'seed_base': 10, 'runs_per_iteration': 2, 'staged': True,
-			'confirm_runs': 3, 'observers': [], 'gates': [], 'checks': {'compare': 'probe'}}
+		config = {'seed_base': 10, 'runs_per_iteration': 3,
+			'observers': [], 'gates': [], 'checks': {'compare': 'probe'}}
 		row = {'status': 'ok', 'stage': 'confirmed', 'n_runs': 3,
 			'objective': {'median': 1}, 'runs': [{'seed': s} for s in (10, 12, 13)]}
 		self.assertEqual(tradeoffs.evidence(config, row)['retest'],

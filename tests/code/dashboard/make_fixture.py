@@ -169,7 +169,7 @@ def build(out_dir, quiet=True):
 		'--gates', json.dumps([{'name': 'latency_ms', 'op': '<=',
 			'threshold': 10.0}]),
 		'--observers', 'allocs,compile_seconds',
-		'--runs', '3', '--staged', '--confirm-runs', '10',
+		'--runs', '3',
 		'--promote', 'orchestrator', '--no-gpu',
 		'--validation-command', 'python3 ' + validator
 			+ ' --iteration {iteration} --round {round} --out {out}',
@@ -248,7 +248,7 @@ def build(out_dir, quiet=True):
 		'--topic', 'misc'])
 	directory = os.path.join(root, 'iterations', '12')
 	bench(directory, 0.70, 8.0, 1000000, None)
-	call([runner, directory, '--runs', '1', '--stage', 'screen'])
+	call([runner, directory, '--runs', '1'])
 
 	write_readme(root, 12, 'one-seed smoke test, never finished', 'MISC',
 		'Interrupted after the smoke run. One seed only, so it is not a '

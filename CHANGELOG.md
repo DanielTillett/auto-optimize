@@ -15,6 +15,11 @@ runs again (`check --id`) against newly cached A0 outputs.
   unnecessary. A check later iterations need goes in `tools/`, and the ones a
   search already registered stay under `tools/checkers/`, run by hand. Thanks
   @rpinho for the fixes to its proofs (#36) and its rebuilds (#40)!
+- Staged runs: `init --staged` and `--confirm-runs`, and the runner's
+  `--confirm-runs` and `--stage`. An iteration runs `runs_per_iteration` seeds.
+  A search made with two counts runs the deeper one, `confirm_runs`, which its
+  baseline ran. Thanks @rpinho for the fix to resuming an interrupted
+  confirmation (#27)! The screening depth from #44 goes with them.
 
 ### Promotion and shipping
 
@@ -49,9 +54,6 @@ runs again (`check --id`) against newly cached A0 outputs.
 - A stored run is reused only when it finished successfully. A benchmark that
   wrote `metrics.json` and then failed was counted as a good run on the next
   attempt, and could set a false frontier (#19). Thanks @rpinho!
-- An interrupted confirmation resumes with the seeds it is missing. The
-  iteration was recorded as screened only, with part of its runs (#27). Thanks
-  @rpinho!
 - A run fails when its objective or a gate is a boolean, NaN or Infinity, or
   when `gates` or `observers` is not an object; a gate's `threshold` and `tol`
   must be finite. `false` was read as 0, and an infinite tolerance passed every
@@ -70,9 +72,6 @@ runs again (`check --id`) against newly cached A0 outputs.
 - The worst value reported for a `<` or `>` gate is the one closest to failing.
   It was the one furthest from it; whether the gate passed was right (#15).
   Thanks @rpinho!
-- Lowering `runs_per_iteration` in a staged search no longer confirms an
-  iteration that was screened out; `result.json` keeps the screening depth as
-  `screen_runs` (#44).
 - A first-call check that failed is measured again on the next run, so raising
   `timeout_seconds` takes effect (#44).
 - A compare that writes under `checks/` is refused with the reason. Each write

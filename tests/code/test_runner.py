@@ -144,13 +144,10 @@ def make_search(root, **kwargs):
 	"""A search whose baseline scores 0.50, gated at cost <= 1.0."""
 
 	os.makedirs(root, exist_ok=True)
-	# Searches promote by hand and screen, then confirm, unless a test says
-	# otherwise; auto_promotion and single_count cover init's defaults.
+	# Searches promote by hand unless a test says otherwise; auto_promotion
+	# covers init's default.
 	kwargs.setdefault('promote', 'orchestrator')
-	staged = kwargs.pop('staged', True)
-	if staged:
-		kwargs.setdefault('runs', 3)
-		kwargs.setdefault('confirm_runs', 10)
+	kwargs.setdefault('runs', 3)
 
 	args = [AUTOOPT, 'init', root, '--task', 'test',
 		'--command', 'python3 bench.py --seed {seed} --out {out}',
@@ -162,9 +159,6 @@ def make_search(root, **kwargs):
 	for key, value in kwargs.items():
 		args += ['--' + key.replace('_', '-'), str(value)]
 
-	if staged:
-		args.append('--staged')
-
 	call(args)
 
 	search = os.path.join(root, 'autooptimize')
@@ -175,15 +169,14 @@ def make_search(root, **kwargs):
 
 
 def add(search, identifier, quality, gate=1.0, fail_on=None, runs=None,
-	category='MISC', stage=None):
+	category='MISC'):
 	call([AUTOOPT, 'new', search, '--id', str(identifier), '--title',
 		'iteration {}'.format(identifier), '--category', category])
 
 	directory = autoopt.iteration_dir(search, identifier)
 	bench(directory, quality, gate, fail_on)
 
-	call([RUNNER, directory] + (['--runs', str(runs)] if runs else [])
-		+ (['--stage', stage] if stage else []))
+	call([RUNNER, directory] + (['--runs', str(runs)] if runs else []))
 
 	return autoopt.load_result(search, identifier)
 
@@ -314,8 +307,7 @@ def repo_mode(suite, base):
 			'--objective', 'score', '--direction', 'max',
 			'--gates', json.dumps([{'name': 'cost', 'op': '<=',
 				'threshold': 1.0}]),
-			'--observers', 'size', '--no-gpu', '--runs', '3',
-			'--staged', '--confirm-runs', '6', '--promote', 'orchestrator',
+			'--observers', 'size', '--no-gpu', '--runs', '3', '--promote', 'orchestrator',
 			'--tests', 'python3 tests/check.py'] + list(extra),
 			expect=(0, 1))
 
@@ -420,8 +412,7 @@ json.dump({'objective': float(g(1.0)), 'gates': {'cost': 0.0},
 
 
 def compare_baseline_revision(suite, base):
-	search = make_search(os.path.join(base, 'compare-baseline-revision'),
-		staged=False, runs=1)
+	search = make_search(os.path.join(base, 'compare-baseline-revision'), runs=1)
 	baseline = autoopt.iteration_dir(search, 0)
 	output = os.path.join(baseline, 'output.txt')
 	with open(output, 'w') as handle:
@@ -602,7 +593,7 @@ def task_checks(suite, base):
 	suite.equal('outputs that differ fail the iteration',
 		(differs['status'], differs.get('failed_check')), ('gate-failed', 'compare'))
 	suite.check('and stop it after its first run', differs['n_runs'] == 1
-		and 'not confirmed: the compare found outputs that differ' in out,
+		and 'compare differ' in out,
 		(differs['n_runs'], out[-600:]))
 
 	broken, _ = iteration(4, 0.70, output='different', broken=True)
@@ -968,7 +959,7 @@ def setup_step(suite, base):
 	os.makedirs(root)
 	call([AUTOOPT, 'init', root, '--task', 'setup test', '--command',
 		'python3 bench.py --seed {seed} --out {out}', '--objective', 'score',
-		'--direction', 'max', '--no-gpu', '--runs', '2', '--staged', '--confirm-runs', '2'])
+		'--direction', 'max', '--no-gpu', '--runs', '2'])
 	search = os.path.join(root, 'autooptimize')
 	spec = os.path.join(search, 'spec.md')
 	env = dict(os.environ)
@@ -1128,12 +1119,11 @@ def single_count(suite, base):
 			'bench.py'), '--tests', 'echo {selected}', '--tests-path', 'tests'])
 	search = os.path.join(root, 'autooptimize')
 	config = autoopt.load_config(search)
-	suite.equal('init defaults to five runs per iteration, unstaged',
-		(config['runs_per_iteration'], config['confirm_runs'],
-			config['staged']), (5, 5, False))
+	suite.equal('init defaults to five runs per iteration',
+		config['runs_per_iteration'], 5)
 	spec = open(os.path.join(search, 'spec.md')).read()
 	suite.check('the spec\'s plan names one count', '- Plan: 5 runs per '
-		'iteration; ' in spec and 'confirming' not in spec,
+		'iteration; ' in spec,
 		[line for line in spec.splitlines() if 'Plan' in line])
 
 	call([RUNNER, autoopt.iteration_dir(search, 0)])
@@ -1173,27 +1163,20 @@ def single_count(suite, base):
 	brief = call([AUTOOPT, 'brief', search, '--id', '4', '--title', 't',
 		'--category', 'MICRO', '--idea', 'x', '--tried', 'none'])
 	suite.check('the brief names the one count', '- Runs: 5 per iteration'
-		in brief and 'confirming' not in brief, brief[-1500:])
+		in brief, brief[-1500:])
 	report = open(os.path.join(autoopt.iteration_dir(search, 2),
 		'report.txt')).read()
-	suite.check('the report\'s status row gives the count, no stage',
+	suite.check('the report\'s status row gives the count',
 		'ok (5 runs)' in report, report[:600])
-	out = call([RUNNER, autoopt.iteration_dir(search, 2), '--confirm-runs',
-		'8'], expect=(1,))
-	suite.check('the runner refuses a confirmation depth on an unstaged '
-		'search', 'for a staged search' in out, out[-300:])
+	raw = autoopt.read_json(os.path.join(search, 'config.json'))
+	raw.update(staged=True, runs_per_iteration=3, confirm_runs=6)
+	autoopt.write_json(os.path.join(search, 'config.json'), raw)
+	suite.equal('a config with two counts runs the deeper, which its '
+		'baseline ran', autoopt.load_config(search)['runs_per_iteration'], 6)
 	call([AUTOOPT, 'config', search, '--set', 'runs_per_iteration=3',
 		'--reason', 'test'])
-	config = autoopt.load_config(search)
-	suite.equal('changing the count moves the depth with it',
-		(config['runs_per_iteration'], config['confirm_runs']), (3, 3))
-	other = os.path.join(base, 'count-refused')
-	os.makedirs(other)
-	out = call([AUTOOPT, 'init', other, '--task', 'test', '--command',
-		'python3 bench.py --seed {seed} --out {out}', '--objective', 'score',
-		'--direction', 'max', '--no-gpu', '--confirm-runs', '8'], expect=(1,))
-	suite.check('init refuses --confirm-runs without --staged',
-		'without --staged' in out, out[-300:])
+	suite.equal('and setting the count sets the only one',
+		autoopt.load_config(search)['runs_per_iteration'], 3)
 
 
 def idea_miner(suite, base):
@@ -1345,8 +1328,7 @@ def idea_miner(suite, base):
 
 
 def test_changed_test_settings(suite, base):
-	search = make_search(os.path.join(base, 'changed-test-settings'),
-		staged=False, runs=1, tests='python3 -c "pass"')
+	search = make_search(os.path.join(base, 'changed-test-settings'), runs=1, tests='python3 -c "pass"')
 	original = add(search, 1, 0.80)
 	directory = autoopt.iteration_dir(search, 1)
 	suite.equal('the original command passes',
@@ -1400,8 +1382,7 @@ def test_subset(suite, base):
 		'--objective', 'score', '--direction', 'max',
 		'--gates', json.dumps([{'name': 'cost', 'op': '<=',
 			'threshold': 1.0}]),
-		'--observers', 'size', '--no-gpu', '--runs', '3',
-		'--staged', '--confirm-runs', '6', '--promote', 'orchestrator',
+		'--observers', 'size', '--no-gpu', '--runs', '3', '--promote', 'orchestrator',
 		'--tests', 'echo {selected} >> {out}/calls.txt && '
 			'python3 tests/check.py'])
 
@@ -1632,8 +1613,7 @@ def numba_cache(suite, base):
 		'--src {{src}} --seed {{seed}} --out {{out}}'.format(search),
 		'--objective', 'score', '--direction', 'max', '--gates',
 		json.dumps([{'name': 'cost', 'op': '<=', 'threshold': 1.0}]),
-		'--observers', 'size', '--no-gpu', '--runs', '2', '--staged', '--confirm-runs',
-		'2', '--promote', 'orchestrator'])
+		'--observers', 'size', '--no-gpu', '--runs', '2', '--promote', 'orchestrator'])
 	call([RUNNER, autoopt.iteration_dir(search, 0)])
 	suite.equal('{cache}: the baseline measures its own code',
 		autoopt.load_result(search, 0)['objective']['median'], 20.0)
@@ -1642,7 +1622,7 @@ def numba_cache(suite, base):
 		'--title', 'callee +2', '--category', 'MISC']).strip().splitlines()[-1]
 	src = os.path.join(directory, 'src')
 	callee(src, 2)
-	call([RUNNER, directory, '--runs', '1', '--stage', 'screen'])
+	call([RUNNER, directory, '--runs', '1'])
 	first = os.listdir(os.path.join(directory, 'cache'))
 
 	# The case the cache must survive: a smoke run, then an edit to the
@@ -1697,7 +1677,7 @@ def spec_gate(suite, base):
 	code, out = run([AUTOOPT, 'init', root, '--task', 'spec gate',
 		'--command', 'python3 bench.py --seed {seed} --out {out}',
 		'--objective', 'score', '--direction', 'max', '--no-gpu',
-		'--runs', '1', '--staged', '--confirm-runs', '1',
+		'--runs', '1',
 		'--copy', os.path.join(root, 'bench.py')])
 	search = os.path.join(root, 'autooptimize')
 	spec = os.path.join(search, 'spec.md')
@@ -1997,7 +1977,7 @@ def device_queue(suite, base):
 	os.makedirs(root)
 	call([AUTOOPT, 'init', root, '--task', 'test', '--command',
 		'python3 bench.py --seed {seed} --out {out}', '--objective', 'score',
-		'--direction', 'max', '--runs', '4', '--staged', '--confirm-runs', '4',
+		'--direction', 'max', '--runs', '4',
 		'--gpus-per-agent', '2'])
 	search = os.path.join(root, 'autooptimize')
 	directory = autoopt.iteration_dir(search, 0)
@@ -2072,7 +2052,7 @@ def process_groups(suite, base):
 	shell that launched it."""
 
 	pids = os.path.join(base, 'hang-pids.txt')
-	search = make_search(os.path.join(base, 'hang'), runs=1, confirm_runs=1,
+	search = make_search(os.path.join(base, 'hang'), runs=1,
 		timeout=1)
 	call([AUTOOPT, 'new', search, '--id', '1', '--title', 'hangs',
 		'--category', 'MISC'])
@@ -2096,8 +2076,7 @@ def process_groups(suite, base):
 	# Ctrl-C reaches the runner's process group, and the runs are in groups
 	# of their own, so the runner has to pass it on.
 	open(pids, 'w').close()
-	search = make_search(os.path.join(base, 'interrupt'), runs=2,
-		confirm_runs=2, gpus_per_agent=2)
+	search = make_search(os.path.join(base, 'interrupt'), runs=2, gpus_per_agent=2)
 	call([AUTOOPT, 'new', search, '--id', '1', '--title', 'hangs',
 		'--category', 'MISC'])
 	directory = autoopt.iteration_dir(search, 1)
@@ -2124,8 +2103,7 @@ def spaces(suite, base):
 	init."""
 
 	base = os.path.join(base, 'with space')
-	search = make_search(os.path.join(base, 'search'), runs=1,
-		confirm_runs=1, command='python3 bench.py --seed {seed} --out {out} '
+	search = make_search(os.path.join(base, 'search'), runs=1, command='python3 bench.py --seed {seed} --out {out} '
 		'&& test -d {out_abs} && test -d {iteration} && test -d {cache}',
 		tests='test -d {src} && test -d {cache} && test -d {out} '
 			'&& test -d {iteration}',
@@ -2215,8 +2193,7 @@ def json_files(suite, base):
 	suite.check('init names a --gates that is not JSON',
 		'--gates' in out and 'Traceback' not in out, out[-300:])
 
-	tested = make_search(os.path.join(base, 'json-tests'), runs=1,
-		confirm_runs=1, tests='true')
+	tested = make_search(os.path.join(base, 'json-tests'), runs=1, tests='true')
 	cached = os.path.join(autoopt.iteration_dir(tested, 0), 'unit-tests',
 		'result.json')
 	with open(cached, 'w') as out:
@@ -2250,8 +2227,7 @@ def small_fixes(suite, base):
 
 	# check_seeding.py hands its runs a real {cache}, and its exit codes
 	# keep a refusal apart from a verdict.
-	search = make_search(os.path.join(base, 'seedcheck'), runs=1,
-		confirm_runs=1, command='python3 bench.py --seed {seed} --out {out} '
+	search = make_search(os.path.join(base, 'seedcheck'), runs=1, command='python3 bench.py --seed {seed} --out {out} '
 		'&& test -d {cache}')
 	done = subprocess.run([sys.executable, seeding,
 		autoopt.iteration_dir(search, 0)], capture_output=True, text=True)
@@ -2264,8 +2240,7 @@ def small_fixes(suite, base):
 	# A fixed-input benchmark: the seed changes nothing, and the value
 	# drifts by run like timing noise. Its verdict is about machine noise,
 	# and the output has to say so rather than send anyone after a source.
-	search = make_search(os.path.join(base, 'seedcheck-fixed'), runs=1,
-		confirm_runs=1)
+	search = make_search(os.path.join(base, 'seedcheck-fixed'), runs=1)
 	fixed = autoopt.iteration_dir(search, 0)
 	with open(os.path.join(fixed, 'bench.py'), 'w') as out:
 		out.write(FIXED_INPUT_BENCH.format(counter=os.path.join(fixed,
@@ -2465,7 +2440,7 @@ def off_root_promote(suite, base):
 
 
 def changed_branch_promote(suite, base):
-	search = make_search(os.path.join(base, 'changed-branch'), staged=False,
+	search = make_search(os.path.join(base, 'changed-branch'),
 		runs=3)
 	add(search, 1, 0.60)
 	directory = autoopt.iteration_dir(search, 1)
@@ -2490,7 +2465,7 @@ def changed_settings(suite, base):
 	def configure(search, setting):
 		call([AUTOOPT, 'config', search, '--set', setting, '--reason', 'test'])
 
-	search = make_search(os.path.join(base, 'changed-settings'), staged=False,
+	search = make_search(os.path.join(base, 'changed-settings'),
 		runs=1, tests='python3 -c "pass"')
 	folder = os.path.join(search, 'checks')
 	os.makedirs(folder, exist_ok=True)
@@ -2557,19 +2532,7 @@ def changed_settings(suite, base):
 	suite.check('also when it writes only for an iteration', 'compare error'
 		in out and 'must write nothing under checks/' in out, out[-300:])
 
-	# A lower screening count is no decision to confirm.
-	search = make_search(os.path.join(base, 'lower-screen'), runs=5,
-		confirm_runs=8)
-	add(search, 1, 0.40)
-	configure(search, 'runs_per_iteration=3')
-	for again in ('', ', nor on a second re-run'):
-		call([RUNNER, autoopt.iteration_dir(search, 1)])
-		result = autoopt.load_result(search, 1)
-		suite.equal('a screened-out iteration is not confirmed when the '
-			'screening count is lowered' + again, (result['stage'],
-				result['n_runs']), ('screen', 5))
-
-	search = make_search(os.path.join(base, 'cold-timeout'), staged=False,
+	search = make_search(os.path.join(base, 'cold-timeout'),
 		runs=1)
 	configure(search, 'timeout_seconds=1')
 	configure(search, 'checks.first_call=python3 -c "import time; '
@@ -2697,8 +2660,7 @@ def reporting(suite, base):
 	config changes recorded in spec.md."""
 
 	# init's skeletons.
-	search = make_search(os.path.join(base, 'reporting'), runs=2,
-		confirm_runs=3)
+	search = make_search(os.path.join(base, 'reporting'), runs=2)
 	suite.check('init creates reference/, ideas.md, knowledge.md and the '
 		'tools README', os.path.isdir(os.path.join(search, 'reference'))
 		and all(os.path.exists(os.path.join(search, name)) for name in
@@ -2946,7 +2908,7 @@ def reporting(suite, base):
 def tree_rules(suite, base):
 	"""promote keeps the root's change; brief reads numba from the branch."""
 
-	search = make_search(os.path.join(base, 'tree-rules'), runs=2, confirm_runs=3)
+	search = make_search(os.path.join(base, 'tree-rules'), runs=2)
 	add(search, 1, 0.70)
 	add(search, 2, 0.65)                      # a sibling of 1, forked from A0
 	call([AUTOOPT, 'promote', search, '--id', '1'])
@@ -2973,14 +2935,13 @@ def phase_band(suite, base):
 	"""The band's reference spread is the root's, re-measured when a phase
 	opens; before that it is the baseline's."""
 
-	search = make_search(os.path.join(base, 'phase-band'), runs=3,
-		confirm_runs=4)
+	search = make_search(os.path.join(base, 'phase-band'), runs=3)
 	wide = autoopt.load_result(search, 0)['noise_band']
 
 	call([AUTOOPT, 'new', search, '--id', '1', '--title', 'quiet and better',
 		'--category', 'MISC'])
 	bench(autoopt.iteration_dir(search, 1), 0.70, noise=0.0001)
-	call([RUNNER, autoopt.iteration_dir(search, 1), '--stage', 'confirm'])
+	call([RUNNER, autoopt.iteration_dir(search, 1)])
 	inherited = autoopt.load_result(search, 1)['noise_band']
 	call([AUTOOPT, 'promote', search, '--id', '1'])
 
@@ -3333,7 +3294,7 @@ def next_briefs(suite, base):
 	free slot from the top untried ideas, every field filled from the
 	records."""
 
-	search = make_search(os.path.join(base, 'next-briefs'), staged=False)
+	search = make_search(os.path.join(base, 'next-briefs'))
 	add(search, 1, 0.60, category='MICRO')
 	with open(os.path.join(autoopt.iteration_dir(search, 1), 'notes.md'),
 			'w') as handle:
@@ -3432,7 +3393,7 @@ def next_briefs(suite, base):
 		'iteration once', tried.count('A1 (') == 1 and 'none' not in tried,
 		tried)
 
-	older = make_search(os.path.join(base, 'next-briefs-older'), staged=False)
+	older = make_search(os.path.join(base, 'next-briefs-older'))
 	add(older, 1, 0.60)
 	call([AUTOOPT, 'summary', older, '--round', '1'])
 	out = call([AUTOOPT, 'brief', older, '--next', '--count', '0'],
@@ -3541,7 +3502,7 @@ def resuming(suite, base):
 	"""`status --resume`: a verdict for each unfinished iteration, and
 	`brief --prompt` with the line for where the last subagent stopped."""
 
-	search = make_search(os.path.join(base, 'resume'), staged=False, runs=2)
+	search = make_search(os.path.join(base, 'resume'), runs=2)
 
 	def brief_file(identifier):
 		os.makedirs(os.path.join(search, 'briefs'), exist_ok=True)
@@ -3613,7 +3574,7 @@ def watching(suite, base):
 	"""`watch`: the orchestrator's fallback wake-up returns on a new event,
 	never on one already flagged when it started, and at its cap."""
 
-	search = make_search(os.path.join(base, 'watch'), staged=False, runs=2)
+	search = make_search(os.path.join(base, 'watch'), runs=2)
 	out = call([AUTOOPT, 'watch', search, '--every', '0.2'])
 	suite.check('with nothing in flight, watch returns at once',
 		'nothing is in flight' in out, out)
@@ -3682,7 +3643,7 @@ def variants(suite, base):
 	"""`variant` exports an edit or the parent's code, built with
 	checks.build."""
 
-	search = make_search(os.path.join(base, 'variants'), staged=False, runs=2)
+	search = make_search(os.path.join(base, 'variants'), runs=2)
 	call([AUTOOPT, 'new', search, '--id', '1', '--title', 'one',
 		'--category', 'MICRO'])
 	directory = autoopt.iteration_dir(search, 1)
@@ -3754,7 +3715,7 @@ mismatches = 7 if Path(sys.argv[1]).name == '1' else 0
     'ok': mismatches == 0, 'measures': {'mismatches': mismatches},
 }))
 """)
-	search = make_search(folder, promote='auto', staged=False, runs=3,
+	search = make_search(folder, promote='auto', runs=3,
 		validation_command='python3 {} {{iteration}} {{out}}'.format(check),
 		validation_measures='mismatches')
 	call([AUTOOPT, 'validate', search, '--approve'])
@@ -3795,7 +3756,7 @@ def profiling(suite, base):
 	`promote`; quoted in the miner's prompt and, for the idea's function, in
 	each brief."""
 
-	search = make_search(os.path.join(base, 'profiling'), promote='auto', staged=False, runs=3)
+	search = make_search(os.path.join(base, 'profiling'), promote='auto', runs=3)
 	script = os.path.join(base, 'profiling', 'profile.py')
 	with open(script, 'w') as handle:
 		handle.write(PROFILER)
@@ -3921,7 +3882,7 @@ def inventories(suite, base):
 	suite.equal('a harness inside a repository that ignores the search is '
 		'listed', lines, ['- `bench.py` (2 lines): run 1'])
 
-	search = make_search(os.path.join(base, 'inventory-search'), staged=False,
+	search = make_search(os.path.join(base, 'inventory-search'),
 		runs=2)
 	with open(os.path.join(autoopt.iteration_dir(search, 0), 'helper.py'),
 			'w') as handle:
@@ -3956,7 +3917,7 @@ def quiet_check(suite, base):
 	the baseline's runner records them and never refuses; the runner's
 	--background detaches it."""
 
-	search = make_search(os.path.join(base, 'quiet'), staged=False, runs=3)
+	search = make_search(os.path.join(base, 'quiet'), runs=3)
 	burner = subprocess.Popen([sys.executable, '-c', 'while True: pass'],
 		cwd=base)
 	inside = subprocess.Popen([sys.executable, '-c', 'while True: pass'],
@@ -4026,7 +3987,7 @@ def quiet_check(suite, base):
 def orchestrator_phases(suite, base):
 	"""`loop`: coordinator phases, resume, and when to stop briefing."""
 
-	search = make_search(os.path.join(base, 'phases'), staged=False, runs=2)
+	search = make_search(os.path.join(base, 'phases'), runs=2)
 	state = autoopt.load_state(search)
 	state['setup'] = {'status': 'open'}
 	autoopt.save_state(search, state)
@@ -4104,7 +4065,7 @@ def tree_reference(suite, base):
 	rule's reference, and a better median outside the root's path as best,
 	not in the root."""
 
-	search = make_search(os.path.join(base, 'tree-reference'), promote='auto', staged=False, runs=3)
+	search = make_search(os.path.join(base, 'tree-reference'), promote='auto', runs=3)
 	add(search, 1, 0.9)
 	call([AUTOOPT, 'new', search, '--id', '2', '--parent', '1', '--title',
 		'a hair better', '--category', 'MISC'])
@@ -4184,7 +4145,7 @@ def token_audit(suite, base):
 	"""`tokens`: what a search's agents spent, from transcripts that name it
 	in their own words, by role."""
 
-	search = make_search(os.path.join(base, 'tokens'), staged=False, runs=2)
+	search = make_search(os.path.join(base, 'tokens'), runs=2)
 	work = os.path.dirname(search)
 	projects = os.path.join(base, 'tokens-projects')
 	folder = os.path.join(projects, 'proj')
@@ -4344,7 +4305,7 @@ def waiting(suite, base):
 		'… 441 earlier new lines in' in out and 'row 499' in out
 		and 'row 400\n' not in out, out[:300])
 
-	search = make_search(os.path.join(base, 'waiting-brief'), staged=False)
+	search = make_search(os.path.join(base, 'waiting-brief'))
 	out = call([AUTOOPT, 'brief', search, '--id', '1', '--title', 'quick',
 		'--category', 'MISC', '--idea', 'x', '--tried', 'none'], expect=(0,))
 	suite.check('a brief says how long the parent\'s runner took and to run '
@@ -4400,7 +4361,7 @@ def perf_hooks(suite, base):
 		and real['cores'] == cores and 0 <= real['idle_pct'] <= 100
 		and 0 <= real['free'] <= cores, real)
 
-	search = make_search(os.path.join(base, 'hooks'), staged=False, runs=3,
+	search = make_search(os.path.join(base, 'hooks'), runs=3,
 		promote='auto')
 
 	sys.platform = 'linux'
@@ -4598,26 +4559,16 @@ def main(argv=None):
 
 	try:
 		print('\nseeds')
-		search = make_search(os.path.join(base, 'seeds'), runs=3,
-			confirm_runs=6)
+		search = make_search(os.path.join(base, 'seeds'), runs=3)
 		baseline = autoopt.load_result(search, 0)
 
-		# An improvement large enough to earn the confirmation stage, and a
-		# regression far enough below it not to.
 		better = add(search, 1, 0.60)
 		worse = add(search, 2, 0.30)
 
-		suite.equal('the baseline runs the confirmation depth',
-			seeds_of(baseline), [0, 1, 2, 3, 4, 5])
-		suite.equal('a screened iteration runs the first seeds',
-			seeds_of(worse), [0, 1, 2])
-		suite.equal('a confirmed iteration extends the same seeds',
-			seeds_of(better), [0, 1, 2, 3, 4, 5])
-		suite.check('every iteration shares the seeds it ran',
-			set(seeds_of(worse)) <= set(seeds_of(better))
-			and set(seeds_of(better)) == set(seeds_of(baseline)),
-			'{} vs {} vs {}'.format(seeds_of(baseline), seeds_of(better),
-				seeds_of(worse)))
+		for name, result in (('the baseline', baseline), ('a better '
+				'iteration', better), ('a worse one', worse)):
+			suite.equal(name + ' runs the same seeds', seeds_of(result),
+				[0, 1, 2])
 
 		# Same seed, same benchmark, same number: the property the whole
 		# comparison rests on.
@@ -4628,11 +4579,9 @@ def main(argv=None):
 			'{} vs {}'.format(repeat['objective']['values'][:3],
 				baseline['objective']['values'][:3]))
 
-		print('\nstaged evaluation')
-		suite.equal('an improvement is confirmed', better['stage'],
-			'confirmed')
-		suite.equal('a regression stops at the screening depth',
-			worse['stage'], 'screen')
+		print('\ndepth and median')
+		suite.equal('an iteration at the full count is confirmed',
+			(better['stage'], worse['stage']), ('confirmed', 'confirmed'))
 		suite.check('the objective is the median, not the best',
 			abs(better['objective']['median']
 				- statistics.median(better['objective']['values'])) < 1e-12
@@ -4643,7 +4592,9 @@ def main(argv=None):
 		broken = add(search, 4, 0.90, gate=2.0)
 		suite.equal('a broken gate fails the iteration however good',
 			broken['status'], 'gate-failed')
-		suite.equal('and it is not confirmed', broken['stage'], 'screen')
+		suite.equal('and it stops at the run that broke', broken['n_runs'], 1)
+		suite.equal('which is short of the full count', broken['stage'],
+			'screen')
 		suite.check('a gate-failed iteration is off the frontier',
 			autoopt.frontier(autoopt.all_results(search), 'max')[1]
 			!= broken['id'])
@@ -4654,7 +4605,7 @@ def main(argv=None):
 		suite.equal('and the seed is named', [f['seed']
 			for f in crashed['failures']], [1])
 
-		partial = add(search, 6, 0.99, runs=1, stage='screen')
+		partial = add(search, 6, 0.99, runs=1)
 		suite.equal('an under-depth iteration is partial',
 			partial['status'], 'partial')
 		suite.check('and cannot hold the frontier despite the best score',
@@ -4664,9 +4615,9 @@ def main(argv=None):
 		directory = autoopt.iteration_dir(search, 1)
 		out = call([RUNNER, directory])
 		suite.check('finished seeds are not run again',
-			out.count('already done') == 6, out.count('already done'))
-		suite.equal('and a re-run does not demote a confirmed iteration',
-			autoopt.load_result(search, 1)['n_runs'], 6)
+			out.count('already done') == 3, out.count('already done'))
+		suite.equal('and a re-run keeps every run',
+			autoopt.load_result(search, 1)['n_runs'], 3)
 		suite.check('a re-run of the iteration holding the frontier does not '
 			'announce a new one', 'NEW FRONTIER' not in out
 			and 'still holds the frontier' in out, out[-300:])
@@ -4702,8 +4653,8 @@ def main(argv=None):
 
 		# Leave the files interrupted serial and parallel runners would
 		# have saved. Both candidates are now below the frontier.
-		add(search, 9, 0.70, stage='confirm')
-		for identifier, missing in ((1, (4, 5)), (9, (3, 5))):
+		add(search, 9, 0.70)
+		for identifier, missing in ((1, (1, 2)), (9, (1,))):
 			directory = autoopt.iteration_dir(search, identifier)
 			saved = os.path.join(base, 'saved-{}'.format(identifier))
 			os.mkdir(saved)
@@ -4714,19 +4665,15 @@ def main(argv=None):
 				os.rename(os.path.join(directory, 'runs', name),
 					os.path.join(saved, name))
 
-			out = call([RUNNER, directory, '--stage', 'screen'])
-			suite.check('a screen-only resume spends no confirmation runs',
-				all('seed {}: running'.format(seed) not in out
-					for seed in missing), out)
 			out = call([RUNNER, directory])
 			resumed = autoopt.load_result(search, identifier)
-			suite.check('confirmation resumes and measures only missing seeds',
-				out.count('already done') == 4 and all(
+			suite.check('a resumed iteration measures only missing seeds',
+				out.count('already done') == 3 - len(missing) and all(
 					'seed {}: score'.format(seed) in out for seed in missing),
 				out)
-			suite.equal('a resumed confirmation retains all six seeds',
+			suite.equal('and retains all three',
 				(resumed['status'], resumed['stage'], seeds_of(resumed)),
-				('ok', 'confirmed', [0, 1, 2, 3, 4, 5]))
+				('ok', 'confirmed', [0, 1, 2]))
 
 		print('\nparallel runs')
 		# Six runs that sleep a second each. Serially that is >= 6s; four at
@@ -4738,7 +4685,7 @@ def main(argv=None):
 		call([AUTOOPT, 'init', wide, '--task', 'test',
 			'--command', 'python3 bench.py --seed {seed} --out {out}',
 			'--objective', 'score', '--direction', 'max', '--no-gpu',
-			'--runs', '6', '--staged', '--confirm-runs', '6', '--gpus-per-agent', '4'])
+			'--runs', '6', '--gpus-per-agent', '4'])
 
 		search_wide = os.path.join(wide, 'autooptimize')
 		bench(autoopt.iteration_dir(search_wide, 0), 0.50, sleep=1)
@@ -4758,7 +4705,7 @@ def main(argv=None):
 				- statistics.median(result['objective']['values'])) < 1e-12)
 
 		print('\nminimising')
-		low = make_search(os.path.join(base, 'min'), runs=3, confirm_runs=6,
+		low = make_search(os.path.join(base, 'min'), runs=3,
 			direction='min')
 		call([AUTOOPT, 'new', low, '--id', '1', '--title', 'lower',
 			'--category', 'MISC'])

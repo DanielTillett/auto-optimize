@@ -17,7 +17,7 @@ them. When it refuses a key, it lists every key it accepts.
 
 | To change | Set | Read |
 |---|---|---|
-| The run plan: runs, the time limit, the GPUs, the floor, the worker count, a gate's threshold, the build's variables, the task | `runs_per_iteration`, `confirm_runs`, `staged`, `timeout_seconds`, `gpu`, `gpus_per_agent`, `floor`, `workers`, `gates.<name>.threshold` (`.op`, `.tol`), `build_env.<VAR>`, `task` | `references/layout.md`, *config.json*; a gate: `references/changes.md`, *Changing a gate in place* |
+| The run plan: runs, the time limit, the GPUs, the floor, the worker count, a gate's threshold, the build's variables, the task | `runs_per_iteration`, `timeout_seconds`, `gpu`, `gpus_per_agent`, `floor`, `workers`, `gates.<name>.threshold` (`.op`, `.tol`), `build_env.<VAR>`, `task` | `references/layout.md`, *config.json*; a gate: `references/changes.md`, *Changing a gate in place* |
 | What one run measures and how it is launched | the benchmark, which writes `metrics.json` (any objective, gates and observers); `command` until the baseline has run | `references/layout.md`, *metrics.json — the contract every benchmark meets* |
 | A number recorded from now on, never optimized | `config --add-observer NAME`; it gets its own dashboard chart | `references/changes.md` |
 | How outputs are compared, the timing probe, the first call, the build, the profile | `checks.compare`, `checks.time`, `checks.first_call`, `checks.build`, `checks.profile`, `checks.threads` | `references/step2-baseline.md`, *Write the checks* |
