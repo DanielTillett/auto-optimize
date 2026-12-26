@@ -16,7 +16,7 @@ byte.
 
 ## The prompt
 
-From this folder, in Claude Code:
+From this folder, in your agent:
 
 > Use auto-optimize-code to make fasta_stats.py faster. Time the whole
 > command, `python3 fasta_stats.py genome.fa > stats.tsv`, on a synthetic

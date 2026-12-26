@@ -11,7 +11,7 @@ python3 onehot.py      # prints the encoding of ACGTNacgt
 ```
 
 The README's walkthrough runs a search on this file. To run one yourself, open
-Claude Code in this folder and ask:
+your agent in this folder and ask:
 
 > Use auto-optimize-code to make one_hot_encode in onehot.py faster on a 10
 > Mbp DNA sequence. Its output must stay bitwise identical.
