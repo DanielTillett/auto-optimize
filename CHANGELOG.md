@@ -76,6 +76,8 @@ runs again (`check --id`) against newly cached A0 outputs.
   the next run, rather than kept as the iteration's verdict.
 - `tradeoffs` and the dashboard ask for a retest of an iteration whose last
   measurement was interrupted, which `promote` already refused.
+- `config --set` and the `keep` block refuse `nan` and `inf`: a
+  `keep.min_gain_pct` of `nan` kept a change on a single run.
 - `status --resume` names the file to delete when a brief was cut off before
   its record was written.
 - A stored run is reused only when it finished successfully. A benchmark that

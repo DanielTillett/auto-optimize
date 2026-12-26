@@ -10,9 +10,11 @@
 8. `stages.py next --json` and `--explain`.
 """
 
+import io
 import os
 import sys
 import json
+import contextlib
 import tempfile
 import subprocess
 from unittest import mock
@@ -103,6 +105,16 @@ def main():
 	suite.check('keep_verdict allows n_runs < 3 when min_gain_pct is set',
 		ok_min)
 
+	for value in (float('nan'), float('inf'), 10 ** 400):
+		try:
+			with contextlib.redirect_stderr(io.StringIO()):
+				autoopt.check_keep({'min_gain_pct': value})
+			refused = False
+		except SystemExit:
+			refused = True
+		suite.check('a keep.min_gain_pct of {:.8} in config.json is refused'
+			.format(str(value)), refused)
+
 	with tempfile.TemporaryDirectory(prefix='batch23-') as base:
 		work, root, src = make_repo_search(base)
 
@@ -111,6 +123,10 @@ def main():
 			('keep.confirm=paired', True),
 			('keep.confirm=none', True),
 			('keep.confirm=bogus', False),
+			('keep.min_gain_pct=nan', False),
+			('keep.min_gain_pct=inf', False),
+			('keep.band_k=nan', False),
+			('after.pair_cap_hours=nan', False),
 			('control_every=2', True),
 			('control_every=0', True),
 			('control_every=-1', False),
