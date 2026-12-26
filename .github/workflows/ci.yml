@@ -49,6 +49,10 @@ jobs:
             os: macos-15-intel
           - python-version: "3.13"
             os: macos-15
+          - python-version: "3.15"
+            os: ubuntu-latest
+          - python-version: "3.15"
+            os: macos-15
 
     steps:
       - uses: actions/checkout@v5
@@ -86,6 +90,10 @@ jobs:
           - python-version: "3.9"
             os: macos-15-intel
           - python-version: "3.13"
+            os: macos-15
+          - python-version: "3.15"
+            os: ubuntu-latest
+          - python-version: "3.15"
             os: macos-15
 
     steps:
