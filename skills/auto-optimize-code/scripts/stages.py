@@ -127,6 +127,19 @@ def final(work, root, state):
 	if not ended:
 		return NOT_STARTED, '', {}
 
+	if ended.get('phase') == 'finalizing':
+		return RUNNING, 'finalising cleanup and dashboard snapshot', {
+			'ended': os.path.join(root, 'ended.md')}
+
+	if ended.get('phase') == 'reopening':
+		return RUNNING, 'reopening interrupted; retry `autoopt.py end --reopen`', {
+			'ended': os.path.join(root, 'ended.md')}
+
+	pending = autoopt.pending_winner_id(state.get('pending_winner_change'))
+	if pending is not None:
+		return RUNNING, 'winner promotion for {} incomplete; retry promote --id {}'.format(
+			autoopt.label(root, pending), pending), {'ended': os.path.join(root, 'ended.md')}
+
 	medians = ended.get('medians') or {}
 	paired = ended.get('paired') or {}
 	text = '{} {}: A0 {} -> {}'.format(medians.get('objective', ''),
@@ -182,7 +195,8 @@ def ship(work, root, state):
 
 	ended = autoopt.load_ended(root)
 
-	if not ended:
+	if not ended or ended.get('phase') in ('finalizing', 'reopening') \
+			or state.get('pending_winner_change') is not None:
 		return NOT_STARTED, '', {}
 
 	# A search that kept nothing ends on A0, and there is nothing to ship.
@@ -222,8 +236,16 @@ def ship(work, root, state):
 
 		return RUNNING, PENDING[choice], {}
 
+	winner = (ended.get('winner') or {}).get('id')
 	documents = after.get('ship_documents') or []
 	posted = {name: autoopt.ship_posted(work, name) for name in documents}
+	stale_opt = (posted.get('optimization')
+		and posted['optimization'].get('id') not in (None, winner))
+	if stale_opt:
+		return RUNNING, 'optimization PR {} carries {}; the winner is now {}'.format(
+			posted['optimization']['url'],
+			autoopt.label(root, posted['optimization']['id']),
+			autoopt.label(root, winner)), {}
 	done = [name for name in documents if posted[name]]
 	text = '{} of {} document(s) posted{}'.format(len(done), len(documents),
 		': ' + ', '.join(posted[name]['url'] for name in done) if done else '')
@@ -440,7 +462,11 @@ def log_running(path):
 	jobs = dict((log, what) for log, what, _ in autoopt.background_jobs(
 		os.path.dirname(path)))
 
-	return jobs.get(path) != 'died'
+	if path in jobs:
+		return jobs[path] == 'running'
+	if os.path.exists(path + '.lock'):
+		return autoopt.log_lock_held(path)
+	return True
 
 
 def search_action(work, root, state, config, after, rows):
@@ -552,10 +578,22 @@ def next_action_spec(work, rows):
 			'finish the') else 'setup')
 		return stage, kind, text, argv
 
-	# `end` wrote ended.json and is still cleaning up.
+	# `end` wrote ended.json and is still cleaning up (or died mid-cleanup).
 	if log_running(os.path.join(root, 'end.log')):
 		return 'final', 'wait', '`end` is finishing ({})'.format(os.path.join(
 			root, 'end.log')), None
+
+	if ended.get('phase') == 'finalizing':
+		return 'final', 'agent', NEXT['final'].format(ao=HERE, w=work), None
+
+	if ended.get('phase') == 'reopening':
+		return 'final', 'agent', 'python3 {}/autoopt.py end {} --reopen'.format(
+			HERE, work), None
+
+	pending = autoopt.pending_winner_id(state.get('pending_winner_change'))
+	if pending is not None:
+		return 'final', 'agent', 'python3 {}/autoopt.py promote {} --id {}'.format(
+			HERE, work, pending), None
 
 	for name, status, text, _ in rows:
 		if status == COMPLETE:

@@ -46,6 +46,7 @@ import hashlib
 import platform
 import statistics
 import subprocess
+import contextlib
 
 
 # What an idea changes: the idea miner's ten (references/idea-miner.md),
@@ -772,6 +773,17 @@ LEASE_WAIT_HOURS = 24
 class LeaseExit(SystemExit):
 	"""hold_lease's exit with the code of the run it started under the lease,
 	which a caller can tell from a refusal."""
+
+
+def acknowledge_lease():
+	"""Tell a waiting parent that its allocator started this process, before a
+	refusal (a busy lock, say) that it would otherwise read as no GPU free. The
+	mark stays in the environment: `hold_lease` still checks the devices."""
+
+	mark = os.environ.get('AUTOOPT_LEASE_MARK')
+
+	if mark:
+		open(mark, 'w').close()
 
 
 def hold_lease(config, argv=None):
@@ -2188,7 +2200,7 @@ def drop(args):
 def idea_key(line):
 	"""A short, stable name for one untried line of ideas.md."""
 
-	return hashlib.sha1(line.strip().encode()).hexdigest()[:10]
+	return hashlib.sha1(line.strip().encode(), usedforsecurity=False).hexdigest()[:10]
 
 
 def strike_idea(root, state, identifier):
@@ -2555,7 +2567,6 @@ def new(args):
 			'after_end', False)
 
 	after_end = bool(getattr(args, 'after_end', False))
-	require_open(root, 'fork an iteration', after_end)
 
 	if not args.title or not args.category:
 		fail('new needs --title and --category, or --brief')
@@ -2563,71 +2574,73 @@ def new(args):
 	if args.category not in CATEGORIES:
 		fail('--category must be one of {}'.format(', '.join(CATEGORIES)))
 
-	require_spec(root, 'fork an iteration')
+	with _lifecycle_lock(root, exclusive=False):
+		require_open(root, 'fork an iteration', after_end)
+		require_spec(root, 'fork an iteration')
 
-	with Lock(root):
-		state = load_state(root)
-		existing = iteration_ids(root)
+		with Lock(root):
+			state = load_state(root)
+			existing = iteration_ids(root)
 
-		bare = os.path.join(root, 'repo.git')
-		branches, taken = taken_ids(root)
+			bare = os.path.join(root, 'repo.git')
+			branches, taken = taken_ids(root)
 
-		identifier = args.id if args.id is not None else (
-			max(taken) + 1 if taken else 0)
+			identifier = args.id if args.id is not None else (
+				max(taken) + 1 if taken else 0)
 
-		if identifier in existing:
-			fail('iteration {} already exists at {}'.format(identifier,
-				iteration_dir(root, identifier)))
+			if identifier in existing:
+				fail('iteration {} already exists at {}'.format(identifier,
+					iteration_dir(root, identifier)))
 
-		parent = args.parent if args.parent is not None else state['root']
+			parent = args.parent if args.parent is not None else state['root']
 
-		check_fork(root, config, state, parent)
+			check_fork(root, config, state, parent)
 
-		target = iteration_dir(root, identifier)
-		checkout = checkout_dir(root, identifier, config)
+			target = iteration_dir(root, identifier)
+			checkout = checkout_dir(root, identifier, config)
 
-		if subprocess.run(['git', '-C', os.path.join(root, 'repo.git'),
-			'rev-parse', '--verify', '-q', 'autoopt/{}^{{commit}}'.format(parent)],
-			capture_output=True).returncode != 0:
-			fail('{} has no commit to fork from yet: run it first{}'.format(
-				label(root, parent), ' (the baseline, step 2: '
-				'references/step2-baseline.md)' if parent == 0 else ''))
+			if subprocess.run(['git', '-C', os.path.join(root, 'repo.git'),
+				'rev-parse', '--verify', '-q', 'autoopt/{}^{{commit}}'.format(parent)],
+				capture_output=True).returncode != 0:
+				fail('{} has no commit to fork from yet: run it first{}'.format(
+					label(root, parent), ' (the baseline, step 2: '
+					'references/step2-baseline.md)' if parent == 0 else ''))
 
-		if identifier in branches:
-			fail('a branch named autoopt/{} already exists in {}, left by an '
-				'iteration that was moved aside; pick another --id, or omit '
-				'it to take the next free one'.format(identifier, bare))
+			if identifier in branches:
+				fail('a branch named autoopt/{} already exists in {}, left by an '
+					'iteration that was moved aside; pick another --id, or omit '
+					'it to take the next free one'.format(identifier, bare))
 
-		if checkout != target:
-			os.makedirs(target)
-
-		try:
-			git('-C', bare, 'worktree', 'add', '-q', '-b',
-				'autoopt/{}'.format(identifier), checkout,
-				'autoopt/{}'.format(parent))
-		except RuntimeError as error:
 			if checkout != target:
-				os.rmdir(target)
-			fail('could not create iteration {}: {}'.format(identifier,
-				error))
+				os.makedirs(target)
 
-		meta = {'id': identifier, 'parent': parent,
-			'round': state['round'], 'title': args.title,
-			'category': args.category, 'topic': args.topic or '',
-			'branch': 'autoopt/{}'.format(identifier), 'created': now(),
-			# The idea miner's last finished stage: the dashboard draws a
-			# stage boundary where it changes.
-			'mining_stage': (state.get('mining') or {}).get('done', 0)}
-		if args.predict is not None:
-			meta['prediction'] = {'delta': args.predict,
-				'basis': args.predict_basis or ''}
-		if args.control:
-			meta['control'] = True
-		if args.idea_key:
-			meta['idea_key'] = args.idea_key
-		if after_end:
-			meta['after_end'] = True
-		write_meta(root, identifier, meta)
+			try:
+				git('-C', bare, 'worktree', 'add', '-q', '-b',
+					'autoopt/{}'.format(identifier), checkout,
+					'autoopt/{}'.format(parent))
+			except RuntimeError as error:
+				if checkout != target:
+					os.rmdir(target)
+				fail('could not create iteration {}: {}'.format(identifier,
+					error))
+
+			meta = {'id': identifier, 'parent': parent,
+				'round': state['round'], 'title': args.title,
+				'category': args.category, 'topic': args.topic or '',
+				'branch': 'autoopt/{}'.format(identifier), 'created': now(),
+				# The idea miner's last finished stage: the dashboard draws a
+				# stage boundary where it changes.
+				'mining_stage': (state.get('mining') or {}).get('done', 0)}
+			if args.predict is not None:
+				meta['prediction'] = {'delta': args.predict,
+					'basis': args.predict_basis or ''}
+			if args.control:
+				meta['control'] = True
+			if args.idea_key:
+				meta['idea_key'] = args.idea_key
+			if after_end:
+				meta['after_end'] = True
+			write_meta(root, identifier, meta)
 
 	# The directory and nothing else, on either stream: callers take it with
 	# `DIR=$(autoopt.py new ...)` or read the last line of the output. The
@@ -2786,72 +2799,78 @@ def mine(args):
 	config = load_config(root)
 
 	if not getattr(args, 'done', False):
-		require_open(root, 'open an idea-miner stage')
+		lock_ctx = _lifecycle_lock(root, exclusive=False)
+	else:
+		lock_ctx = contextlib.nullcontext()
 
-	with Lock(root):
-		state = load_state(root)
-		mining = state.setdefault('mining', {'stage': 0, 'done': 0})
+	with lock_ctx:
+		if not getattr(args, 'done', False):
+			require_open(root, 'open an idea-miner stage')
 
-		if args.done:
-			if mining['stage'] <= mining['done']:
-				fail('no stage of the idea miner is open')
-			for line in stage_append(root, mining['stage']):
-				print(line)
-			mining['done'] = mining['stage']
-			mining['finished'] = now()
+		with Lock(root):
+			state = load_state(root)
+			mining = state.setdefault('mining', {'stage': 0, 'done': 0})
+
+			if args.done:
+				if mining['stage'] <= mining['done']:
+					fail('no stage of the idea miner is open')
+				for line in stage_append(root, mining['stage']):
+					print(line)
+				mining['done'] = mining['stage']
+				mining['finished'] = now()
+				save_state(root, state)
+				untried, _ = idea_counts(root)
+				print('stage S{} closed; ideas.md holds {} untried idea(s). '
+					'Iterations created from now on carry S{}.'.format(
+						mining['done'], untried, mining['done']))
+				return 0
+
+			require_interview(root, 'start the idea miner')
+
+			if (not mining['stage'] and not args.without_profile
+					and (config.get('checks') or {}).get('profile')
+					and not os.path.exists(profile_path(root, 0))):
+				fail('stage S1 prices its ideas against A0\'s profile, which '
+					'does not exist yet ({}): the setup subagent writes it after '
+					'the baseline. Start the miner once setup is done, or pass '
+					'--without-profile to start it blind'.format(
+						profile_path(root, 0)))
+
+			if mining['stage'] > mining['done'] and not args.force:
+				fail('stage S{} of the idea miner is still open (started {}): one '
+					'miner runs at a time. If its subagent died, pass --force to '
+					'open the next stage'.format(mining['stage'],
+						mining.get('started', '?')))
+
+			iterations = iteration_budget(root, config)
+
+			if iterations['spent']:
+				fail('the budget is {} iteration(s) (after.budget_iterations) and '
+					'{} are used, so no new ideas are needed: the search stops '
+					'for `budget` once they settle. With the user\'s yes, raise '
+					'it: `autoopt.py config <work> --set '
+					'after.budget_iterations=<more> --reason "<their words>"`'
+					.format(iterations['budget'], iterations['used']))
+
+			budget = (config.get('after') or {}).get('budget_stages')
+
+			if budget and mining['done'] >= budget:
+				fail('the budget is {} idea-miner stage(s) (after.budget_stages) '
+					'and S{} has closed, so no further stage opens. Brief the {} '
+					'untried idea(s) left; once none is left the search stops for '
+					'`budget` (references/step3-rounds.md, *When to stop*). With '
+					'the user\'s yes, raise it: `autoopt.py config <work> --set '
+					'after.budget_stages=<more> --reason "<their words>"`'.format(
+						budget, mining['done'], idea_counts(root)[0]))
+
+			settled = sorted(r['id'] for r in all_results(root))
+			seen = set(mining.get('seen') or [])
+			fresh = [identifier for identifier in settled if identifier not in seen]
+			mining['stage'] += 1
+			mining['started'] = now()
+			mining['seen'] = settled
 			save_state(root, state)
-			untried, _ = idea_counts(root)
-			print('stage S{} closed; ideas.md holds {} untried idea(s). '
-				'Iterations created from now on carry S{}.'.format(
-					mining['done'], untried, mining['done']))
-			return 0
-
-		require_interview(root, 'start the idea miner')
-
-		if (not mining['stage'] and not args.without_profile
-				and (config.get('checks') or {}).get('profile')
-				and not os.path.exists(profile_path(root, 0))):
-			fail('stage S1 prices its ideas against A0\'s profile, which '
-				'does not exist yet ({}): the setup subagent writes it after '
-				'the baseline. Start the miner once setup is done, or pass '
-				'--without-profile to start it blind'.format(
-					profile_path(root, 0)))
-
-		if mining['stage'] > mining['done'] and not args.force:
-			fail('stage S{} of the idea miner is still open (started {}): one '
-				'miner runs at a time. If its subagent died, pass --force to '
-				'open the next stage'.format(mining['stage'],
-					mining.get('started', '?')))
-
-		iterations = iteration_budget(root, config)
-
-		if iterations['spent']:
-			fail('the budget is {} iteration(s) (after.budget_iterations) and '
-				'{} are used, so no new ideas are needed: the search stops '
-				'for `budget` once they settle. With the user\'s yes, raise '
-				'it: `autoopt.py config <work> --set '
-				'after.budget_iterations=<more> --reason "<their words>"`'
-				.format(iterations['budget'], iterations['used']))
-
-		budget = (config.get('after') or {}).get('budget_stages')
-
-		if budget and mining['done'] >= budget:
-			fail('the budget is {} idea-miner stage(s) (after.budget_stages) '
-				'and S{} has closed, so no further stage opens. Brief the {} '
-				'untried idea(s) left; once none is left the search stops for '
-				'`budget` (references/step3-rounds.md, *When to stop*). With '
-				'the user\'s yes, raise it: `autoopt.py config <work> --set '
-				'after.budget_stages=<more> --reason "<their words>"`'.format(
-					budget, mining['done'], idea_counts(root)[0]))
-
-		settled = sorted(r['id'] for r in all_results(root))
-		seen = set(mining.get('seen') or [])
-		fresh = [identifier for identifier in settled if identifier not in seen]
-		mining['stage'] += 1
-		mining['started'] = now()
-		mining['seen'] = settled
-		save_state(root, state)
-		stage = mining['stage']
+			stage = mining['stage']
 
 	with open(spec_path(root)) as infile:
 		spec = infile.read()
@@ -3132,51 +3151,53 @@ def loop(args):
 	root = resolve(args.root)
 	config = load_config(root)
 
-	if not args.done and not args.stop:
-		require_open(root, 'open a search phase')
+	with contextlib.ExitStack() as loop_stack:
+		if not args.done and not args.stop:
+			loop_stack.enter_context(_lifecycle_lock(root, exclusive=False))
+			require_open(root, 'open a search phase')
 
-	with Lock(root):
-		state = load_state(root)
-		record = state.setdefault('loop', {'phase': 0})
+		with Lock(root):
+			state = load_state(root)
+			record = state.setdefault('loop', {'phase': 0})
 
-		if args.stop:
-			if not record.get('open'):
-				fail('no search phase is open')
-			record['stop'] = now()
-			save_state(root, state)
-			print('phase {} asked to stop: its next `brief --next` briefs '
-				'nothing; close after outstanding work settles'.format(
+			if args.stop:
+				if not record.get('open'):
+					fail('no search phase is open')
+				record['stop'] = now()
+				save_state(root, state)
+				print('phase {} asked to stop: its next `brief --next` briefs '
+					'nothing; close after outstanding work settles'.format(
+						record['phase']))
+				return 0
+
+			if args.done:
+				if not record.get('open'):
+					fail('no search phase is open')
+				record['open'] = False
+				record['finished'] = now()
+				save_state(root, state)
+				print('phase {} closed; show the round summaries'.format(
 					record['phase']))
-			return 0
+				return 0
 
-		if args.done:
-			if not record.get('open'):
-				fail('no search phase is open')
-			record['open'] = False
-			record['finished'] = now()
+			if record.get('open') and not args.force:
+				fail('search phase {} is open (since {}): '
+					'continue it with status --resume'.format(
+						record['phase'], record.get('started')))
+
+			step2 = state.get('setup') or {}
+			if step2 and step2.get('status') != 'done':
+				fail('step 2 is still with the setup subagent: start the '
+					'phase once `setup --done` has closed it')
+			if step2 and not (state.get('mining') or {}).get('done'):
+				fail('the idea miner\'s S1 is still running: start the '
+					'phase once mining is done')
+
+			record.update(phase=record.get('phase', 0) + 1, open=True,
+				started=now(), settled_at_start=settled_count(root), stop=None)
+			was, now_spread = refresh_band(root, state)
 			save_state(root, state)
-			print('phase {} closed; show the round summaries'.format(
-				record['phase']))
-			return 0
-
-		if record.get('open') and not args.force:
-			fail('search phase {} is open (since {}): '
-				'continue it with status --resume'.format(
-					record['phase'], record.get('started')))
-
-		step2 = state.get('setup') or {}
-		if step2 and step2.get('status') != 'done':
-			fail('step 2 is still with the setup subagent: start the '
-				'phase once `setup --done` has closed it')
-		if step2 and not (state.get('mining') or {}).get('done'):
-			fail('the idea miner\'s S1 is still running: start the '
-				'phase once mining is done')
-
-		record.update(phase=record.get('phase', 0) + 1, open=True,
-			started=now(), settled_at_start=settled_count(root), stop=None)
-		was, now_spread = refresh_band(root, state)
-		save_state(root, state)
-		phase = record['phase']
+			phase = record['phase']
 
 	scripts = os.path.dirname(os.path.abspath(__file__))
 	work = os.path.dirname(root)
@@ -4673,13 +4694,36 @@ def load_ended(root):
 	return read_json(path) if os.path.exists(path) else None
 
 
-def require_ended(root, what):
-	"""Refuse `what` until the search has ended: after_end reads ended.json."""
+def pending_winner_id(pending):
+	"""Iteration id from `state['pending_winner_change']` (dict or legacy int)."""
 
-	if load_ended(root) is None:
+	if isinstance(pending, dict):
+		return pending.get('id')
+	return pending
+
+
+def require_ended(root, what):
+	"""Refuse `what` until the search has finished ending and has no pending
+	winner update: after_end reads ended.json."""
+
+	ended = load_ended(root)
+	if ended is None:
 		fail('the search has not ended, so it cannot {}: run `python3 {} end '
 			'{}` first (references/step4-final.md)'.format(what,
 			os.path.join(SCRIPTS, 'autoopt.py'), os.path.dirname(root)))
+	if ended.get('phase') in ('finalizing', 'reopening'):
+		action = ('finalising (phase=finalizing)' if ended.get('phase') == 'finalizing'
+			else 'reopening (phase=reopening)')
+		retry = 'end' if ended.get('phase') == 'finalizing' else 'end --reopen'
+		fail('the search is still {}, so it cannot {}: wait for `end` to '
+			'finish or re-run `python3 {} {} {}`'.format(action, what,
+			os.path.join(SCRIPTS, 'autoopt.py'), retry, os.path.dirname(root)))
+	pending = pending_winner_id((load_state(root) or {}).get('pending_winner_change'))
+	if pending is not None:
+		fail('promotion of {} is incomplete (pending_winner_change), so it '
+			'cannot {}: retry `python3 {} promote {} --id {}` first'.format(
+			label(root, pending), what, os.path.join(SCRIPTS, 'autoopt.py'),
+			os.path.dirname(root), pending))
 
 
 def require_open(root, what, after_end=False):
@@ -4687,6 +4731,14 @@ def require_open(root, what, after_end=False):
 	the end (a notice, a fix, a clean-up) says so with `--after-end`."""
 
 	ended = load_ended(root)
+
+	if ended is not None and ended.get('phase') in ('finalizing', 'reopening'):
+		retry = 'end' if ended.get('phase') == 'finalizing' else 'end --reopen'
+		fail('the search is still {} (phase={}), so it cannot {}: wait for '
+			'`end` to finish or re-run `python3 {} {} {}`'.format(
+				'finalising' if ended.get('phase') == 'finalizing' else 'reopening',
+				ended.get('phase'), what, os.path.join(SCRIPTS, 'autoopt.py'),
+				retry, os.path.dirname(root)))
 
 	if ended is not None and not after_end:
 		fail('the search ended on {}, so it cannot {}: `end --reopen` '
@@ -4772,10 +4824,77 @@ def winner_record(root, config, winner):
 		'title': result.get('title') or meta.get('title'),
 		'category': category_of(dict(meta, id=winner)),
 		'path': [label(root, i) for i in lineage(root, winner)],
+		'commit': result.get('commit'),
+		'harness_fingerprint': result.get('harness_fingerprint'),
+		'finished': result.get('finished'),
+		'measurement_id': result.get('measurement_id'),
+		'values': (result.get('objective') or {}).get('values'),
 		'median': (result.get('objective') or {}).get('median'),
 		'gates': {name: {'op': gate.get('op'), 'threshold': gate.get('threshold'),
 			'worst': gate.get('worst'), 'pass': gate.get('pass')}
 			for name, gate in (result.get('gates') or {}).items()}}
+
+
+def winner_mismatch(root, identifier=None):
+	"""Return a refusal message if the live result of the recorded winner no
+	longer matches what `ended.json` recorded when the search ended (or after
+	the last recorded winner change), else None."""
+
+	ended = load_ended(root)
+	if ended is None:
+		return None
+	recorded = ended.get('winner') or {}
+	winner_id = recorded.get('id', 0)
+	if identifier is not None and identifier != winner_id:
+		return None
+	if winner_id == 0:
+		return None
+	live = load_result(root, winner_id) or {}
+	unfinished = unfinished_measurement(root, winner_id, live)
+	if unfinished:
+		return unfinished
+	if live.get('status') != 'ok':
+		return ('recorded winner {} is now {}; reopen or promote a new '
+			'winner before shipping'.format(label(root, winner_id),
+				live.get('status', 'unfinished')))
+	if (live.get('keep') or {}).get('verdict') == 'pending-confirm':
+		return ('recorded winner {} is awaiting paired confirmation; reopen '
+			'or finish confirmation before shipping'.format(
+				label(root, winner_id)))
+	live_median = (live.get('objective') or {}).get('median')
+	live_values = (live.get('objective') or {}).get('values')
+	if (recorded.get('commit') is not None
+			and live.get('commit') != recorded.get('commit')):
+		return ('recorded winner {} commit changed ({} -> {}) since ending; '
+			'reopen or record a new winner before shipping'.format(
+				label(root, winner_id), str(recorded.get('commit'))[:10],
+				str(live.get('commit') or '?')[:10]))
+	if 'median' in recorded and live_median != recorded.get('median'):
+		return ('recorded winner {} median changed ({} -> {}) since ending; '
+			'reopen or record a new winner before shipping'.format(
+				label(root, winner_id), recorded.get('median'), live_median))
+	if ('values' in recorded and recorded.get('values') is not None
+			and live_values != recorded.get('values')):
+		return ('recorded winner {} run values changed since ending; reopen '
+			'or record a new winner before shipping'.format(
+				label(root, winner_id)))
+	if ('harness_fingerprint' in recorded
+			and live.get('harness_fingerprint')
+				!= recorded.get('harness_fingerprint')):
+		return ('recorded winner {} harness fingerprint changed since ending; '
+			'reopen or record a new winner before shipping'.format(
+				label(root, winner_id)))
+	if ('measurement_id' in recorded and recorded.get('measurement_id') is not None
+			and live.get('measurement_id') != recorded.get('measurement_id')):
+		return ('recorded winner {} measurement changed since ending; reopen '
+			'or record a new winner before shipping'.format(
+				label(root, winner_id)))
+	if ('finished' in recorded
+			and live.get('finished') != recorded.get('finished')):
+		return ('recorded winner {} measurement changed since ending; reopen '
+			'or record a new winner before shipping'.format(
+				label(root, winner_id)))
+	return None
 
 
 def end_unsettled(root, state):
@@ -4961,11 +5080,93 @@ def refresh_notes(root):
 
 
 def write_ended(root, config, ended):
+	# Render and atomically replace ended.md BEFORE committing ended.json so an
+	# interruption while generating the summary never leaves phase='complete'
+	# with an empty or half-written ended.md.
+	md_text = ended_markdown(root, config, ended)
+	md_path = os.path.join(root, 'ended.md')
+	md_tmp = '{}.{}.tmp'.format(md_path, os.getpid())
+	try:
+		with open(md_tmp, 'w') as out:
+			out.write(md_text)
+		os.replace(md_tmp, md_path)
+	except BaseException:
+		if os.path.lexists(md_tmp):
+			try:
+				os.remove(md_tmp)
+			except OSError:
+				pass
+		raise
+
 	write_json(ended_path(root), ended)
 	refresh_notes(root)
 
-	with open(os.path.join(root, 'ended.md'), 'w') as out:
-		out.write(ended_markdown(root, config, ended))
+
+@contextlib.contextmanager
+def _iteration_lock(root, identifier):
+	"""Non-blocking exclusive lock matching `run_iteration.py:iteration_lock`
+	(`iterations/<id>/.runner.lock`) so after-end promotion cannot race a live
+	runner on the same iteration."""
+
+	path = os.path.join(iteration_dir(root, identifier), '.runner.lock')
+	os.makedirs(os.path.dirname(path), exist_ok=True)
+	handle = open(path, 'a+')
+	try:
+		try:
+			fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except OSError:
+			fail('{} is currently being run by run_iteration.py; wait for it '
+				'to finish before promoting'.format(label(root, identifier)))
+		yield
+	finally:
+		try:
+			fcntl.flock(handle, fcntl.LOCK_UN)
+		finally:
+			handle.close()
+
+
+@contextlib.contextmanager
+def _end_lock(root):
+	"""Non-blocking exclusive lock preventing concurrent `end` / `end --reopen`."""
+
+	path = os.path.join(root, 'end.lock')
+	handle = open(path, 'a+')
+	try:
+		try:
+			fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except OSError:
+			fail('another `end` or `end --reopen` is already running for this search')
+		yield
+	finally:
+		try:
+			fcntl.flock(handle, fcntl.LOCK_UN)
+		finally:
+			handle.close()
+
+
+@contextlib.contextmanager
+def _lifecycle_lock(root, exclusive=False):
+	"""Shared/exclusive lifecycle lock coordinating active runners (`run_iteration.py`,
+	shared) against `end` / `end --reopen` (exclusive). Always acquired after `_end_lock`
+	and before `Lock(root)`."""
+
+	path = os.path.join(root, 'lifecycle.lock')
+	handle = open(path, 'a+')
+	mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+	try:
+		try:
+			fcntl.flock(handle, mode | fcntl.LOCK_NB)
+		except OSError:
+			if exclusive:
+				fail('a runner is currently active for this search; wait for it '
+					'to finish before ending or reopening')
+			fail('the search is currently ending or reopening; wait for it to finish')
+		yield
+	finally:
+		try:
+			fcntl.flock(handle, fcntl.LOCK_UN)
+		finally:
+			handle.close()
 
 
 def end(args):
@@ -4985,112 +5186,173 @@ def end(args):
 		return detach(os.path.abspath(__file__), sys.argv[1:], os.path.join(
 			root, 'end.log'), root)
 
-	if load_ended(root) is not None:
-		fail('the search already ended on {}: `end --reopen` to reopen it'
-			.format(load_ended(root).get('ended_at')))
+	with contextlib.ExitStack() as end_stack:
+		end_stack.enter_context(_end_lock(root))
+		end_stack.enter_context(_lifecycle_lock(root, exclusive=True))
+		existing = load_ended(root)
+		if existing is not None and existing.get('phase') == 'reopening':
+			fail('the search is mid-reopen (phase=reopening); finish with '
+				'`autoopt.py end --reopen` first')
+		resuming = existing is not None and existing.get('phase') == 'finalizing'
 
-	state = load_state(root)
-	flying = end_unsettled(root, state)
+		if existing is not None and not resuming:
+			fail('the search already ended on {}: `end --reopen` to reopen it'
+				.format(existing.get('ended_at')))
 
-	if flying:
-		fail('the search cannot end while:\n  - {}'.format('\n  - '.join(
-			flying)))
+		if resuming:
+			ended = existing
+			winner = (ended.get('winner') or {}).get('id', 0)
+			flying = end_unsettled(root, load_state(root))
+			if flying:
+				fail('cannot resume ending while:\n  - {}'.format('\n  - '.join(
+					flying)))
+			if winner != 0:
+				recorded_w = ended.get('winner') or {}
+				winner_res = load_result(root, winner) or {}
+				if winner_res.get('status') != 'ok':
+					fail('winner {} is now {}; run `autoopt.py end --reopen` and '
+						'end again'.format(label(root, winner),
+							winner_res.get('status', 'unfinished')))
+				if (winner_res.get('keep') or {}).get('verdict') == 'pending-confirm':
+					fail('winner {} is awaiting paired confirmation; run '
+						'`autoopt.py end --reopen` and end again'.format(
+							label(root, winner)))
+				problem = measured_problem(root, config, winner)
+				if problem:
+					fail('winner {} failed eligibility during finalisation: {}; '
+						'run `autoopt.py end --reopen` and end again'.format(
+							label(root, winner), problem))
+				if not _identity_matches(_measurement_identity(winner_res),
+						recorded_w):
+					fail('winner {} measurement changed during finalisation; run '
+						'`autoopt.py end --reopen` and end again'.format(
+							label(root, winner)))
+		else:
+			state = load_state(root)
+			flying = end_unsettled(root, state)
 
-	winner = resolve_id(root, config, args.id if args.id is not None
-		else 'best')
+			if flying:
+				fail('the search cannot end while:\n  - {}'.format('\n  - '.join(
+					flying)))
 
-	# A search that kept nothing ends on A0: there is nothing to pair and
-	# nothing to ship, and the record says so. A0 is never chosen over a
-	# change that was kept.
-	if winner == 0 and resolve_id(root, config, 'best') != 0:
-		fail('A0 is the baseline, not a winner: the search kept {}, which '
-			'`end` ends on by default'.format(label(root, resolve_id(root,
-				config, 'best'))))
+			winner = resolve_id(root, config, args.id if args.id is not None
+				else 'best')
 
-	if winner != 0:
-		status = (load_result(root, winner) or {}).get('status', 'unfinished')
-		if status != 'ok':
-			fail('{} is {}; only a passing iteration can win'.format(
-				label(root, winner), status))
+			# A search that kept nothing ends on A0: there is nothing to pair and
+			# nothing to ship, and the record says so. A0 is never chosen over a
+			# change that was kept.
+			if winner == 0 and resolve_id(root, config, 'best') != 0:
+				fail('A0 is the baseline, not a winner: the search kept {}, which '
+					'`end` ends on by default'.format(label(root, resolve_id(root,
+						config, 'best'))))
 
-		problem = measured_problem(root, config, winner)
+			if winner != 0:
+				winner_res = load_result(root, winner) or {}
+				status = winner_res.get('status', 'unfinished')
+				if status != 'ok':
+					fail('{} is {}; only a passing iteration can win'.format(
+						label(root, winner), status))
+				if (winner_res.get('keep') or {}).get('verdict') == 'pending-confirm':
+					fail('{} is awaiting paired confirmation (keep.verdict is '
+						'pending-confirm); finish run_iteration.py before ending'
+						.format(label(root, winner)))
 
-		if problem:
-			fail(problem)
+				problem = measured_problem(root, config, winner)
 
-	reason = end_reason(root, config, state, args.reason)
-	paired = None
+				if problem:
+					fail(problem)
 
-	if winner != 0 and (config.get('checks') or {}).get('time'):
-		# After every refusal above, so an ending that will not happen does
-		# not queue for a GPU first.
-		hold_lease(config)
-		code = run_final(root, config, winner)
+			reason = end_reason(root, config, state, args.reason)
+			paired = None
 
-		if code != 0:
-			fail('final did not finish ({}): fix it and run `end` again; '
-				'nothing was written or deleted'.format(code))
+			if winner != 0 and (config.get('checks') or {}).get('time'):
+				# After every refusal above, so an ending that will not happen does
+				# not queue for a GPU first. Without a lease, hold_lease runs this
+				# command again under gpu_command and exits with its code: release
+				# the locks for that child, which repeats the checks.
+				if config.get('gpu', True) and not os.environ.get('CUDA_VISIBLE_DEVICES'):
+					end_stack.pop_all().close()
+				hold_lease(config)
+				code = run_final(root, config, winner)
 
-		paired = read_json(os.path.join(root, 'final.json'))
-		p_entry = (paired or {}).get('paired') or {}
-		if p_entry.get('verdict') == 'B worse':
-			timed = is_time_objective(config)
-			summary_bits = (' ({:+.3g}, {}/{}, p = {:.2g})'.format(
-				p_entry['median'], p_entry['wins'], p_entry['pairs'],
-				p_entry['p']) if 'median' in p_entry else '')
-			if timed and not getattr(args, 'accept_worse', False):
-				fail('paired timing found {} is worse than A0{}; stopping '
-					'before cleanup. Re-run with --accept-worse to end on it '
-					'anyway, or choose another winner with --id'.format(
-						label(root, winner), summary_bits))
-			sys.stderr.write('WARNING: paired timing found {} is worse than '
-				'A0{}; proceeding because {}\n'.format(label(root, winner),
-					summary_bits, '--accept-worse was passed' if timed
-					else 'the objective is not time'))
+				if code != 0:
+					fail('final did not finish ({}): fix it and run `end` again; '
+						'nothing was written or deleted'.format(code))
 
-	round_number = state.get('round', 1)
-	summary_path = None
-	members = [i for i in iteration_ids(root) if i and (load_meta(root, i)
-		or {}).get('round') == round_number]
+				paired = read_json(os.path.join(root, 'final.json'))
+				p_entry = (paired or {}).get('paired') or {}
+				if p_entry.get('verdict') == 'B worse':
+					timed = is_time_objective(config)
+					summary_bits = (' ({:+.3g}, {}/{}, p = {:.2g})'.format(
+						p_entry['median'], p_entry['wins'], p_entry['pairs'],
+						p_entry['p']) if 'median' in p_entry else '')
+					if timed and not getattr(args, 'accept_worse', False):
+						fail('paired timing found {} is worse than A0{}; stopping '
+							'before cleanup. Re-run with --accept-worse to end on it '
+							'anyway, or choose another winner with --id'.format(
+								label(root, winner), summary_bits))
+					sys.stderr.write('WARNING: paired timing found {} is worse than '
+						'A0{}; proceeding because {}\n'.format(label(root, winner),
+							summary_bits, '--accept-worse was passed' if timed
+							else 'the objective is not time'))
 
-	if members and all(os.path.exists(os.path.join(iteration_dir(root, i),
-			'README.md')) for i in members):
-		summary_path, lines = write_round_summary(root, config, round_number)
+			round_number = state.get('round', 1)
+			summary_path = None
+			members = [i for i in iteration_ids(root) if i and (load_meta(root, i)
+				or {}).get('round') == round_number]
 
-		if summary_path:
-			print('wrote the round summary {}'.format(summary_path))
-	elif members:
-		print('round {} has iterations with no README ({}): its summary is '
-			'not written'.format(round_number, ', '.join(label(root, i) for i
-			in members if not os.path.exists(os.path.join(iteration_dir(root,
-			i), 'README.md')))))
+			if members and all(os.path.exists(os.path.join(iteration_dir(root, i),
+					'README.md')) for i in members):
+				summary_path, lines = write_round_summary(root, config, round_number)
 
-	results = all_results(root)
-	winning = winning_iterations(root, config, winner)
-	zero = (load_result(root, 0) or {}).get('objective', {}).get('median')
-	record = winner_record(root, config, winner)
-	ended = {'schema_version': SCHEMA_VERSION, 'ended_at': now(),
-		'reason': reason, 'winner': record,
-		'paired': paired, 'medians': {'A0': zero, 'winner': record['median'],
-		'objective': config['objective']['name'], 'direction':
-		config['objective']['direction'], 'unit': config['objective'].get(
-		'unit')}, 'counts': {'rounds': round_number, 'iterations': len([
-		r for r in results if r['id'] != 0]), 'winning_iterations':
-		len(winning)}, 'winning_iterations': winning,
-		'round_summary': summary_path, 'cleanup': None, 'dashboard': None,
-		'winner_changes': [], 'machine': machine_record()}
+				if summary_path:
+					print('wrote the round summary {}'.format(summary_path))
+			elif members:
+				print('round {} has iterations with no README ({}): its summary is '
+					'not written'.format(round_number, ', '.join(label(root, i) for i
+					in members if not os.path.exists(os.path.join(iteration_dir(root,
+					i), 'README.md')))))
 
-	# The record first: a failure below leaves a search that has ended.
-	write_ended(root, config, ended)
-	ended['cleanup'] = end_cleanup(root, config, winner)
-	folder = os.path.join(root, 'final')
-	os.makedirs(folder, exist_ok=True)
-	snapshot = os.path.join(folder, 'dashboard.html')
-	code, output = run_dashboard(root, '--export', snapshot)
-	ended['dashboard'] = {'snapshot': snapshot if code == 0 else None,
-		'snapshot_error': None if code == 0 else output[-300:],
-		'publisher_stopped': False}
-	write_ended(root, config, ended)
+			results = all_results(root)
+			winning = winning_iterations(root, config, winner)
+			zero = (load_result(root, 0) or {}).get('objective', {}).get('median')
+			record = winner_record(root, config, winner)
+			ended = {'schema_version': SCHEMA_VERSION, 'phase': 'finalizing',
+				'ended_at': now(), 'reason': reason, 'winner': record,
+				'paired': paired, 'medians': {'A0': zero, 'winner': record['median'],
+				'objective': config['objective']['name'], 'direction':
+				config['objective']['direction'], 'unit': config['objective'].get(
+				'unit')}, 'counts': {'rounds': round_number, 'iterations': len([
+				r for r in results if r['id'] != 0]), 'winning_iterations':
+				len(winning)}, 'winning_iterations': winning,
+				'round_summary': summary_path, 'cleanup': None, 'dashboard': None,
+				'winner_changes': [], 'machine': machine_record()}
+
+			# Persist phase=finalizing first so an interruption mid-cleanup is
+			# visible to stages.py and resumable by re-running `end`.
+			with Lock(root):
+				write_ended(root, config, ended)
+
+		if ended.get('cleanup') is None:
+			ended['cleanup'] = end_cleanup(root, config, winner)
+			# Checkpoint cleanup accounting before starting dashboard export so
+			# resuming after an interrupted export preserves the removed counts.
+			with Lock(root):
+				write_json(ended_path(root), ended)
+		folder = os.path.join(root, 'final')
+		os.makedirs(folder, exist_ok=True)
+		snapshot = os.path.join(folder, 'dashboard.html')
+		if ended.get('dashboard') is None:
+			code, output = run_dashboard(root, '--export', snapshot)
+			ended['dashboard'] = {'snapshot': snapshot if code == 0 else None,
+				'snapshot_error': None if code == 0 else output[-300:],
+				'publisher_stopped': False}
+		else:
+			code = 0 if ended['dashboard'].get('snapshot') else 1
+			output = ended['dashboard'].get('snapshot_error') or ''
+		ended['phase'] = 'complete'
+		with Lock(root):
+			write_ended(root, config, ended)
 
 	with open(os.path.join(root, 'ended.md')) as handle:
 		print(handle.read())
@@ -5156,19 +5418,22 @@ def reopen_holds(root):
 		return []
 
 
-def hold_reopen(root, by, reason):
+def hold_reopen(root, by, reason, **extra):
 	"""Record that `by` shipped the winner, so `end --reopen` refuses;
 	a `reason` of None withdraws `by`'s hold."""
 
-	holds = [hold for hold in reopen_holds(root) if hold.get('by') != by]
+	with Lock(root):
+		holds = [hold for hold in reopen_holds(root) if hold.get('by') != by]
 
-	if reason:
-		holds.append({'by': by, 'reason': reason, 'at': now()})
+		if reason:
+			entry = {'by': by, 'reason': reason, 'at': now()}
+			entry.update(extra)
+			holds.append(entry)
 
-	if holds:
-		write_json(reopen_lock_path(root), {'holds': holds})
-	elif os.path.exists(reopen_lock_path(root)):
-		os.remove(reopen_lock_path(root))
+		if holds:
+			write_json(reopen_lock_path(root), {'holds': holds})
+		elif os.path.exists(reopen_lock_path(root)):
+			os.remove(reopen_lock_path(root))
 
 
 def end_reopen(root, config):
@@ -5177,45 +5442,56 @@ def end_reopen(root, config):
 	winner is shipped (`reopen-lock.json`). The clean-up is not undone
 	(`restore --id`)."""
 
-	ended = load_ended(root)
+	with _end_lock(root), _lifecycle_lock(root, exclusive=True):
+		ended = load_ended(root)
 
-	if ended is None:
-		fail('the search has not ended: there is nothing to reopen')
+		if ended is None:
+			fail('the search has not ended: there is nothing to reopen')
 
-	held = reopen_holds(root)
+		held = reopen_holds(root)
 
-	if held:
-		fail('the search cannot be reopened: {}. Change the winner with a '
-			'new iteration made with --after-end instead'.format('; '.join(
-			'{} ({})'.format(hold.get('reason') or 'held', hold.get('by')
-			or '?') for hold in held)))
+		if held:
+			fail('the search cannot be reopened: {}. Change the winner with a '
+				'new iteration made with --after-end instead'.format('; '.join(
+				'{} ({})'.format(hold.get('reason') or 'held', hold.get('by')
+				or '?') for hold in held)))
 
-	number = 1
+		# Two-phase reopen: mark ended.json as phase='reopening' first so an
+		# interruption before archiving can be resumed cleanly and cannot ship,
+		# promote, or start new work; clear pending_winner_change and reset
+		# after.ship BEFORE archiving ended.json so neither can leak into a
+		# subsequent ending.
+		if ended.get('phase') != 'reopening':
+			ended['phase'] = 'reopening'
+			write_json(ended_path(root), ended)
 
-	while os.path.exists(os.path.join(root, 'ended-{}.json'.format(number))):
-		number += 1
+		shipped = None
 
-	os.replace(ended_path(root), os.path.join(root, 'ended-{}.json'.format(
-		number)))
-	summary = os.path.join(root, 'ended.md')
+		with Lock(root):
+			state = load_state(root)
+			if state.pop('pending_winner_change', None) is not None:
+				save_state(root, state)
+			raw = read_json(os.path.join(root, 'config.json'))
+			after = raw.get('after') or {}
 
-	if os.path.exists(summary):
-		os.replace(summary, os.path.join(root, 'ended-{}.md'.format(number)))
+			if after.get('ship') not in (None, 'ask'):
+				shipped = after['ship']
+				after['ship'] = 'ask'
+				raw['after'] = after
+				write_json(os.path.join(root, 'config.json'), raw)
 
-	# How to ship was answered for the winner just set aside: step 5 asks
-	# again once the search ends on the next one. No hold means nothing was
-	# shipped, so the answer is all that goes.
-	shipped = None
+		number = 1
 
-	with Lock(root):
-		raw = read_json(os.path.join(root, 'config.json'))
-		after = raw.get('after') or {}
+		while os.path.exists(os.path.join(root, 'ended-{}.json'.format(number))):
+			number += 1
 
-		if after.get('ship') not in (None, 'ask'):
-			shipped = after['ship']
-			after['ship'] = 'ask'
-			raw['after'] = after
-			write_json(os.path.join(root, 'config.json'), raw)
+		summary = os.path.join(root, 'ended.md')
+
+		if os.path.exists(summary):
+			os.replace(summary, os.path.join(root, 'ended-{}.md'.format(number)))
+
+		os.replace(ended_path(root), os.path.join(root, 'ended-{}.json'.format(
+			number)))
 
 	code, output = run_dashboard(root, '--start')
 	print('reopened: ended.json is now ended-{}.json; the publisher {}. The '
@@ -5233,21 +5509,57 @@ def end_reopen(root, config):
 	return 0
 
 
-def record_winner_change(root, config, identifier):
+def _measurement_identity(result):
+	return {
+		'commit': result.get('commit'),
+		'median': (result.get('objective') or {}).get('median'),
+		'values': (result.get('objective') or {}).get('values'),
+		'harness_fingerprint': result.get('harness_fingerprint'),
+		'measurement_id': result.get('measurement_id'),
+		'finished': result.get('finished'),
+	}
+
+
+def _identity_matches(actual, expected):
+	if not isinstance(expected, dict):
+		return True
+	for key in ('commit', 'median', 'values', 'harness_fingerprint',
+			'measurement_id', 'finished'):
+		if key in expected and actual.get(key) != expected.get(key):
+			return False
+	return True
+
+
+def record_winner_change(root, config, identifier, expected=None):
 	"""A promoted iteration made after the end becomes the winner:
-	appended to `winner_changes`, and ended.json's winner and medians are read
-	again."""
+	appended to `winner_changes` idempotently, ended.json + ended.md + NOTES.md
+	refreshed even when recovering after ended.json was written, and any
+	`pending_winner_change` marker cleared only after all outputs succeed."""
 
 	ended = load_ended(root)
-	meta = load_meta(root, identifier) or {}
-	ended.setdefault('winner_changes', []).append({'id': identifier,
-		'label': label(root, identifier), 'title': meta.get('title'),
-		'previous': ended['winner']['id'], 'promoted_at': now()})
-	ended['winner'] = winner_record(root, config, identifier)
-	ended['medians']['winner'] = ended['winner']['median']
-	ended['winning_iterations'] = winning_iterations(root, config, identifier)
-	ended['counts']['winning_iterations'] = len(ended['winning_iterations'])
-	write_ended(root, config, ended)
+	if ended is not None:
+		live = load_result(root, identifier) or {}
+		if expected is not None and not _identity_matches(
+				_measurement_identity(live), expected):
+			fail('winner {} measurement changed before recording the winner; '
+				're-check or reopen before shipping'.format(
+					label(root, identifier)))
+		if (ended.get('winner') or {}).get('id') != identifier:
+			meta = load_meta(root, identifier) or {}
+			ended.setdefault('winner_changes', []).append({'id': identifier,
+				'label': label(root, identifier), 'title': meta.get('title'),
+				'previous': ended['winner']['id'], 'promoted_at': now()})
+			ended['winner'] = winner_record(root, config, identifier)
+			ended['medians']['winner'] = ended['winner']['median']
+			ended['winning_iterations'] = winning_iterations(root, config, identifier)
+			ended['counts']['winning_iterations'] = len(ended['winning_iterations'])
+		# Always rewrite ended.json + ended.md + NOTES.md so recovery after an
+		# interruption between ended.json and ended.md repairs the summary.
+		write_ended(root, config, ended)
+	with Lock(root):
+		state = load_state(root)
+		if state.pop('pending_winner_change', None) is not None:
+			save_state(root, state)
 
 
 NUMBER_WORDS = ('no', 'one', 'two', 'three', 'four', 'five', 'six')
@@ -6060,18 +6372,8 @@ def brief(args):
 	config = load_config(root)
 
 	if not args.prompt:
-		require_open(root, 'brief an iteration', bool(getattr(args, 'after_end',
-			False)))
-		iterations = iteration_budget(root, config)
-		if (iterations['spent'] and not getattr(args, 'control', False)
-				and not getattr(args, 'after_end', False)
-				and args.id not in pending_briefs(root)):
-			fail('the budget is {} iteration(s) (after.budget_iterations) and '
-				'{} are used: nothing more is briefed, except a same-code '
-				'control (--control). With the user\'s yes, raise it: '
-				'`autoopt.py config <work> --set after.budget_iterations=<more> '
-				'--reason "<their words>"`'.format(iterations['budget'],
-					iterations['used']))
+		with _lifecycle_lock(root, exclusive=False):
+			return _brief_write(root, config, args)
 
 	if args.prompt:
 		identifier = to_id(root, args.prompt, '--prompt')
@@ -6086,6 +6388,21 @@ def brief(args):
 				(load_meta(root, identifier) or {}).get('title') or 'take over'),
 				config))
 		return 0
+
+
+def _brief_write(root, config, args):
+	require_open(root, 'brief an iteration', bool(getattr(args, 'after_end',
+		False)))
+	iterations = iteration_budget(root, config)
+	if (iterations['spent'] and not getattr(args, 'control', False)
+			and not getattr(args, 'after_end', False)
+			and args.id not in pending_briefs(root)):
+		fail('the budget is {} iteration(s) (after.budget_iterations) and '
+			'{} are used: nothing more is briefed, except a same-code '
+			'control (--control). With the user\'s yes, raise it: '
+			'`autoopt.py config <work> --set after.budget_iterations=<more> '
+			'--reason "<their words>"`'.format(iterations['budget'],
+				iterations['used']))
 
 	missing = [flag for flag, value in (('--id', args.id), ('--title',
 		args.title), ('--category', args.category), ('--tried', args.tried))
@@ -7061,134 +7378,135 @@ def rebase(args):
 	if not config.get('repo'):
 		fail('rebase requires repository mode (config "repo")')
 
-	require_open(root, 'rebase an iteration')
-	require_spec(root, 'rebase an iteration')
+	with _lifecycle_lock(root, exclusive=False):
+		require_open(root, 'rebase an iteration')
+		require_spec(root, 'rebase an iteration')
 
-	source_id = resolve_id(root, config, args.id)
-	if source_id == 0:
-		fail('cannot rebase A0 (the baseline)')
+		source_id = resolve_id(root, config, args.id)
+		if source_id == 0:
+			fail('cannot rebase A0 (the baseline)')
 
-	bare = os.path.join(root, 'repo.git')
-	source_ref = 'autoopt/{}'.format(source_id)
-	if subprocess.run(['git', '-C', bare, 'rev-parse', '--verify', '-q',
-			source_ref + '^{commit}'], capture_output=True).returncode != 0:
-		fail('{} has no commit to rebase'.format(label(root, source_id)))
+		bare = os.path.join(root, 'repo.git')
+		source_ref = 'autoopt/{}'.format(source_id)
+		if subprocess.run(['git', '-C', bare, 'rev-parse', '--verify', '-q',
+				source_ref + '^{commit}'], capture_output=True).returncode != 0:
+			fail('{} has no commit to rebase'.format(label(root, source_id)))
 
-	source_meta = load_meta(root, source_id) or {}
-	source_parent = source_meta.get('parent')
-	parent_ref = (load_result(root, source_parent) or {}).get('commit') \
-		if source_parent is not None else None
-	if not parent_ref and source_parent is not None:
-		parent_ref = 'autoopt/{}'.format(source_parent)
-	if not parent_ref:
-		fail('{} has no recorded parent commit to compute its commit range'
-			.format(label(root, source_id)))
+		source_meta = load_meta(root, source_id) or {}
+		source_parent = source_meta.get('parent')
+		parent_ref = (load_result(root, source_parent) or {}).get('commit') \
+			if source_parent is not None else None
+		if not parent_ref and source_parent is not None:
+			parent_ref = 'autoopt/{}'.format(source_parent)
+		if not parent_ref:
+			fail('{} has no recorded parent commit to compute its commit range'
+				.format(label(root, source_id)))
 
-	commit_range = '{}..{}'.format(parent_ref, source_ref)
-	count_proc = subprocess.run(['git', '-C', bare, 'rev-list', '--count',
-		commit_range], capture_output=True, text=True)
-	if count_proc.returncode != 0 or int(count_proc.stdout.strip() or '0') < 1:
-		fail('{} has no commits of its own above its parent ({}) to rebase'
-			.format(label(root, source_id), label(root, source_parent)))
+		commit_range = '{}..{}'.format(parent_ref, source_ref)
+		count_proc = subprocess.run(['git', '-C', bare, 'rev-list', '--count',
+			commit_range], capture_output=True, text=True)
+		if count_proc.returncode != 0 or int(count_proc.stdout.strip() or '0') < 1:
+			fail('{} has no commits of its own above its parent ({}) to rebase'
+				.format(label(root, source_id), label(root, source_parent)))
 
-	source_title = args.title or 'Rebase {}: {}'.format(
-		label(root, source_id), source_meta.get('title') or 'change')
-	category = source_meta.get('category') or 'MISC'
-	if category not in CATEGORIES:
-		category = 'MISC'
+		source_title = args.title or 'Rebase {}: {}'.format(
+			label(root, source_id), source_meta.get('title') or 'change')
+		category = source_meta.get('category') or 'MISC'
+		if category not in CATEGORIES:
+			category = 'MISC'
 
-	with Lock(root):
-		state = load_state(root)
-		existing = iteration_ids(root)
-		branches, taken = taken_ids(root)
-		identifier = (to_id(root, args.new_id, '--new-id')
-			if args.new_id is not None else (max(taken) + 1 if taken else 1))
+		with Lock(root):
+			state = load_state(root)
+			existing = iteration_ids(root)
+			branches, taken = taken_ids(root)
+			identifier = (to_id(root, args.new_id, '--new-id')
+				if args.new_id is not None else (max(taken) + 1 if taken else 1))
 
-		if identifier in existing:
-			fail('iteration {} already exists at {}'.format(identifier,
-				iteration_dir(root, identifier)))
-		if identifier in branches:
-			fail('a branch named autoopt/{} already exists in {}'.format(
-				identifier, bare))
-		if identifier in taken:
-			fail('id {} is already reserved (e.g. a pending brief or set-aside '
-				'directory); pick another --new-id or omit it'.format(
-					identifier))
+			if identifier in existing:
+				fail('iteration {} already exists at {}'.format(identifier,
+					iteration_dir(root, identifier)))
+			if identifier in branches:
+				fail('a branch named autoopt/{} already exists in {}'.format(
+					identifier, bare))
+			if identifier in taken:
+				fail('id {} is already reserved (e.g. a pending brief or set-aside '
+					'directory); pick another --new-id or omit it'.format(
+						identifier))
 
-		parent = state['root']
-		check_fork(root, config, state, parent)
-		if source_id in lineage(root, parent):
-			fail('{} is already in the current root\'s ({}) lineage'.format(
-				label(root, source_id), label(root, parent)))
+			parent = state['root']
+			check_fork(root, config, state, parent)
+			if source_id in lineage(root, parent):
+				fail('{} is already in the current root\'s ({}) lineage'.format(
+					label(root, source_id), label(root, parent)))
 
-		target = iteration_dir(root, identifier)
-		checkout = checkout_dir(root, identifier, config)
+			target = iteration_dir(root, identifier)
+			checkout = checkout_dir(root, identifier, config)
 
-		if checkout != target:
-			os.makedirs(target)
-
-		try:
-			git('-C', bare, 'worktree', 'add', '-q', '-b',
-				'autoopt/{}'.format(identifier), checkout,
-				'autoopt/{}'.format(parent))
-		except RuntimeError as error:
 			if checkout != target:
-				os.rmdir(target)
-			fail('could not create iteration {}: {}'.format(identifier, error))
+				os.makedirs(target)
 
-		identity = []
-		for key, value in (('user.name', 'auto-optimize'),
-				('user.email', 'auto-optimize@localhost')):
-			if not subprocess.run(['git', '-C', checkout, 'config', key],
-					capture_output=True, text=True).stdout.strip():
-				identity += ['-c', '{}={}'.format(key, value)]
+			try:
+				git('-C', bare, 'worktree', 'add', '-q', '-b',
+					'autoopt/{}'.format(identifier), checkout,
+					'autoopt/{}'.format(parent))
+			except RuntimeError as error:
+				if checkout != target:
+					os.rmdir(target)
+				fail('could not create iteration {}: {}'.format(identifier, error))
 
-		pick = subprocess.run(['git', '-C', checkout, *identity,
-			'cherry-pick', commit_range], capture_output=True, text=True)
-		conflicts = []
-		if pick.returncode != 0:
-			diff_u = subprocess.run(['git', '-C', checkout, 'diff',
-				'--name-only', '--diff-filter=U'], capture_output=True,
-				text=True)
-			conflicts = [line.strip() for line in diff_u.stdout.splitlines()
-				if line.strip()]
-			if not conflicts:
-				subprocess.run(['git', '-C', bare, 'worktree', 'remove',
-					'--force', checkout], capture_output=True)
-				subprocess.run(['git', '-C', bare, 'branch', '-D',
-					'autoopt/{}'.format(identifier)], capture_output=True)
-				if os.path.isdir(target):
-					shutil.rmtree(target, ignore_errors=True)
-				fail('cherry-pick of {} failed: {}'.format(commit_range,
-					(pick.stderr or pick.stdout).strip()))
+			identity = []
+			for key, value in (('user.name', 'auto-optimize'),
+					('user.email', 'auto-optimize@localhost')):
+				if not subprocess.run(['git', '-C', checkout, 'config', key],
+						capture_output=True, text=True).stdout.strip():
+					identity += ['-c', '{}={}'.format(key, value)]
 
-		meta = {
-			'id': identifier, 'parent': parent,
-			'rebased_from': source_id,
-			'round': state['round'], 'title': source_title,
-			'category': category, 'topic': source_meta.get('topic') or '',
-			'branch': 'autoopt/{}'.format(identifier),
-			'created': now(),
-		}
-		write_json(os.path.join(target, 'meta.json'), meta)
-		briefs_dir = os.path.join(root, 'briefs')
-		os.makedirs(briefs_dir, exist_ok=True)
-		write_json(os.path.join(briefs_dir, '{}.json'.format(identifier)), {
-			'id': identifier, 'parent': parent, 'title': source_title,
-			'category': category, 'topic': source_meta.get('topic') or '',
-			'rebased_from': source_id, 'control': False,
-		})
-		with open(os.path.join(briefs_dir, '{}.md'.format(identifier)),
-				'w') as out:
-			out.write('# {}: {}\n\nRebased from {} onto {}.\n'
-				'Worktree: `{}`\n'.format(label(root, identifier), source_title,
-					label(root, source_id), label(root, parent), checkout))
-			if conflicts:
-				out.write('\nResolve cherry-pick conflicts in: {}\n'
-					'Then run `git -C {} cherry-pick --continue` before '
-					'running `run_iteration.py`.\n'.format(
-						', '.join(conflicts), checkout))
-		refresh_notes(root)
+			pick = subprocess.run(['git', '-C', checkout, *identity,
+				'cherry-pick', commit_range], capture_output=True, text=True)
+			conflicts = []
+			if pick.returncode != 0:
+				diff_u = subprocess.run(['git', '-C', checkout, 'diff',
+					'--name-only', '--diff-filter=U'], capture_output=True,
+					text=True)
+				conflicts = [line.strip() for line in diff_u.stdout.splitlines()
+					if line.strip()]
+				if not conflicts:
+					subprocess.run(['git', '-C', bare, 'worktree', 'remove',
+						'--force', checkout], capture_output=True)
+					subprocess.run(['git', '-C', bare, 'branch', '-D',
+						'autoopt/{}'.format(identifier)], capture_output=True)
+					if os.path.isdir(target):
+						shutil.rmtree(target, ignore_errors=True)
+					fail('cherry-pick of {} failed: {}'.format(commit_range,
+						(pick.stderr or pick.stdout).strip()))
+
+			meta = {
+				'id': identifier, 'parent': parent,
+				'rebased_from': source_id,
+				'round': state['round'], 'title': source_title,
+				'category': category, 'topic': source_meta.get('topic') or '',
+				'branch': 'autoopt/{}'.format(identifier),
+				'created': now(),
+			}
+			write_json(os.path.join(target, 'meta.json'), meta)
+			briefs_dir = os.path.join(root, 'briefs')
+			os.makedirs(briefs_dir, exist_ok=True)
+			write_json(os.path.join(briefs_dir, '{}.json'.format(identifier)), {
+				'id': identifier, 'parent': parent, 'title': source_title,
+				'category': category, 'topic': source_meta.get('topic') or '',
+				'rebased_from': source_id, 'control': False,
+			})
+			with open(os.path.join(briefs_dir, '{}.md'.format(identifier)),
+					'w') as out:
+				out.write('# {}: {}\n\nRebased from {} onto {}.\n'
+					'Worktree: `{}`\n'.format(label(root, identifier), source_title,
+						label(root, source_id), label(root, parent), checkout))
+				if conflicts:
+					out.write('\nResolve cherry-pick conflicts in: {}\n'
+						'Then run `git -C {} cherry-pick --continue` before '
+						'running `run_iteration.py`.\n'.format(
+							', '.join(conflicts), checkout))
+			refresh_notes(root)
 
 	print('rebased {} onto {} -> {} ({})'.format(
 		label(root, source_id), label(root, parent), label(root, identifier),
@@ -7207,15 +7525,7 @@ def rebase(args):
 
 def promote(args):
 	root = resolve(args.root)
-	state = load_state(root)
-	ended = load_ended(root)
-
-	if ended is not None and not (load_meta(root, args.id) or {}).get(
-			'after_end'):
-		fail('the search ended on {}: only an iteration made after the end '
-			'(`new --after-end`) is promoted now, and it becomes the winner'
-			.format(ended.get('ended_at')))
-
+	meta = load_meta(root, args.id) or {}
 	result = load_result(root, args.id)
 
 	if result is None:
@@ -7225,8 +7535,12 @@ def promote(args):
 		fail('iteration {} is {}; only a passing iteration can become the '
 			'root'.format(label(root, args.id), result.get('status')))
 
-	if result.get('control') or (load_meta(root, args.id) or {}).get(
-			'control'):
+	if (result.get('keep') or {}).get('verdict') == 'pending-confirm':
+		fail('iteration {} is awaiting paired confirmation (keep.verdict is '
+			'pending-confirm); finish run_iteration.py before promoting'
+			.format(label(root, args.id)))
+
+	if result.get('control') or meta.get('control'):
 		fail('iteration {} is a same-code control: its code is its parent\'s, '
 			'so it measures the machine and is never promoted'.format(
 				label(root, args.id)))
@@ -7237,60 +7551,126 @@ def promote(args):
 	if problem:
 		fail(problem)
 
-	with Lock(root):
-		state = load_state(root)
+	# Serialise promotion with `end` / `end --reopen` (`_end_lock` -> `Lock`)
+	# so an --after-end promotion cannot run during `phase=finalizing` or have
+	# its winner update overwritten by an in-progress `end`.
+	with _end_lock(root):
+		ended = load_ended(root)
+		if ended is not None and ended.get('phase') in ('finalizing', 'reopening'):
+			retry = 'end' if ended.get('phase') == 'finalizing' else 'end --reopen'
+			fail('the search is still {} (phase={}); wait for `end` to finish '
+				'or re-run `autoopt.py {}` before promoting'.format(
+					'finalising' if ended.get('phase') == 'finalizing' else 'reopening',
+					ended.get('phase'), retry))
+		if ended is not None and not meta.get('after_end'):
+			fail('the search ended on {}: only an iteration made after the end '
+				'(`new --after-end`) is promoted now, and it becomes the winner'
+				.format(ended.get('ended_at')))
 
-		if state['root'] == args.id:
-			print('iteration {} is already the root; nothing changed'.format(
-				label(root, args.id)))
-			return 0
+		# For after-end promotions, also hold the iteration's runner lock so a
+		# concurrent `run_iteration.py` cannot replace the approved measurement
+		# between validation and `record_winner_change`. (In-search auto-promote
+		# runs as a child of `run_iteration.py`, which already holds `.run.lock`.)
+		iter_ctx = _iteration_lock(root, args.id) if ended is not None \
+			else contextlib.nullcontext()
+		with iter_ctx:
+			expected_winner = None
+			with Lock(root):
+				state = load_state(root)
+				config = load_config(root)
 
-		# The gates come before the tests and the compare: re-judging the
-		# stored runs, which their refusal asks for, runs the other two.
-		config = load_config(root)
-		problem = (measured_harness_problem(root, result)
-			or measured_commit_problem(root, args.id, result)
-			or numeric_gate_problem(root, config, result))
-		if problem:
-			fail(problem)
+				pending_raw = state.get('pending_winner_change')
+				pending_id = pending_winner_id(pending_raw)
+				already_root = state['root'] == args.id
+				if already_root:
+					pending_winner = (ended is not None and (
+						pending_id == args.id
+						or (ended.get('winner') or {}).get('id') != args.id))
+					if not pending_winner:
+						print('iteration {} is already the root; nothing changed'.format(
+							label(root, args.id)))
+						return 0
 
-		# The root has to have passed the whole suite, as it is configured now.
-		settings, tested = config.get('tests'), result.get('tests') or {}
+				# Run every eligibility check for both fresh promotions and pending
+				# winner recovery so an unmeasured or failed edit cannot become winner.
+				result = load_result(root, args.id)
+				if result is None:
+					fail('iteration {} has no result.json'.format(args.id))
+				if result.get('status') != 'ok':
+					fail('iteration {} is {}; only a passing iteration can become the '
+						'root'.format(label(root, args.id), result.get('status')))
+				if (result.get('keep') or {}).get('verdict') == 'pending-confirm':
+					fail('iteration {} is awaiting paired confirmation (keep.verdict is '
+						'pending-confirm); finish run_iteration.py before promoting'
+						.format(label(root, args.id)))
+				if result.get('control') or (load_meta(root, args.id) or {}).get(
+						'control'):
+					fail('iteration {} is a same-code control: its code is its '
+						'parent\'s, so it measures the machine and is never promoted'
+						.format(label(root, args.id)))
 
-		if settings and (tested.get('settings') != settings
-				or tested.get('scope') != 'full'):
-			fail('iteration {} has no full unit-test pass for the current test '
-				'settings. Run the whole suite first:\n\n  python3 {} {} '
-				'--full-tests\n'.format(label(root, args.id), os.path.join(
-					SCRIPTS, 'run_iteration.py'), iteration_dir(root, args.id)))
+				# The gates come before the tests and the compare: re-judging the
+				# stored runs, which their refusal asks for, runs the other two.
+				problem = (measured_harness_problem(root, result)
+					or measured_commit_problem(root, args.id, result)
+					or numeric_gate_problem(root, config, result))
+				if problem:
+					fail(problem)
 
-		problem = compare_problem(root, config, result)
-		if problem:
-			fail(problem)
+				# The root has to have passed the whole suite, as it is configured now.
+				settings, tested = config.get('tests'), result.get('tests') or {}
 
-		# Everything forked since the last promotion carries the root's
-		# change; an iteration that does not descend from the root would
-		# drop it from the new root without a word.
-		if state['root'] not in lineage(root, args.id):
-			fail('iteration {} does not descend from the root {}: promoting '
-				'it would drop {}\'s change. Fork from the current root and '
-				're-implement the change there if it is still wanted'.format(
-					label(root, args.id), label(root, state['root']),
-					label(root, state['root'])))
+				if settings and (tested.get('settings') != settings
+						or tested.get('scope') != 'full'):
+					fail('iteration {} has no full unit-test pass for the current test '
+						'settings. Run the whole suite first:\n\n  python3 {} {} '
+						'--full-tests\n'.format(label(root, args.id), os.path.join(
+							SCRIPTS, 'run_iteration.py'), iteration_dir(root, args.id)))
 
-		state['root'] = args.id
-		state['round'] = state.get('round', 1) + 1
-		state.setdefault('roots', []).append({'round': state['round'],
-			'id': args.id})
-		save_state(root, state)
+				problem = compare_problem(root, config, result)
+				if problem:
+					fail(problem)
 
-	print('the root is now iteration {} (round {})'.format(
-		label(root, args.id), state['round']))
+				if already_root and isinstance(pending_raw, dict) \
+						and pending_id == args.id:
+					if not _identity_matches(_measurement_identity(result), pending_raw):
+						fail('pending winner {} measurement changed before promotion '
+							'completed; re-verify or reopen before shipping'.format(
+								label(root, args.id)))
+					expected_winner = pending_raw
+				elif ended is not None:
+					expected_winner = dict(_measurement_identity(result), id=args.id)
 
-	if ended is not None:
-		record_winner_change(root, config, args.id)
-		print('the winner is now {} (ended.json, winner_changes); everything '
-			'checked on or built from the old winner is stale'.format(label(root, args.id)))
+				if not already_root:
+					# Everything forked since the last promotion carries the root's
+					# change; an iteration that does not descend from the root would
+					# drop it from the new root without a word.
+					if state['root'] not in lineage(root, args.id):
+						fail('iteration {} does not descend from the root {}: promoting '
+							'it would drop {}\'s change. Fork from the current root and '
+							're-implement the change there if it is still wanted'.format(
+								label(root, args.id), label(root, state['root']),
+								label(root, state['root'])))
+
+					state['root'] = args.id
+					state['round'] = state.get('round', 1) + 1
+					state.setdefault('roots', []).append({'round': state['round'],
+						'id': args.id})
+					if ended is not None:
+						state['pending_winner_change'] = expected_winner
+					save_state(root, state)
+
+			if not already_root:
+				print('the root is now iteration {} (round {})'.format(
+					label(root, args.id), state['round']))
+
+			if ended is not None:
+				record_winner_change(root, config, args.id,
+					expected=expected_winner)
+				print('the winner is now {} (ended.json, winner_changes); everything '
+					'checked on or built from the old winner is stale'.format(label(root, args.id)))
+			if already_root:
+				return 0
 	if (config.get('checks') or {}).get('profile'):
 		path, detail = profile_root(root, config, args.id)
 		print('profile: {}'.format('{} ({})'.format(path, human_seconds(detail))
@@ -7359,7 +7739,15 @@ def config_change(args):
 			'was taken while they were away. It goes into spec.md, *Rules '
 			'added during the search*')
 
-	with Lock(root):
+	# Serialise shipping-decision updates with `_end_lock` (before `Lock(root)`)
+	# so withdrawing or changing a shipping route cannot race an active ship.
+	ship_keys = {'after.ship', 'after.ship_documents', 'after.branch_prefix',
+		'after.pr_remote', 'after.pr_head_owner'}
+	touches_ship = any(item.partition('=')[0].strip() in ship_keys
+		for item in (args.set or []))
+	lock_ctx = _end_lock(root) if touches_ship else contextlib.nullcontext()
+
+	with lock_ctx, Lock(root):
 		raw = read_json(path)
 		changes = []
 
@@ -7857,12 +8245,21 @@ def validate(args):
 			fail('--approve only records the sign-off and runs nothing; run '
 				'`validate` again without it to validate')
 
-		block['approved'] = True
-		block['approved_on'] = now()
+		# Serialise config.json updates under `_end_lock` -> `Lock(root)` and
+		# patch only `external_validation` on the freshly loaded file so a
+		# concurrent shipping decision (e.g. `after.ship=none`) is never clobbered.
+		with _end_lock(root), Lock(root):
+			cfg_path = os.path.join(root, 'config.json')
+			raw = read_json(cfg_path)
+			live_block = raw.get('external_validation')
+			if live_block is None:
+				fail('this search has no "external_validation" in config.json.')
+			live_block['approved'] = True
+			live_block['approved_on'] = now()
+			write_json(cfg_path, raw)
+			approved_on = live_block['approved_on']
 
-		write_json(os.path.join(root, 'config.json'), config)
-
-		print('external validation approved on ' + block['approved_on'])
+		print('external validation approved on ' + approved_on)
 		return
 
 	if not block.get('approved'):
@@ -7891,59 +8288,127 @@ def validate(args):
 		out = os.path.join(root, 'validations',
 			round_stem(round_number))
 	os.makedirs(out, exist_ok=True)
+	val_lock = open(os.path.join(out, '.validate.lock'), 'a+')
+	try:
+		try:
+			fcntl.flock(val_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except OSError:
+			fail('another external validation is already running in {}'.format(
+				out))
 
-	commit = (load_result(root, identifier) or {}).get('commit')
-	command = fill(block['command'], iteration=directory,
-		src=checkout_dir(root, identifier, config), out=out,
-		cache=cache_dir(directory, commit),
-		out_abs=os.path.abspath(out), round=round_number, id=identifier)
+		start_result = load_result(root, identifier) or {}
+		start_commit = start_result.get('commit')
+		start_finished = start_result.get('finished')
+		start_mid = start_result.get('measurement_id')
+		checkout = checkout_dir(root, identifier, config)
 
-	if args.dry_run:
-		print('would run, from {}:\n  {}'.format(directory, command))
+		def checkout_dirty(wt):
+			proc = subprocess.run(['git', '-C', wt, 'status', '--porcelain',
+				'--untracked-files=no'], capture_output=True, text=True)
+			return proc.returncode == 0 and bool(proc.stdout.strip())
+
+		start_head = None
+		has_git = os.path.exists(os.path.join(checkout, '.git'))
+		if start_commit is not None and not has_git:
+			fail('{} has no live git checkout at {} (it may have been pruned); '
+				'restore it (`autoopt.py restore --id {}`) before validating'
+				.format(label(root, identifier), checkout, identifier))
+		if has_git:
+			head_proc = subprocess.run(['git', '-C', checkout, 'rev-parse', 'HEAD'],
+				capture_output=True, text=True)
+			if head_proc.returncode == 0:
+				start_head = head_proc.stdout.strip()
+			elif start_commit is not None:
+				fail('could not read git HEAD of {} at {} before validating'
+					.format(label(root, identifier), checkout))
+			if checkout_dirty(checkout):
+				fail('{} checkout has uncommitted edits to tracked files; commit '
+					'and measure (`run_iteration.py`) before validating'.format(
+						label(root, identifier)))
+		if (start_commit is not None and start_head is not None
+				and start_head != start_commit):
+			fail('{} checkout HEAD ({}) differs from its measured commit ({}); '
+				'measure it again (`run_iteration.py`) before validating'.format(
+					label(root, identifier), start_head[:10], start_commit[:10]))
+		command = fill(block['command'], iteration=directory,
+			src=checkout, out=out,
+			cache=cache_dir(directory, start_commit),
+			out_abs=os.path.abspath(out), round=round_number, id=identifier)
+
+		if args.dry_run:
+			print('would run, from {}:\n  {}'.format(directory, command))
+			return 0
+
+		print('external validation, {}, iteration {}'.format(
+			'into {}'.format(out) if args.out else 'round {}'.format(
+				round_number), label(root, identifier)))
+		print('  ' + command)
+
+		# Only a payload this run writes describes its result: a validator that
+		# crashes must not be recorded with an earlier run's.
+		emitted = os.path.join(out, 'validation.json')
+
+		if os.path.lexists(emitted):
+			os.remove(emitted)
+
+		started = time.time()
+		code, _ = run_shell(command, directory)
+		seconds = time.time() - started
+
+		end_result = load_result(root, identifier) or {}
+		end_commit = end_result.get('commit')
+		end_finished = end_result.get('finished')
+		end_mid = end_result.get('measurement_id')
+		end_head = None
+		dirty_after = False
+		if start_head is not None and os.path.exists(os.path.join(checkout, '.git')):
+			head_proc = subprocess.run(['git', '-C', checkout, 'rev-parse', 'HEAD'],
+				capture_output=True, text=True)
+			if head_proc.returncode == 0:
+				end_head = head_proc.stdout.strip()
+			dirty_after = checkout_dirty(checkout)
+		if (end_commit != start_commit or end_finished != start_finished
+				or end_mid != start_mid
+				or (start_head is not None and end_head != start_head)
+				or dirty_after):
+			fail('{} changed while external validation was running (commit {} -> '
+				'{}); refusing to record stale validation; re-run validate'.format(
+					label(root, identifier), str(start_commit or '?')[:10],
+					str(end_commit or end_head or '?')[:10]))
+
+		payload = read_json(emitted) if os.path.exists(emitted) else {}
+
+		record = {
+			'round': round_number,
+			'iteration': identifier,
+			'commit': start_commit,
+			'command': command,
+			'command_template': block['command'],
+			'seconds': seconds,
+			'exit_code': code,
+			'measures': payload.get('measures', {}),
+			'ok': payload.get('ok'),
+			'note': payload.get('note', ''),
+			'created': now(),
+		}
+
+		if record['ok'] is None:
+			record['ok'] = code == 0
+
+		write_json(os.path.join(out, 'record.json') if args.out
+			else validation_path(root, round_number), record)
+
+		print()
+		print(validation_block(config, record))
+
+		# Exit 0 whatever it found. This is not a gate, and a non-zero exit would
+		# make it look like one to whatever called it.
 		return 0
-
-	print('external validation, {}, iteration {}'.format(
-		'into {}'.format(out) if args.out else 'round {}'.format(
-			round_number), label(root, identifier)))
-	print('  ' + command)
-
-	# Only a payload this run writes describes its result: a validator that
-	# crashes must not be recorded with an earlier run's.
-	emitted = os.path.join(out, 'validation.json')
-
-	if os.path.lexists(emitted):
-		os.remove(emitted)
-
-	started = time.time()
-	code, _ = run_shell(command, directory)
-	seconds = time.time() - started
-
-	payload = read_json(emitted) if os.path.exists(emitted) else {}
-
-	record = {
-		'round': round_number,
-		'iteration': identifier,
-		'command': command,
-		'seconds': seconds,
-		'exit_code': code,
-		'measures': payload.get('measures', {}),
-		'ok': payload.get('ok'),
-		'note': payload.get('note', ''),
-		'created': now(),
-	}
-
-	if record['ok'] is None:
-		record['ok'] = code == 0
-
-	write_json(os.path.join(out, 'record.json') if args.out
-		else validation_path(root, round_number), record)
-
-	print()
-	print(validation_block(config, record))
-
-	# Exit 0 whatever it found. This is not a gate, and a non-zero exit would
-	# make it look like one to whatever called it.
-	return 0
+	finally:
+		try:
+			fcntl.flock(val_lock, fcntl.LOCK_UN)
+		finally:
+			val_lock.close()
 
 
 def validation_block(config, record):
@@ -8923,8 +9388,17 @@ def export_code(checkout, treeish, target):
 	archive = subprocess.Popen(['git', '-C', checkout, 'archive', treeish],
 		stdout=subprocess.PIPE)
 	with tarfile.open(fileobj=archive.stdout, mode='r|') as tar:
-		tar.extractall(target, filter='data') if hasattr(tarfile,
-			'data_filter') else tar.extractall(target)
+		if hasattr(tarfile, 'data_filter'):
+			tar.extractall(target, filter='data')
+		else:
+			target_real = os.path.realpath(target)
+			for member in tar:
+				dest = os.path.realpath(os.path.join(target_real, member.name))
+				if dest != target_real and not dest.startswith(target_real + os.sep):
+					fail('refusing unsafe archive member {}'.format(member.name))
+				if member.issym() or member.islnk():
+					fail('refusing archive link member {}'.format(member.name))
+				tar.extract(member, target_real)
 	# tarfile stops at the end-of-archive marker, and git may still have a
 	# whole 10240-byte record of padding to write: drain it, or git blocks on
 	# a full pipe (8 KiB once the user passes fs.pipe-user-pages-soft) and the
@@ -11009,11 +11483,25 @@ def pr_commits(root, config, identifier, messages):
 	start = config['repo']['commit']
 	strip = outputs_stripper(root, config)
 	chain = lineage(root, identifier)
-	head = git('-C', bare, 'rev-parse', branch_of(root, identifier)).strip()
+	# Pin every iteration on the winning path (not just the final winner) to its
+	# recorded measured commit and verify each branch tip matches it so no
+	# intermediate commit can include unmeasured files.
+	pinned = {}
+	for i in chain:
+		if i == 0:
+			pinned[0] = start
+			continue
+		res_i = load_result(root, i)
+		problem = measured_commit_problem(root, i, res_i) if res_i else (
+			'{} has no measured result.json'.format(label(root, i)))
+		if problem:
+			fail(problem)
+		pinned[i] = res_i['commit']
+	head = pinned[identifier]
 	start_tree = strip(git('-C', bare, 'rev-parse', start + '^{tree}').strip())
 	head_tree = strip(git('-C', bare, 'rev-parse', head + '^{tree}').strip())
 	steps = winning_steps(root, chain, lambda i: strip(git('-C', bare,
-		'rev-parse', branch_of(root, i) + '^{tree}').strip()), start_tree)
+		'rev-parse', pinned[i] + '^{tree}').strip()), start_tree)
 
 	if not steps:
 		fail('{} made no change to the repository; there is nothing to '
@@ -11048,8 +11536,7 @@ def pr_commits(root, config, identifier, messages):
 				new_tree = apply_tree(bare, git('-C', bare, 'rev-parse',
 					parent + '^{tree}').strip(), before, tree)
 				parent = squash_commit(bare, new_tree, parent, messages[step],
-					commit_identity(bare, git('-C', bare, 'rev-parse',
-					branch_of(root, step)).strip()))
+					commit_identity(bare, pinned[step]))
 				series.append((step, parent))
 				before = tree
 
@@ -11069,8 +11556,7 @@ def pr_commits(root, config, identifier, messages):
 
 			for step, tree in steps:
 				parent = squash_commit(bare, tree, parent, messages[step],
-					commit_identity(bare, git('-C', bare, 'rev-parse',
-					branch_of(root, step)).strip()))
+					commit_identity(bare, pinned[step]))
 				series.append((step, parent))
 
 			if git('-C', bare, 'rev-parse', parent + '^{tree}').strip() != \
@@ -11084,6 +11570,7 @@ def pr_commits(root, config, identifier, messages):
 	git('-C', bare, 'update-ref', 'refs/pr/{}'.format(identifier), parent)
 
 	return {'base': base, 'tip': parent, 'series': series, 'steps': steps,
+		'step_commits': {i: pinned[i] for i in chain if i != 0},
 		'owned': owned, 'suite': suite, 'start': start, 'head': head,
 		'chain': chain}
 
@@ -11139,8 +11626,35 @@ def fill_commits(body, shas, slug):
 	return re.sub(r'\{\{commit:([0-9]+)\}\}', one, body)
 
 
+def unfinished_measurement(root, identifier, result):
+	"""Why result.json is not the latest measurement, or None: a run was
+	started and interrupted before its result was written. A directory from
+	before `.measurement_id` was recorded has nothing to compare."""
+
+	try:
+		with open(os.path.join(iteration_dir(root, identifier), 'runs',
+				'.measurement_id')) as handle:
+			started = handle.read().strip()
+	except OSError:
+		return None
+
+	if started and started != result.get('measurement_id'):
+		return ('{} has a measurement that was started and never finished; '
+			'finish it first:\n\n  python3 {} {}\n'.format(label(root, identifier),
+				os.path.join(SCRIPTS, 'run_iteration.py'), iteration_dir(root,
+				identifier)))
+
+	return None
+
+
 def measured_commit_problem(root, identifier, result):
-	"""Why the branch no longer matches the measured commit, or None."""
+	"""Why the branch no longer matches the measured commit, or the
+	measurement is unfinished, or None."""
+
+	problem = unfinished_measurement(root, identifier, result)
+
+	if problem:
+		return problem
 
 	head = git('-C', os.path.join(root, 'repo.git'), 'rev-parse', branch_of(
 		root, identifier)).strip()
@@ -11395,6 +11909,10 @@ def pr(args):
 		print('edited {}'.format(record['url']))
 		return 0
 
+	if not args.edit:
+		mismatch = winner_mismatch(root, identifier)
+		if mismatch:
+			fail(mismatch)
 	made = pr_commits(root, config, identifier, messages)
 	target_branch = original.get('branch')
 
@@ -12575,6 +13093,47 @@ def macos_process_start(pid):
 	return None
 
 
+def _process_alive(pid, process_start=None):
+	"""Return whether `pid` (matching `process_start` on Darwin) is still running."""
+
+	if not pid:
+		return False
+	if sys.platform == 'darwin':
+		try:
+			current = darwin_processes().identity(pid)
+			return current is not None and process_start in (None, current[1])
+		except (OSError, RuntimeError):
+			return True
+	try:
+		with open('/proc/{}/stat'.format(pid)) as handle:
+			return handle.read().rsplit(')', 1)[1].split()[0] != 'Z'
+	except (OSError, IndexError):
+		return False
+
+
+def log_lock_held(log):
+	"""Return True iff another process currently holds the exclusive flock on
+	`log + '.lock'` (meaning a detached job started by `start_detached` is
+	still alive)."""
+
+	lock_path = log + '.lock'
+	if not os.path.exists(lock_path):
+		return False
+	try:
+		fd = os.open(lock_path, os.O_RDWR)
+	except OSError:
+		return False
+	try:
+		try:
+			fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except OSError:
+			return True
+		fcntl.flock(fd, fcntl.LOCK_UN)
+		return False
+	finally:
+		os.close(fd)
+
+
 def start_detached(line, log, root=None):
 	"""Run the shell line `line` detached in a session of its own: its
 	output, then an `exit <code>` line, go to `log`. With `root`, the job is
@@ -12582,26 +13141,93 @@ def start_detached(line, log, root=None):
 	the pid."""
 
 	os.makedirs(os.path.dirname(log), exist_ok=True)
+	# Hold an exclusive flock on `log + '.lock'` and pass that open file
+	# descriptor to the detached shell (`pass_fds=(lock_fd,)`). The kernel
+	# keeps the lock held for the child's entire lifetime — even if the
+	# launcher dies or fails during registration — so no second job can reuse
+	# `log` until the first job has finished writing its `exit` line and exited.
+	lock_fd = os.open(log + '.lock', os.O_CREAT | os.O_RDWR, 0o666)
+	process = None
+	try:
+		try:
+			fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except OSError:
+			fail('a detached job is already writing {}; wait for it to '
+				'finish or use a different log'.format(log))
 
-	# A wait on an earlier log of the same name starts from the top again.
-	with open(log + '.seen', 'w') as out:
-		out.write('0\n')
+		# Belt-and-suspenders check for any job started before lock-fd inheritance.
+		active_pid = None
+		pid_path = log + '.pid'
+		if os.path.exists(pid_path):
+			try:
+				info = read_json(pid_path)
+				if isinstance(info, dict) and _process_alive(
+						info.get('pid'), info.get('process_start')):
+					active_pid = info.get('pid')
+			except (OSError, ValueError):
+				pass
+		if active_pid is None and root:
+			try:
+				latest = None
+				with open(os.path.join(root, BACKGROUND)) as handle:
+					for raw in handle:
+						if raw.strip():
+							entry = json.loads(raw)
+							if entry.get('log') == log:
+								latest = entry
+				if latest and _process_alive(latest.get('pid'),
+						latest.get('process_start')):
+					active_pid = latest.get('pid')
+			except (OSError, ValueError):
+				pass
+		if active_pid is not None:
+			fail('a detached job (pid {}) is already writing {}; wait for it '
+				'to finish or use a different log'.format(active_pid, log))
 
-	if os.path.exists(log + '.reported'):
-		os.remove(log + '.reported')
+		# A wait on an earlier log of the same name starts from the top again.
+		# Truncate the log before spawning so a fast poll never sees a prior
+		# run's `exit N` line before the detached shell redirects stdout.
+		with open(log, 'w'):
+			pass
+		with open(log + '.seen', 'w') as out:
+			out.write('0\n')
 
-	process = subprocess.Popen('({}) > {} 2>&1; echo "exit $?" >> {}'.format(
-		line, shlex.quote(log), shlex.quote(log)), shell=True, cwd=os.getcwd(),
-		stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-		stderr=subprocess.DEVNULL, env=dict(os.environ, AUTOOPT_DETACHED='1'),
-		start_new_session=True)
+		if os.path.exists(log + '.reported'):
+			os.remove(log + '.reported')
 
-	if root:
-		with open(os.path.join(root, BACKGROUND), 'a') as out:
-			out.write(json.dumps({'log': log, 'pid': process.pid, 'started': now(),
-				'process_start': macos_process_start(process.pid)}) + '\n')
+		process = subprocess.Popen('({}) > {} 2>&1; echo "exit $?" >> {}'.format(
+			line, shlex.quote(log), shlex.quote(log)), shell=True, cwd=os.getcwd(),
+			stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+			stderr=subprocess.DEVNULL, env=dict(os.environ, AUTOOPT_DETACHED='1'),
+			pass_fds=(lock_fd,), start_new_session=True)
 
-	return process.pid
+		pstart = macos_process_start(process.pid)
+		write_json(pid_path, {'pid': process.pid, 'process_start': pstart,
+			'started': now()})
+
+		if root:
+			with open(os.path.join(root, BACKGROUND), 'a') as out:
+				out.write(json.dumps({'log': log, 'pid': process.pid, 'started': now(),
+					'process_start': pstart}) + '\n')
+
+		return process.pid
+	except BaseException:
+		if process is not None:
+			try:
+				os.killpg(process.pid, signal.SIGKILL)
+			except OSError:
+				pass
+			try:
+				process.wait(timeout=5)
+			except Exception:
+				pass
+		raise
+	finally:
+		# Close ONLY our descriptor (do NOT call LOCK_UN): on POSIX, when
+		# `process` succeeded it holds the inherited open file description and
+		# keeps the flock active until it exits; if spawning failed or was
+		# rolled back, closing the sole fd releases the lock automatically.
+		os.close(lock_fd)
 
 
 def background_jobs(root):
@@ -12639,24 +13265,11 @@ def background_jobs(root):
 			found.append((log, 'finished', ended.group(1)))
 			continue
 
-		if sys.platform == 'darwin':
-			try:
-				current = darwin_processes().identity(entry['pid'])
-				alive = current is not None and entry.get('process_start') in (
-					None, current[1])
-			except (OSError, RuntimeError):
-				# An unreadable process is not known dead.
-				alive = True
-			found.append((log, 'running' if alive else 'died', None))
+		if log_lock_held(log):
+			found.append((log, 'running', None))
 			continue
 
-		# Gone, or exited and not reaped by the process that started it.
-		try:
-			with open('/proc/{}/stat'.format(entry['pid'])) as handle:
-				alive = handle.read().rsplit(')', 1)[1].split()[0] != 'Z'
-		except (OSError, IndexError):
-			alive = False
-
+		alive = _process_alive(entry.get('pid'), entry.get('process_start'))
 		found.append((log, 'running' if alive else 'died', None))
 
 	return found
@@ -14099,6 +14712,7 @@ def usage_lines(names):
 
 
 def main(argv=None):
+	acknowledge_lease()
 	parser = build_parser()
 	args = parser.parse_args(argv)
 

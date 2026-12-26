@@ -24,6 +24,7 @@ import re
 import sys
 import json
 import time
+import hashlib
 import random
 import statistics
 import subprocess
@@ -216,6 +217,12 @@ def read_json(path):
 			return json.load(handle)
 	except (OSError, ValueError):
 		return None
+
+
+def readme_version(text):
+	"""Short content digest for README cache validation."""
+
+	return hashlib.sha256(text.encode('utf-8')).hexdigest()[:12] if text else None
 
 
 def read_text(path, limit=None):
@@ -664,8 +671,10 @@ class RunScanner:
 				mtime = os.path.getmtime(path)
 			except OSError:
 				continue
-			if seen.get(identifier) != mtime:
-				changed[identifier] = (mtime, read_text(path))
+			text = read_text(path)
+			token = (mtime, readme_version(text))
+			if seen.get(identifier) != token:
+				changed[identifier] = (token, text)
 		return changed
 
 	def diffs(self, rows, seen=None, budget=DIFF_BUDGET):
@@ -697,7 +706,7 @@ class RunScanner:
 			spent += time.time() - started
 			if files is not None:
 				out[row['id']] = ({'id': row['id'], 'parent': row['parent'],
-					'files': files}, (base, head))
+					'base': base, 'commit': head, 'files': files}, (base, head))
 
 		return out
 
@@ -709,8 +718,9 @@ class RunScanner:
 		if not meta and not result:
 			return None
 
-		notes, cut = read_excerpt(os.path.join(directory, 'README.md'),
-			notes_chars)
+		readme_path = os.path.join(directory, 'README.md')
+		notes, cut = read_excerpt(readme_path, notes_chars)
+		full_readme = read_text(readme_path) if notes else ''
 
 		row = {
 			'id': identifier,
@@ -730,6 +740,7 @@ class RunScanner:
 			'toolchain': meta.get('toolchain'),
 			'notes': notes,
 			'has_readme': bool(notes),
+			'readme_version': readme_version(full_readme),
 		}
 
 		# A same-code control is never on the frontier (autoopt.frontier_path).

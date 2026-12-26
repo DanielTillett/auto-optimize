@@ -42,7 +42,9 @@ picks up where it stopped.
 import os
 import sys
 import json
+import glob
 import time
+import uuid
 import fcntl
 import queue
 import shutil
@@ -907,23 +909,84 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 			'end becomes the winner only by `promote --id`, on the user\'s '
 			'word (references/step4-final.md)'.format(keep['why'])]
 
-	head = autoopt.load_state(root)['root']
+	def expected_validation_command(round_closed, validation):
+		directory = autoopt.iteration_dir(root, meta['id'])
+		out = os.path.join(root, 'validations', autoopt.round_stem(round_closed))
+		return autoopt.fill(validation['command'], iteration=directory,
+			src=autoopt.checkout_dir(root, meta['id'], config), out=out,
+			cache=cache_dir(directory, result.get('commit')),
+			out_abs=os.path.abspath(out), round=round_closed, id=meta['id'])
 
-	if meta['id'] in autoopt.lineage(root, head):
-		return ['keep: passes; already on the root\'s path']
+	def matching_validation(record, round_closed, validation):
+		if not (isinstance(record, dict)
+				and record.get('round') == round_closed
+				and record.get('iteration') == meta['id']
+				and isinstance(record.get('ok'), bool)
+				and record.get('commit') == result.get('commit')):
+			return False
+		if 'command_template' in record:
+			return record['command_template'] == validation['command']
+		return record.get('command') == expected_validation_command(
+			round_closed, validation)
 
-	if meta.get('parent') != head:
-		if keep['verdict'] == 'pending-confirm':
-			keep['verdict'] = 'fail'
-		keep['promoted'] = False
+	def validation_complete(round_closed, validation):
+		val_summary = keep.get('validation')
+		if not (isinstance(val_summary, dict)
+				and isinstance(val_summary.get('ok'), bool)
+				and val_summary.get('round') == round_closed):
+			return False
+		persisted = autoopt.load_validation(root, round_closed)
+		return (matching_validation(persisted, round_closed, validation)
+			and val_summary['ok'] == persisted['ok'])
+
+	def complete_post_promote(lines, round_closed):
+		"""Persist promotion metadata immediately, then reuse or run approved
+		external validation if no matching completed record exists yet."""
+		keep['promoted'] = True
+		keep['round_closed'] = round_closed
+		seconds = (autoopt.load_result(root, meta['id']) or {}).get(
+			'profile_seconds')
+		if seconds is not None:
+			result['profile_seconds'] = seconds
 		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 			meta['id']), 'result.json'), result)
-		return ['keep: passes ({}); not promoted: root moved to {} since '
-			'this iteration forked from {}'.format(keep['why'],
-				autoopt.label(root, head),
-				autoopt.label(root, meta.get('parent')))]
 
-	if autoopt.keep_confirm_mode(config) == 'paired':
+		validation = config.get('external_validation') or {}
+		if validation.get('command') and validation.get('approved') \
+				and not validation_complete(round_closed, validation):
+			existing = autoopt.load_validation(root, round_closed)
+			if matching_validation(existing, round_closed, validation):
+				record = existing
+				exit_code = existing.get('exit_code', 0)
+			else:
+				ran = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
+					'validate', root, '--round', str(round_closed),
+					'--id', str(meta['id'])],
+					capture_output=True, text=True)
+				record = autoopt.load_validation(root, round_closed) or {}
+				exit_code = ran.returncode
+			if matching_validation(record, round_closed, validation):
+				keep['validation'] = {'round': round_closed,
+					'ok': record['ok'], 'exit': exit_code}
+			else:
+				# Do not record an incomplete/malformed attempt as settled so
+				# retrying after fixing the validator re-runs it.
+				keep.pop('validation', None)
+			lines.append('validation, round {}: {}{}'.format(round_closed,
+				'ok' if record.get('ok') else 'NEEDS ATTENTION',
+				' ({})'.format(', '.join('{} {}'.format(key, fmt(value))
+					for key, value in (record.get('measures') or {}).items()))
+				if record.get('measures') else ''))
+			autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+				meta['id']), 'result.json'), result)
+		elif validation.get('command') and not validation.get('approved') \
+				and not keep.get('validation'):
+			lines.append('validation: not run, the user has not approved it')
+		return lines
+
+	def confirm_paired(already_promoted=False):
+		"""Run or reuse paired confirmation against the parent. Returns None if
+		confirmed (setting keep['verdict'] = 'pass'), or report lines on failure."""
 		time_cmd = (config.get('checks') or {}).get('time')
 		parent_id = meta.get('parent')
 		parent_commit = (autoopt.load_result(root, parent_id) or {}).get(
@@ -943,11 +1006,13 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 			keep['verdict'] = 'fail'
 			keep['why'] = 'paired confirmation unavailable ({})'.format(
 				why_unavail)
-			keep['promoted'] = False
+			if not already_promoted:
+				keep['promoted'] = False
 			autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 				meta['id']), 'result.json'), result)
-			return ['keep: passes screening; not promoted: paired confirmation '
-				'unavailable ({})'.format(why_unavail)]
+			return ['keep: passes screening; {}: paired confirmation '
+				'unavailable ({})'.format('already on the root\'s path'
+					if already_promoted else 'not promoted', why_unavail)]
 
 		cached = keep.get('paired') or {}
 		if (not rerun and cached.get('parent_commit') == parent_commit
@@ -979,15 +1044,59 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 			keep['verdict'] = 'fail'
 			keep['why'] = 'paired confirmation against {} was {}'.format(
 				autoopt.label(root, parent_id), paired_rec.get('verdict'))
-			keep['promoted'] = False
+			if not already_promoted:
+				keep['promoted'] = False
 			autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 				meta['id']), 'result.json'), result)
 			return ['keep: passes screening; paired confirmation against {} '
-				'was {} (not promoted)'.format(autoopt.label(root, parent_id),
-					paired_rec.get('verdict'))]
+				'was {} ({})'.format(autoopt.label(root, parent_id),
+					paired_rec.get('verdict'), 'already on the root\'s path'
+					if already_promoted else 'not promoted')]
 		keep['verdict'] = 'pass'
 		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 			meta['id']), 'result.json'), result)
+		return None
+
+	state = autoopt.load_state(root)
+	head = state['root']
+
+	if meta['id'] in autoopt.lineage(root, head):
+		promoted_entry = next((entry for entry in reversed(state.get('roots') or [])
+			if entry.get('id') == meta['id']), None)
+		if keep['verdict'] == 'pending-confirm':
+			if promoted_entry is not None:
+				keep['promoted'] = True
+				keep['round_closed'] = promoted_entry['round'] - 1
+			failed_lines = confirm_paired(already_promoted=promoted_entry is not None)
+			if failed_lines is not None:
+				return failed_lines
+		if promoted_entry is not None:
+			round_closed = promoted_entry['round'] - 1
+			validation = config.get('external_validation') or {}
+			needs_repair = (not keep.get('promoted')
+				or keep.get('round_closed') != round_closed
+				or (validation.get('command') and validation.get('approved')
+					and not validation_complete(round_closed, validation)))
+			if needs_repair:
+				return complete_post_promote(
+					['keep: passes; already on the root\'s path'], round_closed)
+		return ['keep: passes; already on the root\'s path']
+
+	if meta.get('parent') != head:
+		if keep['verdict'] == 'pending-confirm':
+			keep['verdict'] = 'fail'
+		keep['promoted'] = False
+		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
+			meta['id']), 'result.json'), result)
+		return ['keep: passes ({}); not promoted: root moved to {} since '
+			'this iteration forked from {}'.format(keep['why'],
+				autoopt.label(root, head),
+				autoopt.label(root, meta.get('parent')))]
+
+	if autoopt.keep_confirm_mode(config) == 'paired':
+		failed_lines = confirm_paired(already_promoted=False)
+		if failed_lines is not None:
+			return failed_lines
 
 	done = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
 		'promote', root, '--id', str(meta['id'])], capture_output=True,
@@ -1002,41 +1111,17 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 		return ['keep: passes ({}); not promoted: {}'.format(keep['why'],
 			message.replace('error: ', ''))]
 
-	keep['promoted'] = True
-	# Another winner may have advanced the root while this one was profiled.
 	history = autoopt.load_state(root)['roots']
-	keep['round_closed'] = next(entry['round'] - 1
+	round_closed = next(entry['round'] - 1
 		for entry in reversed(history) if entry['id'] == meta['id'])
+	keep['promoted'] = True
+	keep['round_closed'] = round_closed
 	lines = ['keep: promoted to the root ({}); round {} '
-		'closed'.format(keep['why'], keep['round_closed'])]
+		'closed'.format(keep['why'], round_closed)]
 	# promote profiled the new root (checks.profile) and recorded its time.
 	lines += [line for line in done.stdout.splitlines()
 		if line.startswith('profile: ')]
-	seconds = (autoopt.load_result(root, meta['id']) or {}).get(
-		'profile_seconds')
-	if seconds is not None:
-		result['profile_seconds'] = seconds
-	validation = config.get('external_validation') or {}
-
-	if validation.get('command') and validation.get('approved'):
-		ran = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
-			'validate', root, '--round', str(keep['round_closed']),
-			'--id', str(meta['id'])],
-			capture_output=True, text=True)
-		record = autoopt.load_validation(root, keep['round_closed']) or {}
-		keep['validation'] = {'round': keep['round_closed'],
-			'ok': record.get('ok'), 'exit': ran.returncode}
-		lines.append('validation, round {}: {}{}'.format(keep['round_closed'],
-			'ok' if record.get('ok') else 'NEEDS ATTENTION',
-			' ({})'.format(', '.join('{} {}'.format(key, fmt(value))
-				for key, value in (record.get('measures') or {}).items()))
-			if record.get('measures') else ''))
-	elif validation.get('command'):
-		lines.append('validation: not run, the user has not approved it')
-
-	autoopt.write_json(os.path.join(autoopt.iteration_dir(root, meta['id']),
-		'result.json'), result)
-	return lines
+	return complete_post_promote(lines, round_closed)
 
 
 def main(argv=None):
@@ -1081,6 +1166,7 @@ def _run_main_body(argv, stack):
 		help='start this call detached, writing <iteration>/probe/runner.log '
 			'(ending `exit <code>`), and return; watch it with autoopt.py wait')
 
+	autoopt.acknowledge_lease()
 	args = parser.parse_args(argv)
 
 	iteration = os.path.abspath(os.path.expanduser(args.iteration))
@@ -1171,6 +1257,20 @@ def _run_main_body(argv, stack):
 				checkout, os.path.join(HERE, 'autoopt.py'), root,
 				meta['id']))
 
+	# Acquire the shared lifecycle lock (blocks concurrent `end`/`end --reopen`)
+	# and the per-iteration lock before mutating the worktree or meta.json so a
+	# concurrent retry cannot advance the commit under a live runner.
+	stack.enter_context(autoopt._lifecycle_lock(root, exclusive=False))
+	ended_now = autoopt.load_ended(root)
+	if ended_now is not None and ended_now.get('phase') in ('finalizing', 'reopening'):
+		retry = 'end' if ended_now.get('phase') == 'finalizing' else 'end --reopen'
+		fail('the search is {} (phase={}); wait for `end` to finish or '
+			're-run `autoopt.py {}` before measuring'.format(
+				'finalising' if ended_now.get('phase') == 'finalizing' else 'reopening',
+				ended_now.get('phase'), retry))
+	stack.enter_context(iteration_lock(iteration,
+		autoopt.label(root, meta['id'])))
+
 	meta['commit'] = commit_worktree(checkout, meta)
 	autoopt.write_meta(root, meta['id'], meta)
 
@@ -1204,6 +1304,23 @@ def _run_main_body(argv, stack):
 	# decision was already made, even if the frontier has since moved.
 	# A seed within the deepest screening of this commit is no confirmation
 	# seed, even when `runs_per_iteration` has been lowered since.
+	clearing_path = os.path.join(iteration, 'runs', '.clearing')
+
+	def clear_markers():
+		"""Make every earlier seed unusable. `.clearing` stays until the last
+		marker is gone, so a retry finishes an interrupted clearing before it
+		reuses a seed."""
+
+		os.makedirs(os.path.dirname(clearing_path), exist_ok=True)
+		open(clearing_path, 'w').close()
+		for marker in glob.glob(os.path.join(glob.escape(iteration), 'runs',
+				'seed-*', 'commit')):
+			os.unlink(marker)
+		os.unlink(clearing_path)
+
+	if os.path.exists(clearing_path):
+		clear_markers()
+
 	already = 0
 	confirmation_started = False
 	screen_runs = 0 if args.stage == 'confirm' else screen
@@ -1236,10 +1353,11 @@ def _run_main_body(argv, stack):
 		and not meta.get('control')
 	)
 	if already < confirm or needs_paired_confirm:
+		# Without a lease, check_lease runs this script again under gpu_command
+		# and exits with its code: release the locks for that child.
+		if config.get('gpu', True) and not os.environ.get('CUDA_VISIBLE_DEVICES'):
+			stack.pop_all().close()
 		check_lease(config)
-
-	stack.enter_context(iteration_lock(iteration,
-		autoopt.label(root, meta['id'])))
 
 	# The baseline sets the frontier and the noise band: measured beside
 	# another job, it makes every later iteration look like a win once that
@@ -1292,9 +1410,43 @@ def _run_main_body(argv, stack):
 		with open(os.path.join(run_dir, 'commit'), 'w') as out:
 			out.write(meta['commit'] + '\n')
 
+	# Persist a measurement generation token under `runs/.measurement_id` BEFORE
+	# deleting or running seeds so an interrupted `--rerun` cannot fall back to
+	# the previous result.json's measurement_id or cached paired verdict on retry.
+	prior_at_start = autoopt.load_result(root, meta['id']) or {}
+	gen_path = os.path.join(iteration, 'runs', '.measurement_id')
+	gen_existed = os.path.exists(gen_path)
+	def write_measurement_id(mid):
+		os.makedirs(os.path.dirname(gen_path), exist_ok=True)
+		tmp = gen_path + '.tmp'
+		with open(tmp, 'w') as out:
+			out.write(mid + '\n')
+		os.replace(tmp, gen_path)
+
+	if args.rerun:
+		current_mid = uuid.uuid4().hex
+		write_measurement_id(current_mid)
+		# A retry after an interruption must not mix earlier seeds with the
+		# seeds this run measured.
+		clear_markers()
+	elif os.path.exists(gen_path):
+		try:
+			with open(gen_path) as handle:
+				current_mid = handle.read().strip() or uuid.uuid4().hex
+		except OSError:
+			current_mid = uuid.uuid4().hex
+	else:
+		current_mid = (prior_at_start.get('measurement_id')
+			if (prior_at_start.get('commit') == meta['commit']
+				and prior_at_start.get('harness_fingerprint') == config['_harness'])
+			else None) or uuid.uuid4().hex
+
+	ran_fresh = False
+
 	def one(seed):
 		"""Run or recover a single seed. Returns a record, or None."""
 
+		nonlocal ran_fresh, current_mid
 		run_dir = os.path.join(iteration, 'runs', 'seed-{}'.format(seed))
 		record = reusable(run_dir, config, meta['commit'])
 
@@ -1304,6 +1456,13 @@ def _run_main_body(argv, stack):
 			return record, None, '  seed {}: already done, {} = {}'.format(
 				seed, config['objective']['name'], fmt(record['objective']))
 
+		if not ran_fresh:
+			ran_fresh = True
+			if (prior_at_start.get('measurement_id') == current_mid
+					or not os.path.exists(gen_path)):
+				if prior_at_start.get('measurement_id') == current_mid:
+					current_mid = uuid.uuid4().hex
+				write_measurement_id(current_mid)
 		if os.path.isdir(run_dir):
 			# --rerun, or a run of an older commit: its numbers are not this
 			# code's.
@@ -1571,7 +1730,26 @@ def _run_main_body(argv, stack):
 
 	# The keep rule against the parent, recorded on every settled iteration
 	# so promotion and the status tables read it.
-	prior_keep = (autoopt.load_result(root, meta['id']) or {}).get('keep') or {}
+	prior_result = autoopt.load_result(root, meta['id']) or {}
+	prior_keep = prior_result.get('keep') or {}
+	same_measurement = (not args.rerun
+		and prior_result.get('commit') == meta['commit']
+		and prior_result.get('harness_fingerprint') == config['_harness']
+		and ((prior_result.get('measurement_id') is None and not gen_existed)
+			or prior_result.get('measurement_id') == current_mid))
+	unchanged_cached = (same_measurement
+		and not ran_fresh
+		and result.get('status') == prior_result.get('status')
+		and result.get('objective') == prior_result.get('objective')
+		and result.get('gates') == prior_result.get('gates'))
+	if unchanged_cached and prior_result.get('finished') is not None:
+		result['finished'] = prior_result['finished']
+	result['measurement_id'] = (prior_result['measurement_id']
+		if (unchanged_cached and prior_result.get('measurement_id'))
+		else current_mid)
+	write_measurement_id(result['measurement_id'])
+	if same_measurement and prior_result.get('profile_seconds') is not None:
+		result['profile_seconds'] = prior_result['profile_seconds']
 	if (meta.get('parent') is not None and result['status'] == 'ok'
 		and not meta.get('control') and not meta.get('split')):
 		passes, why = autoopt.keep_verdict(config, result,
@@ -1581,16 +1759,30 @@ def _run_main_body(argv, stack):
 			and config.get('promote', 'orchestrator') == 'auto'
 			and not args.no_promote and not meta.get('after_end')
 		)
+		cached_paired = prior_keep.get('paired') if same_measurement else None
+		fp = env_fingerprint(config)
+		time_cmd = (config.get('checks') or {}).get('time')
+		paired_valid = (isinstance(cached_paired, dict)
+			and cached_paired.get('parent_commit') == parent_commit
+			and cached_paired.get('commit') == meta['commit']
+			and cached_paired.get('command') == time_cmd
+			and cached_paired.get('env_fingerprint') == fp
+			and 'verdict' in cached_paired)
+		confirmed_pass = needs_confirm and paired_valid and cached_paired.get('verdict') == 'B better'
 		result['keep'] = {
-			'verdict': 'pending-confirm' if needs_confirm
-				else ('pass' if passes else 'fail'),
+			'verdict': 'pass' if confirmed_pass
+				else ('pending-confirm' if needs_confirm
+					else ('pass' if passes else 'fail')),
 			'why': why,
 		}
 		if needs_confirm:
 			result['keep']['screen_verdict'] = 'pass'
-		if (not args.rerun and prior_keep.get('paired')
-				and prior_keep['paired'].get('env_fingerprint') == env_fingerprint(config)):
-			result['keep']['paired'] = prior_keep['paired']
+		if paired_valid:
+			result['keep']['paired'] = cached_paired
+		if same_measurement:
+			for field in ('promoted', 'round_closed', 'validation'):
+				if field in prior_keep:
+					result['keep'][field] = prior_keep[field]
 
 	autoopt.write_json(os.path.join(iteration, 'result.json'), result)
 	keep_lines = promote_on_keep(root, config, meta, result,

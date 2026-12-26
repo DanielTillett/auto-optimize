@@ -100,7 +100,8 @@ def applied_record(work):
 		return None
 
 
-def apply_plan(work, root, config, identifier, to, by_hand=False):
+def apply_plan(work, root, config, identifier, to, by_hand=False, commit=None,
+		base=None):
 	"""What `apply` would do: `{'rows': [(path, destination, action)],
 	'skipped': [paths the search wrote], 'problems': [...], 'hand':
 	[(path, destination)]}`. With `by_hand`, a file that holds neither the
@@ -115,12 +116,14 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 	winner leaves as the copy had it goes back to the copy."""
 
 	bare = os.path.join(root, 'repo.git')
-	head = autoopt.branch_of(root, identifier)
+	base_ref = (base or (autoopt.load_result(root, 0) or {}).get('commit')
+		or 'autoopt/0')
+	head = commit or autoopt.branch_of(root, identifier)
 	changed = [line.split('\t') for line in autoopt.git('-C', bare, 'diff',
-		'--name-status', '--no-renames', 'autoopt/0', head).splitlines() if
+		'--name-status', '--no-renames', base_ref, head).splitlines() if
 		line.strip()]
 	base_files = set(autoopt.git('-C', bare, 'ls-tree', '-r', '--name-only',
-		'autoopt/0').splitlines())
+		base_ref).splitlines())
 	earlier = applied_record(work) or {}
 	prior = earlier.get('commit')
 
@@ -133,6 +136,7 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 	names = [entry['as'] for entry in copied]
 	problems, rows, skipped, already, hand = [], [], [], [], []
 	flips = set()
+	preimages = {}
 
 	def from_user(path):
 		return any(path == name or path.startswith(name + '/') for name in
@@ -171,7 +175,7 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 				'than one folder: pass --to DIR for it'.format(path))
 			continue
 
-		before, old = show(bare, 'autoopt/0', path)
+		before, old = show(bare, base_ref, path)
 		after, new = show(bare, head, path) if status != 'D' else (None, None)
 		current = read_bytes(target)
 		# What the earlier apply left there (None: it left nothing).
@@ -187,12 +191,15 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 
 		if current == after and path not in flips:
 			already.append((path, target))
+			preimages[target] = (current, bool(os.stat(target).st_mode & 0o100)
+				if current is not None else None)
 			continue
 
 		# A file the user merged the change into by hand, on their word: it
 		# matches neither the copy nor the winner, and is left as it is.
 		if by_hand and current is not None and not applied:
 			hand.append((path, target))
+			preimages[target] = (current, bool(os.stat(target).st_mode & 0o100))
 			continue
 
 		if applied:
@@ -214,9 +221,12 @@ def apply_plan(work, root, config, identifier, to, by_hand=False):
 
 		rows.append((path, target, {'A': 'add', 'D': 'delete'}.get(status,
 			'change')))
+		preimages[target] = (current, bool(os.stat(target).st_mode & 0o100)
+			if current is not None else None)
 
 	return {'rows': rows, 'skipped': skipped, 'problems': problems,
-		'head': head, 'already': already, 'hand': hand, 'flips': flips}
+		'base': base_ref, 'head': head, 'already': already, 'hand': hand,
+		'flips': flips, 'preimages': preimages}
 
 
 def apply(args):
@@ -234,6 +244,20 @@ def apply(args):
 	if problem:
 		fail(problem)
 
+	res0 = autoopt.load_result(root, 0)
+	base_problem = autoopt.measured_commit_problem(root, 0, res0) if res0 else None
+	if base_problem:
+		fail(base_problem)
+	expected_base = (res0 or {}).get('commit')
+
+	mismatch = autoopt.winner_mismatch(root, identifier)
+	if mismatch:
+		fail(mismatch)
+
+	expected_commit = (autoopt.load_result(root, identifier) or {}).get('commit')
+	if not expected_commit:
+		fail('{} has no measured commit'.format(autoopt.label(root, identifier)))
+
 	if args.yes and after_of(config).get('ship') != 'apply':
 		fail('after.ship is {}: the original files are written only on the '
 			'user\'s choice. Ask with `ship.py plan` and record it (`autoopt.py '
@@ -241,9 +265,10 @@ def apply(args):
 			.format(after_of(config).get('ship')))
 
 	to = os.path.abspath(os.path.expanduser(args.to)) if args.to else None
-	plan = apply_plan(work, root, config, identifier, to, args.by_hand)
+	plan = apply_plan(work, root, config, identifier, to, args.by_hand,
+		commit=expected_commit, base=expected_base)
 	bare = os.path.join(root, 'repo.git')
-	stat = autoopt.git('-C', bare, 'diff', '--stat', 'autoopt/0', plan['head'],
+	stat = autoopt.git('-C', bare, 'diff', '--stat', plan['base'], plan['head'],
 		'--', *[path for path, _, _ in plan['rows']]).rstrip() if plan[
 		'rows'] else ''
 
@@ -293,72 +318,134 @@ def apply(args):
 			else (None, None)
 		writes.append((target, action, data, mode, path in plan['flips']))
 
-	for target, action, data, mode, flip in writes:
-		if action == 'delete':
-			os.remove(target)
-			continue
-
-		os.makedirs(os.path.dirname(target) or '.', exist_ok=True)
-
-		with open(target + '.ship-tmp', 'wb') as out:
-			out.write(data)
-
-		if os.path.exists(target):
-			permissions = os.stat(target).st_mode & 0o7777
-			if flip:
-				# Executable by whoever can read it, or by nobody.
-				permissions = permissions | (permissions & 0o444) >> 2 \
-					if mode == '100755' else permissions & ~0o111
-			os.chmod(target + '.ship-tmp', permissions)
-		elif mode == '100755':
-			os.chmod(target + '.ship-tmp', 0o755)
-
-		os.replace(target + '.ship-tmp', target)
-
-	# The record, the hold on `end --reopen` and NOTES.md, also when every
-	# file held the change already: the stage is done either way.
+	# Serialise against `end` / `end --reopen`: re-verify ended state, shipping
+	# route, and winner commit, record the reopen hold unconditionally (even
+	# when files already hold the change or were applied by hand), apply any
+	# writes, and write applied.json all inside `_end_lock`. Once the write
+	# loop starts, retain the hold on any interruption or error because a
+	# target file may already have been replaced or removed.
+	commit = expected_commit
 	folder = autoopt.work_path(work, 'ship')
 	record_path = os.path.join(folder, 'applied.json')
-	commit = autoopt.git('-C', bare, 'rev-parse', plan['head']).strip()
+	with autoopt._end_lock(root), autoopt._lifecycle_lock(root, exclusive=True):
+		autoopt.require_ended(root, 'ship')
+		live_config = autoopt.load_config(root)
+		if after_of(live_config).get('ship') != 'apply':
+			fail('after.ship changed to {!r} before applying; re-confirm '
+				'shipping first'.format(after_of(live_config).get('ship')))
+		if autoopt.resolve_id(root, live_config, args.id) != identifier:
+			fail('the winner changed before applying; run `ship.py apply` again')
+		live_problem = autoopt.measured_problem(root, live_config, identifier)
+		if live_problem:
+			fail(live_problem)
+		live_res0 = autoopt.load_result(root, 0)
+		live_base_problem = (autoopt.measured_commit_problem(root, 0, live_res0)
+			if live_res0 else None)
+		if live_base_problem:
+			fail(live_base_problem)
+		if expected_base is not None:
+			live_base_tip = autoopt.git('-C', bare, 'rev-parse', 'autoopt/0').strip()
+			if ((live_res0 or {}).get('commit') != expected_base
+					or live_base_tip != expected_base):
+				fail('baseline A0 commit changed before applying; run '
+					'`ship.py apply` again')
+		live_mismatch = autoopt.winner_mismatch(root, identifier)
+		if live_mismatch:
+			fail(live_mismatch)
+		live_commit = (autoopt.load_result(root, identifier) or {}).get('commit')
+		branch_tip = autoopt.git('-C', bare, 'rev-parse',
+			autoopt.branch_of(root, identifier)).strip()
+		if live_commit != expected_commit or branch_tip != expected_commit:
+			fail('the measured commit of {} changed before applying; run '
+				'`ship.py apply` again'.format(autoopt.label(root, identifier)))
 
-	try:
-		earlier = autoopt.read_json(record_path)
-	except OSError:
-		earlier = None
+		def check_target_unchanged(target):
+			expected_bytes, expected_exec = plan['preimages'][target]
+			cur = read_bytes(target)
+			cur_exec = bool(os.stat(target).st_mode & 0o100) if cur is not None else None
+			if cur != expected_bytes or cur_exec != expected_exec:
+				fail('{} changed after preview; re-run `ship.py apply`'.format(target))
 
-	# The same winner applied again, with nothing left to write: the first
-	# record already says what was written, so keep it as it is.
-	if not writes and not plan['hand'] and earlier and earlier.get(
-			'commit') == commit:
+		for target in plan['preimages']:
+			check_target_unchanged(target)
+
 		autoopt.hold_reopen(root, 'apply', 'written into the original files')
+		for target, action, data, mode, flip in writes:
+			check_target_unchanged(target)
+			expected_bytes, _ = plan['preimages'][target]
+			if action == 'delete':
+				os.remove(target)
+				continue
+
+			os.makedirs(os.path.dirname(target) or '.', exist_ok=True)
+			tmp = '{}.{}.ship-tmp'.format(target, os.getpid())
+			try:
+				with open(tmp, 'wb') as out:
+					out.write(data)
+
+				if expected_bytes is not None and os.path.exists(target):
+					permissions = os.stat(target).st_mode & 0o7777
+					if flip:
+						# Executable by whoever can read it, or by nobody.
+						permissions = permissions | (permissions & 0o444) >> 2 \
+							if mode == '100755' else permissions & ~0o111
+					os.chmod(tmp, permissions)
+				elif mode == '100755':
+					os.chmod(tmp, 0o755)
+
+				check_target_unchanged(target)
+				if expected_bytes is None:
+					# Publish atomically without replacing an intervening file
+					# and without ever leaving a partial destination on interrupt.
+					os.link(tmp, target)
+				else:
+					os.replace(tmp, target)
+			finally:
+				if os.path.lexists(tmp):
+					try:
+						os.unlink(tmp)
+					except OSError:
+						pass
+
+		for _, target in plan['already'] + plan['hand']:
+			check_target_unchanged(target)
+
+		try:
+			earlier = autoopt.read_json(record_path)
+		except OSError:
+			earlier = None
+
+		# The same winner applied again, with nothing left to write: the first
+		# record already says what was written, so keep it as it is.
+		if not writes and not plan['hand'] and earlier and earlier.get(
+				'commit') == commit:
+			autoopt.refresh_notes(root)
+			print('\nthe change is applied already, as {} records'.format(
+				record_path))
+			return 0
+
+		# The patch is the whole change the original files now hold: the files
+		# written now and those that held it already (an earlier apply's, or
+		# the user's own), so it stands alone after an --after-end winner.
+		held = [path for path, _, _ in plan['rows']] + [path for path, _ in
+			plan['already'] + plan['hand']]
+		patch = os.path.join(folder, 'applied.patch') if held else None
+
+		os.makedirs(folder, exist_ok=True)
+
+		if patch:
+			publish.write(patch, autoopt.git('-C', bare, 'diff', '--binary',
+				'autoopt/0', plan['head'], '--', *held))
+
+		publish.write_json(record_path, {'id': identifier,
+			'label': autoopt.label(root, identifier), 'commit': commit,
+			'files': [{'path': path, 'destination': target, 'action': action}
+				for path, target, action in plan['rows']], 'already': [{'path':
+				path, 'destination': target} for path, target in plan['already']],
+			'by_hand': [{'path': path, 'destination': target} for path, target
+				in plan['hand']],
+			'skipped': plan['skipped'], 'patch': patch, 'at': autoopt.now()})
 		autoopt.refresh_notes(root)
-		print('\nthe change is applied already, as {} records'.format(
-			record_path))
-		return 0
-
-	# The patch is the whole change the original files now hold: the files
-	# written now and those that held it already (an earlier apply's, or
-	# the user's own), so it stands alone after an --after-end winner.
-	held = [path for path, _, _ in plan['rows']] + [path for path, _ in
-		plan['already'] + plan['hand']]
-	patch = os.path.join(folder, 'applied.patch') if held else None
-
-	os.makedirs(folder, exist_ok=True)
-
-	if patch:
-		publish.write(patch, autoopt.git('-C', bare, 'diff', '--binary',
-			'autoopt/0', plan['head'], '--', *held))
-
-	publish.write_json(record_path, {'id': identifier,
-		'label': autoopt.label(root, identifier), 'commit': commit,
-		'files': [{'path': path, 'destination': target, 'action': action}
-			for path, target, action in plan['rows']], 'already': [{'path':
-			path, 'destination': target} for path, target in plan['already']],
-		'by_hand': [{'path': path, 'destination': target} for path, target
-			in plan['hand']],
-		'skipped': plan['skipped'], 'patch': patch, 'at': autoopt.now()})
-	autoopt.hold_reopen(root, 'apply', 'written into the original files')
-	autoopt.refresh_notes(root)
 
 	if writes:
 		print('\nwrote {} file(s); the patch is {}'.format(len(writes), patch))
@@ -444,11 +531,38 @@ def branch(args):
 			'(`autoopt.py config <work> --set after.ship=branch --reason "<their '
 			'words>"`)'.format(after_of(config).get('ship')))
 
+	mismatch = autoopt.winner_mismatch(root, identifier)
+	if mismatch:
+		fail(mismatch)
+
+	expected_commit = (autoopt.load_result(root, identifier) or {}).get('commit')
+	if not expected_commit:
+		fail('{} has no measured commit'.format(autoopt.label(root, identifier)))
+
 	messages = local_messages(root, path_steps(root, config, identifier))
 	made = autoopt.pr_commits(root, config, identifier, messages)
+	if made.get('head') != expected_commit:
+		fail('the measured commit of {} changed while preparing commits; run '
+			'`ship.py branch` again'.format(autoopt.label(root, identifier)))
 	bare = os.path.join(root, 'repo.git')
-	name = args.name or autoopt.ship_branch(config, 'optimized-{}'.format(
-		autoopt.now()[:10]))
+	default_suffix = 'optimized-{}'.format(autoopt.now()[:10])
+	name = args.name or autoopt.ship_branch(config, default_suffix)
+
+	# Before any hold: none of these mistakes can have changed a repository.
+	if subprocess.run(['git', '-C', path, 'rev-parse', '--git-dir'],
+			capture_output=True).returncode != 0:
+		fail('{} is not a git repository: pass --repo PATH'.format(path))
+	if subprocess.run(['git', 'check-ref-format', 'refs/heads/' + name],
+			capture_output=True).returncode != 0:
+		fail('{!r} is not a valid branch name: pass --name'.format(name))
+	# Git keeps no branch `a` beside a branch `a/b`.
+	for other in autoopt.git('-C', path, 'for-each-ref',
+			'--format=%(refname:lstrip=2)', 'refs/heads').splitlines():
+		if (other + '/').startswith(name + '/') != (name + '/').startswith(
+				other + '/'):
+			fail('{} has a branch {}, so it cannot have {}: pass --name'.format(
+				path, other, name))
+
 	listing = autoopt.git('-C', bare, 'log', '--reverse', '--format=%h %s',
 		'{}..{}'.format(made['base'], made['tip'])).rstrip()
 	stat = autoopt.git('-C', bare, 'diff', '--stat', made['base'],
@@ -464,25 +578,101 @@ def branch(args):
 
 	print('\nthe commits, oldest first:\n' + listing + '\n\n' + stat)
 
-	exists = subprocess.run(['git', '-C', path, 'rev-parse', '--verify', '-q',
-		'refs/heads/' + name], capture_output=True).returncode == 0
-
-	if exists:
-		fail('{} already has a branch {}: pass --name'.format(path, name))
+	branch_record_path = autoopt.work_path(work, 'ship', 'branch.json')
+	hold_reason = 'branch {} in {}'.format(name, path)
 
 	if not args.yes:
+		exists = subprocess.run(['git', '-C', path, 'rev-parse', '--verify',
+			'-q', 'refs/heads/' + name], capture_output=True).returncode == 0
+		if exists:
+			fail('{} already has a branch {}: pass --name'.format(path, name))
 		print('\npreview only: nothing was written. `--yes` makes the branch '
 			'once the user has agreed; it does not check it out.')
 		return 0
 
-	autoopt.git('-C', path, 'fetch', '-q', bare, 'refs/pr/{}:refs/heads/{}'
-		.format(identifier, name))
-	publish.write_json(autoopt.work_path(work, 'ship', 'branch.json'), {
-		'id': identifier, 'label': autoopt.label(root, identifier), 'repo': path,
-		'branch': name, 'base': made['base'], 'tip': made['tip'],
-		'commits': [sha for _, sha in made['series']], 'at': autoopt.now()})
-	autoopt.hold_reopen(root, 'branch', 'branch {} in {}'.format(name, path))
-	autoopt.refresh_notes(root)
+	with autoopt._end_lock(root), autoopt._lifecycle_lock(root, exclusive=True):
+		autoopt.require_ended(root, 'ship')
+		live_config = autoopt.load_config(root)
+		if after_of(live_config).get('ship') != 'branch':
+			fail('after.ship changed to {!r} before creating the branch; '
+				're-confirm shipping first'.format(after_of(live_config).get('ship')))
+		if not args.name:
+			prefix_problem(live_config)
+			if autoopt.ship_branch(live_config, default_suffix) != name:
+				fail('after.branch_prefix changed before creating the branch; '
+					'run `ship.py branch` again')
+		if autoopt.resolve_id(root, live_config, args.id) != identifier:
+			fail('the winner changed before creating the branch; run '
+				'`ship.py branch` again')
+		live_problem = autoopt.measured_problem(root, live_config, identifier)
+		if live_problem:
+			fail(live_problem)
+		live_mismatch = autoopt.winner_mismatch(root, identifier)
+		if live_mismatch:
+			fail(live_mismatch)
+		live_commit = (autoopt.load_result(root, identifier) or {}).get('commit')
+		branch_tip = autoopt.git('-C', bare, 'rev-parse',
+			autoopt.branch_of(root, identifier)).strip()
+		if (live_commit != expected_commit or branch_tip != expected_commit
+				or made.get('head') != expected_commit):
+			fail('the measured commit of {} changed before creating the branch; '
+				'run `ship.py branch` again'.format(autoopt.label(root, identifier)))
+		for step_id, step_commit in (made.get('step_commits') or {}).items():
+			step_res = autoopt.load_result(root, step_id) or {}
+			step_tip = autoopt.git('-C', bare, 'rev-parse',
+				autoopt.branch_of(root, step_id)).strip()
+			if step_res.get('commit') != step_commit or step_tip != step_commit:
+				fail('the measured commit of {} changed before creating the '
+					'branch; run `ship.py branch` again'.format(
+						autoopt.label(root, step_id)))
+
+		exists = subprocess.run(['git', '-C', path, 'rev-parse', '--verify',
+			'-q', 'refs/heads/' + name], capture_output=True).returncode == 0
+		resuming_branch = False
+		if exists:
+			try:
+				prior_branch = autoopt.read_json(branch_record_path)
+			except OSError:
+				prior_branch = None
+			already_recorded = (isinstance(prior_branch, dict)
+				and prior_branch.get('id') == identifier
+				and prior_branch.get('repo') == path
+				and prior_branch.get('branch') == name)
+			held_this = any(
+				h.get('by') == 'branch' and h.get('reason') == hold_reason
+				and h.get('tip') == made['tip']
+				for h in autoopt.reopen_holds(root))
+			if not already_recorded and held_this:
+				existing_tip = subprocess.run(
+					['git', '-C', path, 'rev-parse', 'refs/heads/' + name],
+					capture_output=True, text=True)
+				if existing_tip.returncode == 0 and existing_tip.stdout.strip() == made['tip']:
+					resuming_branch = True
+
+		if exists and not resuming_branch:
+			fail('{} already has a branch {}: pass --name'.format(path, name))
+
+		if not resuming_branch:
+			autoopt.hold_reopen(root, 'branch', hold_reason, tip=made['tip'])
+			# Fetch the exact pinned commit SHA (never the mutable refs/pr/<id>
+			# ref) and create refs/heads/<name> atomically only when absent.
+			# Retain the hold if the outcome is uncertain.
+			autoopt.git('-C', path, 'fetch', '-q', bare, made['tip'])
+			autoopt.git('-C', path, 'update-ref', 'refs/heads/' + name,
+				made['tip'], '')
+
+		actual_tip = autoopt.git('-C', path, 'rev-parse',
+			'refs/heads/' + name).strip()
+		if actual_tip != made['tip']:
+			fail('branch {} in {} points to {}, expected {}'.format(
+				name, path, actual_tip, made['tip']))
+
+		publish.write_json(branch_record_path, {
+			'id': identifier, 'label': autoopt.label(root, identifier), 'repo': path,
+			'branch': name, 'base': made['base'], 'tip': made['tip'],
+			'commits': [sha for _, sha in made['series']], 'at': autoopt.now()})
+		autoopt.refresh_notes(root)
+
 	print('\nmade branch {} in {}: `git -C {} switch {}` checks it out'.format(
 		name, path, path, name))
 
@@ -836,12 +1026,31 @@ def inputs_digest(work, documents, after, names=None):
 	winner = ended.get('winner') or {}
 	winner_id = winner.get('id')
 	winner_commit = winner.get('commit')
-	if not winner_commit and winner_id is not None:
+	live_commit = live_median = live_finished = live_mid = live_branch_tip = None
+	path_commits = []
+	if winner_id is not None:
 		try:
-			winner_commit = (autoopt.load_result(root, winner_id) or {}).get(
-				'commit')
+			live = autoopt.load_result(root, winner_id) or {}
+			live_commit = live.get('commit')
+			live_median = (live.get('objective') or {}).get('median')
+			live_finished = live.get('finished')
+			live_mid = live.get('measurement_id')
+			if not winner_commit:
+				winner_commit = live_commit
+			bare = os.path.join(root, 'repo.git')
+			has_bare = os.path.isdir(bare)
+			if has_bare:
+				live_branch_tip = autoopt.git('-C', bare, 'rev-parse',
+					autoopt.branch_of(root, winner_id)).strip()
+			for step_id in autoopt.known_lineage(root, winner_id):
+				step_res = autoopt.load_result(root, step_id) or {}
+				step_tip = (autoopt.git('-C', bare, 'rev-parse',
+					autoopt.branch_of(root, step_id)).strip()
+					if has_bare else None)
+				path_commits.append([step_id, step_res.get('commit'),
+					step_res.get('measurement_id'), step_tip])
 		except Exception:
-			winner_commit = None
+			pass
 	slug = None
 	try:
 		config = autoopt.load_config(root)
@@ -852,8 +1061,9 @@ def inputs_digest(work, documents, after, names=None):
 
 	hasher = hashlib.sha256()
 	hasher.update(json.dumps([{key: after.get(key) for key in DIGEST_AFTER},
-		names or {}, winner_id, winner_commit, slug], sort_keys=True
-		).encode() + b'\0')
+		names or {}, winner_id, winner_commit, live_commit, live_median,
+		live_finished, live_mid, live_branch_tip, path_commits, slug],
+		sort_keys=True).encode() + b'\0')
 
 	for document in documents:
 		base = folder(work, document)
@@ -1019,9 +1229,13 @@ def rehearse(args):
 
 	work, root, config = search(args.work)
 	autoopt.require_ended(root, 'ship')
+	mismatch = autoopt.winner_mismatch(root)
+	if mismatch:
+		fail(mismatch)
 	after, documents, slug = github(work, config)
 	prefix_problem(config)
 	names = branch_names(args.branch)
+	digest_before = inputs_digest(work, documents, after, names)
 	scratch = autoopt.work_path(work, 'ship', 'rehearsal')
 	os.makedirs(scratch, exist_ok=True)
 	problems, lines = [], []
@@ -1048,9 +1262,26 @@ def rehearse(args):
 				if out else 'exit {}'.format(code)))
 			lines.append('  REFUSED; the preview file has every problem')
 		elif autoopt.ship_posted(work, document):
-			lines.append('  posted already')
+			posted = autoopt.ship_posted(work, document)
+			winner_id = ((autoopt.load_ended(root) or {}).get('winner') or {}).get('id')
+			if document == 'optimization' and posted.get('id') not in (None, winner_id):
+				problems.append('{}: open PR {} carries {}, not current winner {}'.format(
+					NAMES[document], posted['url'],
+					autoopt.label(root, posted['id']),
+					autoopt.label(root, winner_id)))
+				lines.append('  REFUSED; open PR carries an earlier winner')
+			else:
+				lines.append('  posted already')
 
-	digest = inputs_digest(work, documents, after, names)
+	autoopt.require_ended(root, 'ship')
+	live_mismatch = autoopt.winner_mismatch(root)
+	if live_mismatch:
+		fail(live_mismatch)
+	live_after, live_docs, _ = github(work, autoopt.load_config(root))
+	digest = inputs_digest(work, live_docs, live_after, names)
+	if live_docs != documents or digest != digest_before:
+		fail('the documents\' inputs changed during rehearsal; run '
+			'`ship.py rehearse` again so every preview matches the digest')
 	publish.write_json(rehearsal_path(work), {'digest': digest, 'documents':
 		documents, 'branches': names, 'ok': not problems, 'problems': problems,
 		'at': autoopt.now()})
@@ -1074,6 +1305,9 @@ def rehearse(args):
 def post(args):
 	work, root, config = search(args.work)
 	autoopt.require_ended(root, 'ship')
+	mismatch = autoopt.winner_mismatch(root)
+	if mismatch:
+		fail(mismatch)
 	after, documents, slug = github(work, config)
 	names = branch_names(args.branch)
 
@@ -1111,30 +1345,56 @@ def post(args):
 	if record.get('documents') != documents:
 		fail('the chosen documents changed since the rehearsal: rehearse again')
 
-	for document in documents:
-		if autoopt.ship_posted(work, document):
-			print('{}: posted already, {}'.format(NAMES[document],
-				autoopt.ship_posted(work, document)['url']))
-			continue
+	# Serialise the entire posting lifecycle under `_end_lock` + exclusive
+	# `_lifecycle_lock` so concurrent `ship.py post` invocations cannot create
+	# duplicate GitHub issues/PRs, `end --reopen` cannot interleave, and no
+	# `run_iteration.py` runner can mutate the winner before or during posting.
+	# Retain the reopen hold on any uncertain posting failure because partial
+	# external mutations may already exist.
+	with autoopt._end_lock(root), autoopt._lifecycle_lock(root, exclusive=True):
+		ended = autoopt.load_ended(root) or {}
+		winner_id = (ended.get('winner') or {}).get('id')
+		for document in documents:
+			posted = autoopt.ship_posted(work, document)
+			if posted:
+				if document == 'optimization' and posted.get('id') not in (None, winner_id):
+					fail('the open optimization PR {} carries {}, and the winner '
+						'is now {}: close or supersede it before posting {}'.format(
+							posted['url'], autoopt.label(root, posted['id']),
+							autoopt.label(root, winner_id),
+							autoopt.label(root, winner_id)))
+				print('{}: posted already, {}'.format(NAMES[document],
+					posted['url']))
+				continue
 
-		# Rendered again first, so the numbers of the documents posted
-		# before it are filled in.
-		code, out = render_document(work, document)
+			# Rendered again first, so the numbers of the documents posted
+			# before it are filled in.
+			code, out = render_document(work, document)
 
-		if code == 0:
-			code, out = call(post_command(work, document, slug, True,
-				args.other_owner, names))
+			if code == 0:
+				autoopt.require_ended(root, 'ship')
+				live_mismatch = autoopt.winner_mismatch(root)
+				if live_mismatch:
+					fail(live_mismatch)
+				live_after, live_docs, _ = github(work, autoopt.load_config(root))
+				if live_docs != documents or inputs_digest(
+						work, live_docs, live_after, names) != args.digest:
+					fail('the documents or search state changed before posting: '
+						'rehearse again')
+				autoopt.hold_reopen(root, 'step 5', 'GitHub documents posted')
+				code, out = call(post_command(work, document, slug, True,
+					args.other_owner, names))
 
-		print('{}:\n{}'.format(NAMES[document], out))
+			print('{}:\n{}'.format(NAMES[document], out))
 
-		if code:
-			autoopt.refresh_notes(root)
-			fail('{} was not posted; fix the cause and run the same command '
-				'again: what was posted is skipped'.format(NAMES[document]))
+			if code:
+				autoopt.refresh_notes(root)
+				fail('{} was not posted; fix the cause and run the same command '
+					'again: what was posted is skipped'.format(NAMES[document]))
 
-		autoopt.hold_reopen(root, 'step 5', 'GitHub documents posted')
+			autoopt.hold_reopen(root, 'step 5', 'GitHub documents posted')
 
-	autoopt.refresh_notes(root)
+		autoopt.refresh_notes(root)
 
 	return 0
 

@@ -34,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 
-from scan import RunScanner
+from scan import RunScanner, readme_version
 from gpu_scan import shared_dir
 
 
@@ -174,7 +174,7 @@ class StateWriter:
 
 		body = dumps({key: value for key, value in snapshot.items()
 			if key not in VOLATILE})
-		digest = hashlib.sha1(body.encode()).hexdigest()
+		digest = hashlib.sha1(body.encode(), usedforsecurity=False).hexdigest()
 
 		if self.skip_unchanged and digest == self.digest and os.path.exists(
 				self.path):
@@ -205,7 +205,7 @@ def claim(out_dir):
 		return True
 
 	path = os.path.join(shared_dir(), 'writer-{}.lock'.format(hashlib.sha1(
-		os.path.abspath(out_dir).encode()).hexdigest()[:16]))
+		os.path.abspath(out_dir).encode(), usedforsecurity=False).hexdigest()[:16]))
 	handle = open(path, 'a')
 
 	try:
@@ -261,7 +261,7 @@ def index_path(out_dir):
 
 	path = os.path.abspath(os.path.expanduser(out_dir))
 	slug = re.sub(r'[^A-Za-z0-9._-]+', '-', path.strip(os.sep)).strip('-')
-	slug += '-' + hashlib.sha1(path.encode()).hexdigest()[:8]
+	slug += '-' + hashlib.sha1(path.encode(), usedforsecurity=False).hexdigest()[:8]
 
 	return os.path.join(os.path.expanduser(INDEX), slug + '.writer')
 
@@ -493,13 +493,15 @@ def run(root, out_dir, interval, resource_interval, skip_unchanged=False):
 				# An open page compares this with the ?v= it was loaded with
 				# and asks for the cell to be re-run when they differ.
 				snapshot['assets'] = installed
+				snapshot['payload_version'] = 2
 				size = states.write(snapshot)
 
 				# Whole READMEs for the tree's node panel, one small file per
 				# iteration, rewritten only when its README.md changes.
 				for identifier, (mtime, text) in scanner.readmes(readme_seen).items():
 					write_json(os.path.join(out_dir, 'readmes', '%d.json' % identifier),
-						{'id': identifier, 'text': text})
+						{'id': identifier, 'text': text,
+						'version': readme_version(text)})
 					readme_seen[identifier] = mtime
 
 				# Each settled iteration's code change against its parent for

@@ -88,7 +88,7 @@ def run_slug(root):
 		else parts[-1] if parts else 'search')
 	name = re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip('-') or 'search'
 
-	return '{}-{}'.format(name, hashlib.sha1(path.encode()).hexdigest()[:8])
+	return '{}-{}'.format(name, hashlib.sha1(path.encode(), usedforsecurity=False).hexdigest()[:8])
 
 
 def default_out_dir(root, base=DEFAULT_BASE):
@@ -723,10 +723,12 @@ def export(root, path):
 	scanner = scan.RunScanner(root)
 
 	snapshot = scanner.snapshot()
+	snapshot['payload_version'] = 2
 	files = {'state.json': snapshot,
 		'resources.json': shareable(scanner.hardware.resources())}
 	for identifier, (mtime, text) in scanner.readmes().items():
-		files['readmes/%d.json' % identifier] = {'id': identifier, 'text': text}
+		files['readmes/%d.json' % identifier] = {'id': identifier, 'text': text,
+			'version': scan.readme_version(text)}
 	for identifier, (payload, pair) in scanner.diffs(snapshot['iterations'],
 			budget=None).items():
 		files['diffs/%d.json' % identifier] = payload

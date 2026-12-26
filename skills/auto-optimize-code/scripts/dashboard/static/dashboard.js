@@ -17,8 +17,10 @@
 
 /* ==== SECTION: core ==== */
 
-let STATE_INTERVAL = 20000;
-let RESOURCE_INTERVAL = 3000;
+const DEFAULT_STATE_INTERVAL = 20000;
+const DEFAULT_RESOURCE_INTERVAL = 3000;
+let STATE_INTERVAL = DEFAULT_STATE_INTERVAL;
+let RESOURCE_INTERVAL = DEFAULT_RESOURCE_INTERVAL;
 
 const state = {
 	snapshot: null,
@@ -39,12 +41,11 @@ const state = {
 	showRuns: false,      // every seed's own score, not just the median
 	treeNode: null,       // iteration whose panel is open under the tree
 	readmes: {},          // id -> whole README text (null: could not be read)
-	readmeFor: {},        // id -> the payload excerpt the text was fetched against
+	readmeCache: {},      // id -> { key, reqId, status, data, failedAt }
 	logFull: new Set(),   // log entries showing their whole README (SHOW MORE)
 	diffOpen: null,       // iteration whose code change is open under the objective chart
-	diffs: {},            // id -> payload (null: could not be read, with diffTried)
-	diffFor: {},          // id -> the commit the payload was fetched for
-	diffTried: {},        // id -> browser time of a failed fetch
+	diffs: {},            // id -> payload (null: could not be read)
+	diffCache: {},        // id -> { key, reqId, status, data, failedAt }
 	diffShown: null,      // what the panel last drew, so a poll redraws only a change
 };
 
@@ -62,6 +63,9 @@ const LOADED_ASSETS = (() => {
 let ROOT = document.body;
 let TRANSPORT = null;
 const timers = [];
+const observers = [];
+const mountedPlots = new Set();
+let mountToken = {};
 
 const $ = (id) => ROOT.querySelector('#' + id);
 const css = (name) => getComputedStyle(ROOT).getPropertyValue(name).trim();
@@ -445,13 +449,26 @@ function draw(id, traces, layout, options) {
 	}
 
 	P.react(node, traces, layout, options.config || PLAIN_CONFIG);
+	mountedPlots.add(node);
 	if (sizeWatch) sizeWatch.observe(node);
+
+	const mount = mountGen;
+	node._mountGen = mount;
 
 	if (options.selectable && !node._wired) {
 		node._wired = true;
-		node.on('plotly_selected', (event) => onBrush(node, event));
-		node.on('plotly_deselect', () => setSelection(null));
-		node.on('plotly_doubleclick', () => setSelection(null));
+		node.on('plotly_selected', (event) => {
+			if (node._mountGen !== mountGen) return;
+			onBrush(node, event);
+		});
+		node.on('plotly_deselect', () => {
+			if (node._mountGen !== mountGen) return;
+			setSelection(null);
+		});
+		node.on('plotly_doubleclick', () => {
+			if (node._mountGen !== mountGen) return;
+			setSelection(null);
+		});
 	}
 
 	node._onClick = options.onClick;
@@ -460,16 +477,21 @@ function draw(id, traces, layout, options) {
 	if (options.onHover && !node._hoverWired) {
 		node._hoverWired = true;
 		node.on('plotly_hover', (event) => {
+			if (node._mountGen !== mountGen) return;
 			const point = event.points && event.points[0];
 			if (point && point.customdata !== undefined && node._onHover)
 				node._onHover(point.customdata);
 		});
-		node.on('plotly_unhover', () => { if (node._onHover) node._onHover(null); });
+		node.on('plotly_unhover', () => {
+			if (node._mountGen !== mountGen) return;
+			if (node._onHover) node._onHover(null);
+		});
 	}
 
 	if (options.onClick && !node._clickWired) {
 		node._clickWired = true;
 		node.on('plotly_click', (event) => {
+			if (node._mountGen !== mountGen) return;
 			const point = event.points && event.points[0];
 			if (point && point.customdata !== undefined && node._onClick)
 				node._onClick(point.customdata);
@@ -701,8 +723,12 @@ function sequentialScale() {
    a new round rebuilds the validation cards) takes Plotly's default 700 px
    and keeps it, and no window resize comes to fix it. So every plotted node
    is watched, and resized whenever its own width stops matching the plot's. */
-const sizeWatch = typeof ResizeObserver === 'undefined' ? null
-	: new ResizeObserver((entries) => {
+let sizeWatch = null;
+
+function makeSizeWatch(mount) {
+	if (typeof ResizeObserver === 'undefined') return null;
+	const observer = new ResizeObserver((entries) => {
+		if (mount !== mountGen) return;
 		const P = plotly();
 		if (!P) return;
 		for (const entry of entries) {
@@ -712,6 +738,9 @@ const sizeWatch = typeof ResizeObserver === 'undefined' ? null
 				&& Math.abs(node._fullLayout.width - width) > 1) P.Plots.resize(node);
 		}
 	});
+	observers.push(observer);
+	return observer;
+}
 
 /* A chart in a fresh output box renders one pixel wide until the cell
    settles, so every plot is resized on window resize and once after mount. */
@@ -989,8 +1018,15 @@ function wireDragBar(stripId, barId, thumbId) {
 			* (bar.clientWidth - width) : 0) + 'px';
 	};
 
-	if (!bar._wired) {
-		bar._wired = true;
+	if (bar._wiredToken !== mountToken) {
+		bar._wiredToken = mountToken;
+		const opts = mountAbort ? { signal: mountAbort.signal } : undefined;
+		if (mountAbort) {
+			mountAbort.signal.addEventListener('abort', () => {
+				bar.dataset.dragging = 'false';
+				if (bar._wiredToken === mountToken) delete bar._wiredToken;
+			}, { once: true });
+		}
 
 		const to = (clientX) => {
 			const rect = bar.getBoundingClientRect();
@@ -1004,14 +1040,18 @@ function wireDragBar(stripId, barId, thumbId) {
 			bar.dataset.dragging = 'true';
 			to(event.clientX);
 			event.preventDefault();
-		});
+		}, opts);
 		window.addEventListener('mousemove', (event) => {
 			if (bar.dataset.dragging === 'true') to(event.clientX);
-		});
-		window.addEventListener('mouseup', () => { bar.dataset.dragging = 'false'; });
-		strip.addEventListener('scroll', sync);
-		window.addEventListener('resize', sync);
-		if (typeof ResizeObserver !== 'undefined') new ResizeObserver(sync).observe(strip);
+		}, opts);
+		window.addEventListener('mouseup', () => { bar.dataset.dragging = 'false'; }, opts);
+		strip.addEventListener('scroll', sync, opts);
+		window.addEventListener('resize', sync, opts);
+		if (typeof ResizeObserver !== 'undefined') {
+			const ro = new ResizeObserver(sync);
+			ro.observe(strip);
+			observers.push(ro);
+		}
 	}
 
 	sync();
@@ -2252,25 +2292,82 @@ function openDiff(key) {
 		$('diff-card').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
+let fetchSeq = 0;
+
+/* Fetch a versioned per-iteration resource with explicit state
+   (`loading` | `ready` | `error`), monotonic request tokens so out-of-order
+   responses cannot poison the cache, and 10 s retry backoff after errors. */
+async function fetchCached(cache, values, id, key, fetcher, validate, onDone) {
+	const existing = cache[id];
+	if (existing && existing.key === key) {
+		if (existing.status === 'loading' || existing.status === 'ready') return;
+		if (Date.now() - existing.failedAt < 10000) return;
+	}
+	const mount = mountGen;
+	const entry = { key, reqId: ++fetchSeq, status: 'loading', data: undefined, failedAt: 0 };
+	cache[id] = entry;
+	// Clear any cached payload from a previous key synchronously so the
+	// renderer never labels stale data as ready for the new key.
+	values[id] = undefined;
+	let data = null;
+	try {
+		const payload = await fetcher(id);
+		data = validate(payload) ? payload : null;
+	} catch (error) {
+		data = null;
+	}
+	if (mount !== mountGen || cache[id] !== entry) return;
+	if (data === null) {
+		entry.status = 'error';
+		entry.data = null;
+		entry.failedAt = Date.now();
+	} else {
+		entry.status = 'ready';
+		entry.data = data;
+	}
+	values[id] = entry.data;
+	onDone();
+}
+
+function isStrictSnapshot() {
+	return Boolean(state.snapshot && state.snapshot.payload_version >= 2);
+}
+
+function diffKeyFor(row) {
+	const parent = row.parent === null || row.parent === undefined ? null : byId(row.parent);
+	const mode = isStrictSnapshot() ? 'v2:' : 'v1:';
+	return mode + (parent && parent.commit ? parent.commit : '') + ':' + (row.commit || '');
+}
+
+function readmeKeyFor(row) {
+	const mode = isStrictSnapshot() ? 'v2:' : 'v1:';
+	return mode + (row.readme_version || row.notes || '');
+}
+
 /* The publisher writes diffs/<id>.json once per commit; a failed read tries
    again after ten seconds, since the writer fills the files in newest first. */
 async function loadDiff(row) {
 	const id = row.id;
 	if (!TRANSPORT || !TRANSPORT.diff || !row.commit || row.parent === null
-		|| row.parent === undefined || state.diffFor[id] === row.commit) return;
-	if (Date.now() - (state.diffTried[id] || 0) < 10000) return;
-	state.diffFor[id] = row.commit;
-	try {
-		const payload = await TRANSPORT.diff(id);
-		state.diffs[id] = payload && Array.isArray(payload.files) ? payload : null;
-	} catch (error) {
-		state.diffs[id] = null;
-	}
-	if (state.diffs[id] === null) {
-		delete state.diffFor[id];
-		state.diffTried[id] = Date.now();
-	}
-	if (state.diffOpen === id) renderDiff();
+		|| row.parent === undefined) return;
+	const parent = byId(row.parent);
+	const parentCommit = parent ? parent.commit : null;
+	const strictVersion = Boolean(state.snapshot && state.snapshot.payload_version >= 2);
+	await fetchCached(
+		state.diffCache, state.diffs, id, diffKeyFor(row),
+		(target) => TRANSPORT.diff(target),
+		(payload) => {
+			if (!payload || !Array.isArray(payload.files)) return false;
+			if (strictVersion) {
+				if (payload.commit !== row.commit) return false;
+				if (parentCommit && payload.base !== parentCommit) return false;
+				return true;
+			}
+			return (!payload.commit || payload.commit === row.commit)
+				&& (!payload.base || !parentCommit || payload.base === parentCommit);
+		},
+		() => { if (state.diffOpen === id) renderDiff(); }
+	);
 }
 
 /* A hunk's rows as table rows: unchanged lines on both sides, and each run
@@ -2346,12 +2443,14 @@ function renderDiff() {
 	const hasParent = row.parent !== null && row.parent !== undefined;
 	const reading = hasParent && row.status !== 'running' && row.commit;
 	if (reading) loadDiff(row);
-	const payload = reading ? state.diffs[row.id] : undefined;
+	const key = reading ? diffKeyFor(row) : '';
+	const cached = reading ? state.diffCache[row.id] : null;
+	const payload = cached && cached.key === key ? cached.data : undefined;
 
 	// A poll that changed nothing about this panel leaves it alone, so the
 	// files a reader collapsed stay collapsed.
-	const shown = [row.id, row.commit, row.status, payload ? 'ready'
-		: payload === null ? 'failed' : 'loading'].join('|');
+	const shown = [row.id, key, row.status, cached ? cached.reqId : '',
+		payload ? 'ready' : payload === null ? 'failed' : 'loading'].join('|');
 	if (shown === state.diffShown && !card.hidden) return;
 	state.diffShown = shown;
 
@@ -2751,7 +2850,8 @@ function describe(row, options) {
 
 	if (more && row.notes_cut && state.logFull.has(row.id)) {
 		loadReadme(row.id);
-		const text = state.readmes[row.id];
+		const cached = state.readmeCache[row.id];
+		const text = cached && cached.key === readmeKeyFor(row) ? cached.data : undefined;
 		if (typeof text === 'string')
 			return el('div', { class: 'log-desc' }, [lead,
 				markdown(readmeBody(text)), moreButton(row, true)]);
@@ -2898,20 +2998,29 @@ function toggleTreeNode(id) {
    subagent still writing it). */
 async function loadReadme(id) {
 	const row = byId(id);
-	const excerpt = row ? row.notes || '' : '';
 	// No README in the row means none to fetch; a readmes/<id>.json on disk
 	// then belongs to another search a handover published.
-	if (!row || !row.has_readme) return;
-	if (!TRANSPORT || !TRANSPORT.readme || state.readmeFor[id] === excerpt) return;
-	state.readmeFor[id] = excerpt;
-	try {
-		const payload = await TRANSPORT.readme(id);
-		state.readmes[id] = payload && typeof payload.text === 'string' ? payload.text : null;
-	} catch (error) {
-		state.readmes[id] = null;
-	}
-	if (state.treeNode === id) renderTreeNode();
-	if (state.logFull.has(id)) renderIterationLog();
+	if (!row || !row.has_readme || !TRANSPORT || !TRANSPORT.readme) return;
+	const expectedVersion = row.readme_version || null;
+	const strictVersion = Boolean(state.snapshot && state.snapshot.payload_version >= 2);
+	await fetchCached(
+		state.readmeCache, state.readmes, id, readmeKeyFor(row),
+		async (target) => {
+			const payload = await TRANSPORT.readme(target);
+			if (!payload || typeof payload.text !== 'string') return null;
+			if (expectedVersion) {
+				if (strictVersion ? payload.version !== expectedVersion
+					: (payload.version && payload.version !== expectedVersion))
+					return null;
+			}
+			return payload.text;
+		},
+		(text) => typeof text === 'string',
+		() => {
+			if (state.treeNode === id) renderTreeNode();
+			if (state.logFull.has(id)) renderIterationLog();
+		}
+	);
 }
 
 function renderTreeNode() {
@@ -2925,7 +3034,8 @@ function renderTreeNode() {
 	}
 
 	loadReadme(row.id);
-	const text = state.readmes[row.id];
+	const cached = state.readmeCache[row.id];
+	const text = cached && cached.key === readmeKeyFor(row) ? cached.data : undefined;
 	const readme = text ? markdown(text)
 		: el('div', {}, [
 			el('p', { class: 'muted', text: text === null ? 'The whole README could not '
@@ -3521,6 +3631,11 @@ function renderAll() {
 
 let lastUpdate = 0;        // browser time state.json last changed
 let lastSeen = {};         // the stamps it changed from
+let mountGen = 0;          // incremented on startAutoopt to drop prior-mount callbacks
+let mountAbort = null;     // AbortController detaching listeners on unmount/remount
+let stateSeq = 0;          // monotonic counter for issued state polls
+let lastAcceptedStateSeq = 0; // highest state poll sequence applied (prevents starvation)
+let liveEpoch = 0;         // monotonic counter rejecting stale Live beat failures
 let WRITER_LOG = null;
 let SNAPSHOT = null;       // set for a static export: no polling, no pulse
 
@@ -3534,8 +3649,14 @@ function noteChange(kind, stamp) {
 }
 
 async function pollState() {
+	const mount = mountGen;
+	const seq = ++stateSeq;
 	try {
 		const snapshot = await TRANSPORT.state();
+		if (mount !== mountGen || seq < lastAcceptedStateSeq) return;
+		if (lastSeen.state !== undefined && snapshot.generated !== undefined
+			&& Number(snapshot.generated) < Number(lastSeen.state)) return;
+		lastAcceptedStateSeq = seq;
 		state.snapshot = snapshot;
 		noteChange('state', snapshot.generated);
 
@@ -3549,6 +3670,7 @@ async function pollState() {
 			+ `${fmt.duration(cadence('state') / 1000)}, hardware every `
 			+ `${fmt.duration(cadence('resource') / 1000)}.`;
 	} catch (error) {
+		if (mount !== mountGen) return;
 		console.warn('state poll failed', error);
 	}
 
@@ -3566,7 +3688,11 @@ let liveTimers = [];
 let polling = false;
 
 function setLive(on) {
+	const mount = mountGen;
+	const epoch = ++liveEpoch;
 	state.live = on;
+	const toggleButton = $('toggle-live');
+	if (toggleButton) toggleButton.setAttribute('aria-pressed', on ? 'true' : 'false');
 	liveTimers.forEach((timer) => {
 		clearInterval(timer);
 		const at = timers.indexOf(timer);
@@ -3575,12 +3701,20 @@ function setLive(on) {
 	liveTimers = [];
 
 	if (on) {
+		let beatSeq = 0;
+		let lastOkBeat = 0;
 		const beat = () => {
-			if (document.hidden) return;
-			TRANSPORT.live().catch((error) => {
+			if (document.hidden || mount !== mountGen || epoch !== liveEpoch) return;
+			const seq = ++beatSeq;
+			TRANSPORT.live().then(() => {
+				if (mount !== mountGen || epoch !== liveEpoch) return;
+				if (seq > lastOkBeat) lastOkBeat = seq;
+			}, (error) => {
+				if (mount !== mountGen || epoch !== liveEpoch || seq < lastOkBeat) return;
 				console.warn('live request failed', error);
 				state.liveError = String(error.message || error);
-				$('toggle-live').setAttribute('aria-pressed', 'false');
+				const btn = $('toggle-live');
+				if (btn) btn.setAttribute('aria-pressed', 'false');
 				setLive(false);
 			});
 		};
@@ -3619,20 +3753,25 @@ function updateLiveButton() {
 }
 
 async function pollResources() {
+	const mount = mountGen;
 	if (polling) return;
 	polling = true;
 
 	try {
-		state.resources = await TRANSPORT.resources();
+		const res = await TRANSPORT.resources();
+		if (mount !== mountGen) return;
+		state.resources = res;
 		renderResources(state.resources);
 		updateLiveButton();
 		if (state.snapshot) renderSummary();
 	} catch (error) {
+		if (mount !== mountGen) return;
 		console.warn('resource poll failed', error);
+	} finally {
+		if (mount === mountGen) polling = false;
 	}
 
-	polling = false;
-	updatePulse();
+	if (mount === mountGen) updatePulse();
 }
 
 /* The gap the writer actually keeps between scans ('state') or hardware
@@ -3714,10 +3853,17 @@ const TREE_MIN = 160, TREE_DEFAULT = 430;
 function treeResize() {
 	const handle = $('tree-resize');
 	const section = $('section-tree');
+	const opts = mountAbort ? { signal: mountAbort.signal } : undefined;
 	const current = () => {
 		const holder = ROOT.querySelector('#tree-holder .lineage-holder');
 		return holder ? holder.getBoundingClientRect().height : TREE_DEFAULT;
 	};
+
+	if (mountAbort) {
+		mountAbort.signal.addEventListener('abort', () => {
+			delete handle.dataset.dragging;
+		}, { once: true });
+	}
 
 	handle.addEventListener('pointerdown', (event) => {
 		event.preventDefault();
@@ -3736,12 +3882,12 @@ function treeResize() {
 			handle.removeEventListener('pointerup', up);
 			handle.removeEventListener('pointercancel', up);
 		};
-		handle.addEventListener('pointermove', move);
-		handle.addEventListener('pointerup', up);
-		handle.addEventListener('pointercancel', up);
-	});
+		handle.addEventListener('pointermove', move, opts);
+		handle.addEventListener('pointerup', up, opts);
+		handle.addEventListener('pointercancel', up, opts);
+	}, opts);
 
-	handle.addEventListener('dblclick', () => section.style.removeProperty('--tree-height'));
+	handle.addEventListener('dblclick', () => section.style.removeProperty('--tree-height'), opts);
 }
 
 /* Every id the render functions need. A notebook saved with its output and
@@ -3777,12 +3923,13 @@ function reportStaleMarkup(missingIds) {
 /* A ghost toggle: flips aria-pressed and reports the new value. */
 function toggle(id, onChange) {
 	const node = $(id);
+	const opts = mountAbort ? { signal: mountAbort.signal } : undefined;
 
 	node.addEventListener('click', () => {
 		const on = node.getAttribute('aria-pressed') !== 'true';
 		node.setAttribute('aria-pressed', String(on));
 		onChange(on);
-	});
+	}, opts);
 }
 
 function init() {
@@ -3795,25 +3942,36 @@ function init() {
 		return;
 	}
 
-	$('clear-selection').addEventListener('click', () => setSelection(null));
-	$('diff-close').addEventListener('click', () => { state.diffOpen = null; renderDiff(); });
+	const opts = mountAbort ? { signal: mountAbort.signal } : undefined;
+	$('clear-selection').addEventListener('click', () => setSelection(null), opts);
+	$('diff-close').addEventListener('click', () => { state.diffOpen = null; renderDiff(); }, opts);
 	if ($('compare-a') && $('compare-b')) {
 		$('compare-a').addEventListener('change', (ev) => {
 			state.compareA = Number(ev.target.value);
 			renderTradeoffs();
 			renderCompare();
-		});
+		}, opts);
 		$('compare-b').addEventListener('change', (ev) => {
 			state.compareB = Number(ev.target.value);
 			renderCompare();
-		});
+		}, opts);
 	}
 	if ($('tradeoffs')) {
-		$('tradeoffs').addEventListener('toggle', renderTradeoffs);
-		$('tradeoffs').addEventListener('input', renderTradeoffs);
+		$('tradeoffs').addEventListener('toggle', renderTradeoffs, opts);
+		$('tradeoffs').addEventListener('input', renderTradeoffs, opts);
 	}
 	toggle('toggle-live', setLive);
 	setLive(false);
+	for (const [id, pressed] of [
+		['toggle-runs', state.showRuns],
+		['toggle-failed', !state.hideFailed],
+		['toggle-stair', state.showStair],
+		['toggle-stages', state.showStages],
+		['toggle-ci', state.showCI],
+	]) {
+		const btn = $(id);
+		if (btn) btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+	}
 	toggle('toggle-runs', (on) => { state.showRuns = on; renderMain(); });
 	toggle('toggle-failed', (on) => { state.hideFailed = !on; renderCharts(); });
 	toggle('toggle-stair', (on) => { state.showStair = on; renderMain(); });
@@ -3821,7 +3979,7 @@ function init() {
 	toggle('toggle-ci', (on) => { state.showCI = on; renderMain(); });
 	treeResize();
 
-	window.addEventListener('resize', () => { resizePlots(); markRowStarts('tiles'); });
+	window.addEventListener('resize', () => { resizePlots(); markRowStarts('tiles'); }, opts);
 	setTimeout(resizePlots, 350);
 
 	pollState();
@@ -3847,18 +4005,69 @@ window.startAutoopt = function (root, transport, options) {
 	options = options || {};
 
 	if (window.__autooptStop) window.__autooptStop();
-	window.__autooptStop = () => { while (timers.length) clearInterval(timers.pop()); };
+	mountAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+	window.__autooptStop = () => {
+		mountGen++;
+		liveEpoch++;
+		polling = false;
+		if (mountAbort) { mountAbort.abort(); mountAbort = null; }
+		while (timers.length) clearInterval(timers.pop());
+		while (observers.length) {
+			try { observers.pop().disconnect(); } catch (e) {}
+		}
+		sizeWatch = null;
+		for (const node of mountedPlots) {
+			node._onClick = null;
+			node._onHover = null;
+			node._mountGen = -1;
+		}
+		mountedPlots.clear();
+	};
 
 	ROOT = root;
 	TRANSPORT = transport;
 	plotted.clear();
 
-	if (options.stateInterval) STATE_INTERVAL = options.stateInterval;
-	if (options.resourceInterval) RESOURCE_INTERVAL = options.resourceInterval;
+	STATE_INTERVAL = options.stateInterval || DEFAULT_STATE_INTERVAL;
+	RESOURCE_INTERVAL = options.resourceInterval || DEFAULT_RESOURCE_INTERVAL;
 	WRITER_LOG = options.writerLog || null;
 	SNAPSHOT = options.snapshot || null;
 	lastUpdate = 0;
 	lastSeen = {};
+	mountGen++;
+	mountToken = {};
+	sizeWatch = makeSizeWatch(mountGen);
+	stateSeq = 0;
+	lastAcceptedStateSeq = 0;
+	polling = false;
+	liveEpoch = 0;
+	fetchSeq = 0;
+	state.snapshot = null;
+	state.resources = null;
+	state.lastGpus = null;
+	state.selection = null;
+	state.hidden = new Set();
+	state.emphasised = new Set();
+	state.assetsStale = false;
+	state.pinned = null;
+	state.compareA = null;
+	state.compareB = null;
+	state.pinnedSeed = null;
+	state.hideFailed = false;
+	state.showStair = true;
+	state.showStages = true;
+	state.showCI = false;
+	state.showRuns = false;
+	state.treeNode = null;
+	state.logFull = new Set();
+	state.diffOpen = null;
+	state.live = false;
+	state.liveError = null;
+	state.readmeCache = {};
+	state.diffCache = {};
+	state.readmes = {};
+	state.diffs = {};
+	state.diffShown = null;
 
 	// The quickest way to tell a rendering problem from a data problem.
 	window.autooptDashboard = { state, setSelection, renderAll, renderMain,
