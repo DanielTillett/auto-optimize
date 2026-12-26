@@ -59,8 +59,8 @@ together, as your prompt lists.
   reordered floating-point reduction changes the output: write that under
   *Exact*, and drop an idea the gate rules out unless a guard with a fallback
   keeps the output (say so). Respect *Off limits* and *Portability*.
-- **It works on any OS, compiler and CPU.** Propose nothing that needs one: a compiler-specific flag or pragma, `-march=native` or an intrinsic, a syscall or `/proc` read, a size or thread count fit to this machine, a GPU-generation feature; even where *Portability* names this machine's OS only. A run-time choice with an identical-output fallback is allowed.
-- **It is not toolchain-specific.** No change whose gain depends on a compiler's decisions: a hint, pragma, flag, LTO or source order that steers inlining, or a gain explained by a compiler or pass; hints on a new function are allowed, even where *Off limits* lists compiler flags (`references/subagent.md`, *Portability*, Toolchain).
+- **It works on any OS, compiler and CPU.** Propose nothing that needs one: a compiler-specific flag or pragma, `-march=native` or an intrinsic, a syscall or `/proc` read, a size or thread count fit to this machine, a GPU-generation feature. Where *Portability* names this machine's OS only, an idea may use what is specific to that OS; the rest of this rule still holds. A run-time choice with an identical-output fallback is allowed.
+- **It is not toolchain-specific.** No change whose gain depends on a compiler's decisions: a hint, pragma, flag, LTO or source order that steers inlining, or a gain explained by a compiler or pass; hints on a new function are allowed unless *Off limits* rules them out (`references/subagent.md`, *Portability*, Toolchain).
 - **It vectorizes portably** (`references/subagent.md`, *Portability*, Vectorizing): numba in Python, else restructure for the compiler; never raw intrinsics.
 - **It names its place**: `file:function`, or a line range.
 - **Gain comes from the profile** as the share of the call the idea could

@@ -18,9 +18,9 @@ These are the only places a subagent writes outside its iteration directory.
 ## The knowledge ledger
 
 Append only, so the miner and the iteration subagents cannot clobber each other: each writes
-its entries to `$DIR/probe/ledger.txt` and appends them under the ledger's
-lock with `python3 $AO/autoopt.py ledger $WORK --by <label> --add
-$DIR/probe/ledger.txt` (Linux `flock`). An entry is one to three lines:
+its entries to a file, which `finish --ledger` (or the miner's `mine --done`)
+appends under the ledger's lock (Linux `flock`). `python3 $AO/autoopt.py
+ledger $WORK --by <label> --add <file>` appends one on its own. An entry is one to three lines:
 
 ```markdown
 - [machine] AVX-512 VNNI present; 32 MB L3 per 8-core group (A0, root A0).
@@ -47,7 +47,7 @@ was measured on.
 
 | Who | Does |
 |---|---|
-| setup subagent, after the baseline | appends the machine, the toolchain, what the harness measures, and a profile of the baseline, with `ledger --by A0` |
+| setup subagent, after the baseline | appends the machine, the toolchain, what the harness measures, and a profile of the baseline, with `finish --id A0 --ledger` |
 | `autoopt.py brief` | points every brief at the ledger; `--sections` names the tags that matter for the idea |
 | subagent, first | reads it before reading code or planning; a premise it settles is not measured again |
 | subagent, last | appends what it established and a correction for what it disproved, with `finish --ledger`; if writing a `.md` file is refused, returns the entries in its reply |

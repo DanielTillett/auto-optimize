@@ -3060,18 +3060,21 @@ PY_DEFINITION = re.compile(r'^(\s{0,4})(?:async\s+)?(def|class)\s+(\w+)')
 
 
 def code_inventory(directory, first=()):
-	"""Lines listing the tracked source files under `directory` (a git
-	worktree, or any directory) with their line counts, and for Python each
-	top-level function, class and method with its line number. Vendored
+	"""Lines listing the source files under `directory` (a git worktree, or
+	any directory) with their line counts, and for Python each top-level
+	function, class and method with its line number. Files git does not track
+	yet are listed too, since the code `init --copy` puts in a plain search's
+	baseline is first committed when A0 runs; ignored ones are not. Vendored
 	directories are one line each. Files named in `first` (a profile's)
 	come first, then the largest; past INVENTORY_LINES the rest are
 	counted."""
 
-	listed = subprocess.run(['git', '-C', directory, 'ls-files'],
-		capture_output=True, text=True)
-	if listed.returncode == 0:
-		names = listed.stdout.splitlines()
-	else:
+	listed = subprocess.run(['git', '-C', directory, 'ls-files', '--cached',
+		'--others', '--exclude-standard'], capture_output=True, text=True)
+	names = listed.stdout.splitlines() if listed.returncode == 0 else []
+	# None listed: no repository, or a harness inside one that ignores the
+	# search.
+	if not names:
 		names = [os.path.relpath(os.path.join(base, name), directory)
 			for base, folders, files in os.walk(directory)
 			for name in files if '.git' not in base.split(os.sep)]
@@ -6692,7 +6695,7 @@ def config_change(args):
 		check_config(json.loads(json.dumps(raw)))
 		write_json(path, raw)
 
-		lines = ['- {}: config {} by the orchestrator. Reason: "{}"'.format(
+		lines = ['- {}: config {}. Reason: "{}"'.format(
 			time.strftime('%Y-%m-%d'), '; '.join('{} {} -> {}'.format(key,
 				json.dumps(old), json.dumps(new)) if not str(new).startswith('+')
 				else 'observer {} added'.format(str(new)[1:])

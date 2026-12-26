@@ -96,6 +96,9 @@ It makes `new`'s checks before writing anything (the parent exists and is
 
 - **State premises as things to confirm.** `references/subagent.md`, *Check
   your brief before you follow it*, lists premises that turned out false.
+- **Take every claim from the record.** A count, a cause or a result in
+  `--idea` or `--note` comes from `status`, the ledger or a subagent's report,
+  never from memory of an earlier turn; leave out one none of them holds.
 - **List what was already tried, with its measurement.** Naming the
   iterations that touched this code, and lost, buys exploration instead of
   repetition.

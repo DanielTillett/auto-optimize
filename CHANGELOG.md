@@ -72,6 +72,15 @@ checker is registered only after a new `prove --id`, and the compare runs again
 
 ### Proofs and setup
 
+- The setup prompt lists the code of a plain search. `init --copy` leaves the
+  files uncommitted until A0 runs, and only committed files were listed, so the
+  setup subagent was told `(no source files found)`.
+- The idea miner follows the user's *Portability* and *Off limits* answers. It
+  was told to drop ideas specific to one OS even when the user allowed them,
+  and to allow compiler hints even when the user ruled them out.
+- A setting changed with `config --set` is recorded in `spec.md` without naming
+  who changed it. Every change was put down to the orchestrator, including the
+  setup subagent's and the main session's.
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!
