@@ -56,3 +56,7 @@ target-version = "py39"
 
 [tool.ruff.lint]
 select = ["F", "B023", "RUF034", "SIM114"]
+
+# The code is indented with tabs and formatted by hand.
+[tool.ruff.format]
+exclude = ["*"]
