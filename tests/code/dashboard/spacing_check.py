@@ -9,7 +9,8 @@ human-readable violations, empty when the page follows the rules.
 
 What is measured, and what is exempt:
 
-- `spacing_violations`: with the page scrolled to the top, every visible
+- `spacing_violations`: with the page and its tables scrolled to the top
+  (the tables are put back afterwards), every visible
   text run inside the root (clipped by its scrolling and overflow-hidden
   ancestors, so elided text counts as drawn), against
   every visible border (hairline, rule, a log entry's left rule) of any
@@ -77,6 +78,10 @@ _JS = r'''
 	// overflow-hidden ancestor, so elided text and rows scrolled out of a
 	// viewport are measured as the reader sees them.
 	window.scrollTo(0, 0);
+	// So is a table's row scrolled under its sticky header.
+	const tables = [...root.querySelectorAll('.table-scroll')]
+		.map((e) => [e, e.scrollTop]);
+	for (const [e] of tables) e.scrollTop = 0;
 	const clip = (e, r) => {
 		let x0 = r.left, x1 = r.right, y0 = r.top, y1 = r.bottom;
 		for (let a = e.parentElement; a && a !== root.parentElement; a = a.parentElement) {
@@ -144,6 +149,7 @@ _JS = r'''
 			}
 		}
 	}
+	for (const [e, top] of tables) e.scrollTop = top;
 	return out;
 }
 '''

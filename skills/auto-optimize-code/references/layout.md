@@ -52,7 +52,7 @@ autooptimize/
   mining/ledger-S<n>.txt the stage's ledger entries, appended by `mine --done`
   knowledge.md           what subagents established, one tagged entry each (references/shared-knowledge.md)
   test-artifacts.txt     files the unit-test runs created in a worktree, one per line: removed after each run, never committed or promoted (references/repo-mode.md, *The unit-test gate*)
-  tools/                 helpers and checkers later iterations reuse, each listed in its README.md; not the harness
+  tools/                 helpers later iterations reuse, listed in its README.md; not the harness
   briefs/<id>.md         the prompt each subagent was given (autoopt.py brief), with <id>.json, what `new --brief` reads; miner-<n>.md, each miner's (autoopt.py mine); setup.md, the setup subagent's (autoopt.py setup); loop-<n>.md, each orchestrator subagent phase's (autoopt.py loop)
   state.json             the root, the round and its history, the noise band's reference, the loop's, the miner's and setup's state
   watch.json             the running watch's pid (autoopt.py watch)
@@ -92,7 +92,7 @@ autooptimize/
 ```
 
 `init` creates `config.json`, `spec.md`, `state.json`, `ideas.md`,
-`knowledge.md`, `tools/README.md`, `tools/checkers/README.md`, `reference/`,
+`knowledge.md`, `tools/README.md`, `reference/`,
 `rounds/`, `repo.git/` and the baseline. In **repository mode** (`init
 --repo`) each iteration's worktree is `iterations/<id>/src/`, with the records
 above beside it (`references/repo-mode.md`, *Layout*).
@@ -186,8 +186,6 @@ Written by `autoopt.py init`, changed mid-search by `autoopt.py config`.
 	"gates": [{"name": "n_mismatch_vs_base", "op": "==", "threshold": 0}],
 	"observers": [{"name": "peak_rss_mb"}, {"name": "compile_seconds"}],
 	"runs_per_iteration": 5,
-	"confirm_runs": 5,
-	"staged": false,
 	"gpus_per_agent": 1,
 	"seed_base": 0,
 	"build_env": {"CC": "gcc"},
@@ -203,7 +201,6 @@ Written by `autoopt.py init`, changed mid-search by `autoopt.py config`.
 | `gates[].op` | `<=`, `<`, `>=`, `>` or `==`. With `tol`, `==` becomes \|value − threshold\| ≤ tol, which is how "the outputs must not move" is spelled; on the other four, `tol` loosens the threshold by that much |
 | `observers` | recorded, never optimized, never gated; one dashboard chart each |
 | `runs_per_iteration` | runs per iteration, one seed each, A0 included (`init --runs`, default 5) |
-| `staged`, `confirm_runs` | off unless `init --staged`: screen at `runs_per_iteration`, then confirm to `confirm_runs` when the median nears the frontier. Otherwise `init` sets `confirm_runs` equal to `runs_per_iteration` |
 | `gpus_per_agent` | GPUs one iteration holds, and so how many of its runs go at once. The runner pins each run to one of them through `CUDA_VISIBLE_DEVICES`. With `--no-gpu`, only how many runs an iteration starts at once |
 | `seed_base` | the first seed. Run *i* uses `seed_base + i`, so every iteration runs the same seeds, 0–4 at the default count. Change it only to start a whole search on fresh draws |
 | `timeout_seconds` | a run killed after this many seconds counts as failed; 0 disables |
@@ -271,7 +268,6 @@ and chart. Read it rather than recomputing anything from `runs/`.
 | `tests` | the unit-test verdict: `command`, `exit_code`, `pass`, `scope` (`subset` or `full`), `selected` (the test files, or null for the full suite), `reason`, `seconds` (this pass), `seconds_total` (every pass on this commit), `commit`, `log`, `removed` (the files the run created in the worktree). `null` when not configured, or when a crash or broken gate settled the iteration first |
 | `keep` | the default keep rule against the parent, on every `ok` iteration with a parent that is not a control: `verdict` (`pass` or `fail`) and `why`; after the runner's promotion attempt, `promoted`, and `round_closed` and `validation` |
 | `check`, `failed_check` | with the task's checks: `compare` (`verdict` `pass`, `differ` or `error`, `exit`, `summary`, `log`) and `cold` (`verdict`, `seconds`, `runs`, `parent_seconds`). A compare that did not pass (`differ` or `error`) makes the status `gate-failed` with `failed_check: compare`; a cold first call that crashes makes it `error` before any run, with `failed_check: cold`. `check.json` beside it keeps the record for the commit and the cached outputs it was judged against |
-| `screen_runs` | a staged search: the deepest screening this commit had, so a later run can tell a confirmation seed from a screening one after `runs_per_iteration` is lowered |
 | `id`, `n_runs`, `n_failed`, `seconds`, `gpu`, `finished` | the iteration's id; the runs that produced metrics and those that failed; the runs' seconds summed; the `CUDA_VISIBLE_DEVICES` the runner held; when it finished |
 | `workers`, `busy_at_start`, `profile_seconds` | with `config.json` `workers`: `{expected, busy_peak, procs_peak, samples}`, the most threads seen running at once; on A0 of a CPU benchmark, the processes outside the search above `busy_percent` before its runs; the seconds `checks.profile` took when `promote` profiled this iteration as the new root |
 | `best_run` | the run directory of the best single run: its outputs are one sample, so compare nothing to it |

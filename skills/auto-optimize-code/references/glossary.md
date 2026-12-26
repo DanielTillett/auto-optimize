@@ -32,7 +32,7 @@ two words that look interchangeable are not.
 | **subagent** | runs one iteration by `references/subagent.md`, writes its README and stops |
 | **brief** | everything a subagent knows about its iteration, written by `autoopt.py brief` into `briefs/<id>.md`; the Agent call carries only a short prompt that has the subagent read it (`references/writing-briefs.md`) |
 | **document writer** | the one subagent step 5 spawns on the GitHub route, from the prompt `ship.py brief` prints: it writes each chosen document's tables, prose and commit messages, renders each, and ends when `ship.py rehearse` exits 0 (`references/step5-ship.md`). Not the dashboard's publisher |
-| **lease** | the GPUs one command holds while it runs, named by `CUDA_VISIBLE_DEVICES`: taken by the scripts themselves through `gpu_command`, the machine's allocator, or given as indices where there is none (`references/step2-baseline.md`, *GPU leases*) |
+| **lease** | the GPUs one command holds while it runs, named by `CUDA_VISIBLE_DEVICES`: taken by the scripts themselves through `gpu_command`, the machine's allocator (`references/step2-baseline.md`, *GPU leases*) |
 | **`gpu_command`** | the machine's GPU allocator, as the words that go before a command and run it with `CUDA_VISIBLE_DEVICES` set (`srun --gres=gpu:1`); see **lease** |
 | **`workers`** | the worker, rank or thread count the task names; A0's runs must show that many threads running at once (`references/step2-baseline.md`, *The price of the base*) |
 

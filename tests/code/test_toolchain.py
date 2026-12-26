@@ -260,27 +260,21 @@ def main():
 		'build.sh' in (autoopt.harness_problem(root) or ''),
 		autoopt.harness_problem(root))
 
-	# The gate applies to a whole winner too.
-	problems, attested = autoopt.toolchain_chain(root, [5])
-	suite.equal('an unflagged winner has no problem and nothing attested',
-		(problems, attested), ([], []))
-	problems, attested = autoopt.toolchain_chain(root, [100])
-	suite.check('a flagged step with no answer is a problem',
-		len(problems) == 1, problems)
-	suite.check('and a build change is refused even when answered no',
+	# The gate `promote` reads.
+	suite.equal('an unflagged step has no problem',
+		autoopt.toolchain_gate(root, 5), None)
+	suite.check('a build change is refused even when answered no',
 		'no `## Toolchain` answer excuses it' in autoopt.toolchain_gate(root,
 		100), autoopt.toolchain_gate(root, 100))
 	meta = autoopt.load_meta(root, 100)
 	meta['toolchain'] = 'no'
 	autoopt.write_meta(root, 100, meta)
-	problems, _ = autoopt.toolchain_chain(root, [100])
-	suite.check('the answer no does not clear it', len(problems) == 1,
-		problems)
+	suite.check('the answer no does not clear it', 'changes the build' in
+		(autoopt.toolchain_gate(root, 100) or ''))
 	autoopt.write_json(os.path.join(root, 'config.json'),
 		{'allow_build_changes': True})
-	problems, attested = autoopt.toolchain_chain(root, [100])
-	suite.check('allow_build_changes lets a flagged step through as attested',
-		problems == [] and len(attested) >= 1, (problems, attested))
+	suite.equal('allow_build_changes lets a flagged step through',
+		autoopt.toolchain_gate(root, 100), None)
 
 	shutil.rmtree(base, ignore_errors=True)
 	print('\n{} passed, {} failed'.format(len(suite.passed), len(suite.failed)))

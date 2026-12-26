@@ -86,8 +86,7 @@ def metrics_files(suite, base):
 
 
 def searches(suite, base):
-	search = test_runner.make_search(os.path.join(base, 'search'),
-		staged=False, runs=1)
+	search = test_runner.make_search(os.path.join(base, 'search'), runs=1)
 
 	for identifier, (field, value) in enumerate((('gates', [1]),
 			('observers', [])), 1):

@@ -203,6 +203,6 @@ anything that clamps, saturates or rounds on the way to the comparison: a
 survival probability clamped by `b if b > 0 else 0.0` swallows NaN, so a NaN
 count downstream of it cannot fail either.
 
-Show every verification failing once: corrupt the checker's input on
+Show every verification failing once: corrupt the check's input on
 purpose (a skip mask, say), or run an unrelated branch as a negative control
 to prove a table of assembly-instruction counts can differ.

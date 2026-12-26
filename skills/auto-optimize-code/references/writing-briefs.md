@@ -8,7 +8,7 @@ cannot know.
 
 ```bash
 python3 $AO/autoopt.py brief $WORK --next                                  # a brief when the slot is free
-python3 $AO/autoopt.py brief $WORK --next --gpus 2 --note '…'             # the same, with a note
+python3 $AO/autoopt.py brief $WORK --next --note '…'                      # the same, with a note
 ```
 
 It prints `status --brief`, then the table of each round summary written
@@ -28,7 +28,7 @@ free slot briefs ideas that wait unspawned, each counted against
 | `--tried` | every iteration whose diff changed any file the line's *where* names: its median against its parent's, and whether it is in the root, passed the keep rule but is not in the root, was not kept and why, or is in flight. Past 15, it lists the root path, the latest 15 whose title names the line's function and the latest 15 overall, and counts the rest by fate in one line. The files each change touched are cached in `autooptimize/touched.json` |
 | `--sections` | `code:<the file's name>` when the ledger has that tag, and `harness`, `machine` and `closed` when it has them |
 
-A flag given beside `--next` replaces what it would fill; `--note`, `--checks`, `--gpus`,
+A flag given beside `--next` replaces what it would fill; `--note`, `--checks`,
 `--validate` and `--predict` pass through. `--count 0` prints the status and
 the new summaries and briefs nothing. Add a `--note` for what the records
 do not hold, such as a premise a report corrected.
@@ -41,8 +41,7 @@ python3 $AO/autoopt.py brief $WORK --id A7 \
 	--category CACHE_MISS --topic io \
 	--idea @$WORK/scratch/idea-7.md \
 	--tried 'A3 (larger read buffer): -0.002 s, inside the band. Nothing else touched read_blocks.' \
-	--sections code:reader,closed \
-	--gpus 2
+	--sections code:reader,closed
 ```
 
 It writes the brief to `autooptimize/briefs/7.md`, and what `new --brief 7`
@@ -57,11 +56,11 @@ subagent that takes the iteration over.
 
 | From | In the brief |
 |---|---|
-| the skill and the search | absolute `AO`, `WORK`, `DIR`, `SRC`; the prompt gives the paths of the brief, `references/subagent.md`, the ledger, `tools/README.md` and `tools/checkers/README.md` |
+| the skill and the search | absolute `AO`, `WORK`, `DIR`, `SRC`; the prompt gives the paths of the brief, `references/subagent.md`, the ledger and `tools/README.md` |
 | the flags | label, parent (the current root by default), category, topic, title, prediction; `briefs/<id>.json` holds them for `new --brief` |
 | the parent's `result.json` | how long its runner call took, and whether the subagent runs the runner in the foreground or the background |
 | `config.json` and `status` | the objective and its direction, where the search stands (the root and its median, the keep rule's reference, and any better median outside the root's path), every gate with its threshold, the observers, the runs per iteration, the unit-test command, the GPUs (for every command that runs the code) or "needs no GPU" |
-| `spec.md`, verbatim | the keep rule, the off-limits line, the thread counts timed, the portability line, every rule under *Rules added during the search*, and the path of `spec.md` itself |
+| `spec.md`, verbatim | the keep rule, the off-limits line, the thread counts timed, the portability line, every rule under *Rules added during the search* (changes to `checks.*`, `after.*` and `loop_handback`, which only scripts read, left out), and the path of `spec.md` itself |
 | the mode and the code | a *Checks* section: what the runner runs, when the search has the task's checks, and the checks the subagent owes (`references/subagent.md`, *Checks beyond the runner*); with `promote: auto`, a *Promotion* section; the repository-mode limits; a numba note when the parent's branch imports numba |
 | `config.json`'s `subagent_model` | not in the prompt: a stderr line naming the Agent call's description and model |
 
@@ -72,7 +71,7 @@ It makes `new`'s checks before writing anything (the parent exists and is
 |---|---|
 | `id N is taken (an iteration, a branch, or a directory set aside)` | use the next free id it names; `status` prints it too |
 | `id N is taken (a brief not yet started …)` | another brief holds that id: take the next one, or pass `--replace` to rewrite that brief |
-| `this search uses GPUs and records no \`gpu_command\`: pass --gpus …` | give the indices this iteration holds, or the command that allocates them on this machine |
+| `this search uses GPUs and records no gpu_command` | record it (`references/step2-baseline.md`, *GPU leases*) |
 | `parent … is gate-failed` | `references/step3-rounds.md`, *Ids, parents and briefs* |
 | `refusing to brief an iteration: step 0 is not finished` | `references/step0-interview.md`, *Writing it down* |
 
@@ -86,7 +85,6 @@ It makes `new`'s checks before writing anything (the parent exists and is
 | `--sections` | the ledger tags that matter for this idea (`code:trunk`, `closed`) |
 | `--checks` | checks owed beyond that table, such as a guard path on an input the compare lacks |
 | `--predict`, `--predict-basis` | the expected change against the parent, in the objective's units, and where the number came from (`references/promotion.md`) |
-| `--gpus` | required unless `"gpu"` is false or `gpu_command` is set, which it then takes |
 | `--validate` | ask for the approved external validation on this iteration |
 | `--note` | one more line; repeatable |
 
