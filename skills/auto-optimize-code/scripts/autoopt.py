@@ -7974,7 +7974,6 @@ def readme(args):
 		if os.path.exists(notes):
 			fail('{} already exists; edit it, then run `autoopt.py readme` '
 				'without --template'.format(notes))
-		result = load_result(root, identifier) or {}
 		with open(notes, 'w') as out:
 			out.write(NOTES_TEMPLATE)
 		print(notes)

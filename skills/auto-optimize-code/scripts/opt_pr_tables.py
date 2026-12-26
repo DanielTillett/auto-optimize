@@ -31,7 +31,6 @@ library only.
 import os
 import re
 import sys
-import json
 import argparse
 import statistics
 
@@ -204,7 +203,6 @@ def main(argv=None):
 	original = autoopt.original_of(work, config)
 	start = config['repo']['commit']
 	strip = autoopt.outputs_stripper(root, config)
-	head = autoopt.branch_of(root, identifier)
 	chain = autoopt.lineage(root, identifier)
 	tree_of = lambda i: strip(tree(bare, autoopt.branch_of(root, i)))
 	steps = autoopt.winning_steps(root, chain, tree_of, strip(tree(bare,

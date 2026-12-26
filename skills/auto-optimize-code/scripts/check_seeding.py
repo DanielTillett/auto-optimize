@@ -326,7 +326,7 @@ def logged():
 			root, 'config.json')):
 		return verdict()
 
-	with autoopt.StepLog(root, 'seeding') as log:
+	with autoopt.StepLog(root, 'seeding'):
 		code = verdict()
 		if code:
 			raise SystemExit(code)

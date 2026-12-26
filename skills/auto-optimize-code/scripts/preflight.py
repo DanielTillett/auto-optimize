@@ -36,7 +36,6 @@ Standard library only, Python 3.9 or later; needs git.
 import os
 import re
 import sys
-import json
 import shutil
 import argparse
 import tempfile

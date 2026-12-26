@@ -4,7 +4,6 @@ finds, and that a failed install leaves the previous one in place."""
 import os
 import sys
 import json
-import shutil
 import subprocess
 
 import pytest
