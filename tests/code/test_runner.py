@@ -691,7 +691,7 @@ def task_checks(suite, base):
 	left = sorted(os.path.relpath(os.path.join(place, name), checked)
 		for place, _, names in os.walk(checked) for name in names)
 	suite.check('prune deletes the trees a check exported and keeps its logs',
-		left == ['compare.log'] and os.path.exists(os.path.join(
+		left == ['cold.log', 'compare.log'] and os.path.exists(os.path.join(
 			autoopt.iteration_dir(search, 3), 'cold.json')), left)
 
 	brief = subprocess.run([sys.executable, AUTOOPT, 'brief', search, '--id',
@@ -4123,12 +4123,27 @@ def inventories(suite, base):
 		== autoopt.INVENTORY_LINES + 1 and lines[-1].startswith('- … 13 more '
 			'files'), lines[-3:])
 
+	outer = os.path.join(base, 'inventory-outer')
+	harness = os.path.join(outer, 'autooptimize', 'harness')
+	os.makedirs(harness)
+	git('init', '-q', outer)
+	with open(os.path.join(outer, '.gitignore'), 'w') as handle:
+		handle.write('autooptimize/\n')
+	with open(os.path.join(harness, 'bench.py'), 'w') as handle:
+		handle.write('def run():\n\treturn 1\n')
+	lines = autoopt.code_inventory(harness)
+	suite.equal('a harness inside a repository that ignores the search is '
+		'listed', lines, ['- `bench.py` (2 lines): run 1'])
+
 	search = make_search(os.path.join(base, 'inventory-search'), staged=False,
 		runs=2)
 	with open(os.path.join(autoopt.iteration_dir(search, 0), 'helper.py'),
 			'w') as handle:
 		handle.write('def helper():\n\treturn 2\n')
 	git('-C', autoopt.iteration_dir(search, 0), 'add', 'helper.py')
+	with open(os.path.join(autoopt.iteration_dir(search, 0), 'copied.py'),
+			'w') as handle:
+		handle.write('def copied():\n\treturn 3\n')
 	state = autoopt.load_state(search)
 	state.pop('setup', None)
 	autoopt.save_state(search, state)
@@ -4139,6 +4154,10 @@ def inventories(suite, base):
 		and '- `helper.py` (2 lines): helper 1' in prompt
 		and '- `autoopt.py prove [-h]' in prompt and '- `autoopt.py width '
 		in prompt, prompt[-2500:])
+	suite.check('and the code not committed yet, as `init --copy` leaves it, '
+		'without the ignored records', '- `copied.py` (2 lines): copied 1'
+		in prompt and 'runs/' not in prompt.split('## The code (A0, `')[1]
+		.split('\n## ')[0], prompt[-2500:])
 	call([AUTOOPT, 'mine', search])
 	prompt = open(os.path.join(search, 'briefs', 'miner-1.md')).read()
 	suite.check('and the miner\'s prompt the reviewed root\'s code',
@@ -4156,11 +4175,14 @@ def quiet_check(suite, base):
 		cwd=base)
 	inside = subprocess.Popen([sys.executable, '-c', 'while True: pass'],
 		cwd=search)
-	env = dict(os.environ, AUTOOPT_BUSY_PERCENT='50')
+	# This checks which processes belong to the search. On a shared host a
+	# runnable worker can receive well under half a core during the sample.
+	threshold = 10
+	env = dict(os.environ, AUTOOPT_BUSY_PERCENT=str(threshold))
 	env.pop('AUTOOPT_SKIP_QUIET_CHECK')
 	try:
 		listed = [pid for pid, _, _, _ in autoopt.busy_processes(search,
-			threshold=50)]
+			threshold=threshold)]
 		checked = subprocess.run([sys.executable, AUTOOPT, 'busy', search],
 			capture_output=True, text=True, env=env)
 		ran = subprocess.run([sys.executable, RUNNER,

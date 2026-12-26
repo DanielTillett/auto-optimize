@@ -46,6 +46,7 @@ import time
 import fcntl
 import queue
 import shutil
+import shlex
 import signal
 import hashlib
 import argparse
@@ -165,6 +166,11 @@ def load_metrics(run_dir, config):
 		field = metrics.get(name)
 		if field is not None and not isinstance(field, dict):
 			return None, 'metrics.json "{}" is not an object'.format(name)
+
+	if 'inner_repeats' in config and (type(metrics.get('inner_repeats')) is not int
+			or metrics['inner_repeats'] != config['inner_repeats']):
+		return None, 'metrics.json must report inner_repeats={} and the per-call objective'.format(
+			config['inner_repeats'])
 
 	value = metrics.get('objective')
 
@@ -343,7 +349,7 @@ def remove_created(checkout, before):
 
 
 def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
-	full=False):
+	full=False, publish=True):
 	"""The package's own test suite, once per iteration, as a gate.
 
 	Once and not per run: the suite checks the code, which is the same for
@@ -383,6 +389,7 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 			earlier = record.get('seconds_total', record.get('seconds') or 0.0)
 
 		if (not rerun and record.get('commit') == commit
+				and record.get('harness_fingerprint') == config.get('_harness')
 				and record.get('settings') == tests
 				and (not full or record.get('scope') == 'full')):
 			print('  unit tests: {} (already run on {}, {})'.format(
@@ -427,6 +434,7 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 				'worktree: {}]\n'.format(len(created), ', '.join(created)))
 
 	record = {'command': line, 'settings': tests, 'exit_code': code,
+		'harness_fingerprint': config.get('_harness'),
 		'pass': code == 0, 'scope': scope, 'selected': selected, 'reason': reason,
 		'seconds': time.time() - start, 'commit': commit,
 		'log': os.path.relpath(os.path.join(directory, 'log.txt'), iteration),
@@ -436,7 +444,8 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 	autoopt.record_artifacts(os.path.dirname(os.path.dirname(os.path.abspath(
 		iteration))), created)
 
-	autoopt.write_json(record_path, record)
+	if publish:
+		autoopt.write_json(record_path, record)
 
 	print('  unit tests: {} {} (exit {}, {:.0f} s; {})'.format(
 		'pass' if record['pass'] else 'FAIL', scope, code, record['seconds'],
@@ -458,6 +467,12 @@ def env_fingerprint(config):
 		'machine': platform.machine(),
 		'system': platform.system(),
 	}
+	if config.get('_harness'):
+		payload['harness'] = config['_harness']
+	if '_verified_reference' in config:
+		payload['reference'] = config['_verified_reference']
+	if 'inner_repeats' in config:
+		payload['inner_repeats'] = config['inner_repeats']
 	return hashlib.sha256(
 		json.dumps(payload, sort_keys=True).encode('utf-8')
 	).hexdigest()[:16]
@@ -507,7 +522,8 @@ def reusable(run_dir, config, commit):
 		return None
 
 	stored_fp = measured_fingerprint(run_dir)
-	if stored_fp is not None and stored_fp != env_fingerprint(config):
+	if (stored_fp is not None or '_verified_reference' in config or config.get('_harness')) \
+			and stored_fp != env_fingerprint(config):
 		return None
 
 	record = load_metrics(run_dir, config)[0]
@@ -1082,7 +1098,13 @@ def _run_main_body(argv, stack):
 	root = autoopt.resolve(root)
 	config = autoopt.load_config(root)
 
-	problem = autoopt.harness_problem(root)
+	linked = os.path.isfile(os.path.join(root, 'linked.json'))
+	if linked:
+		import experiments
+		config['_verified_reference'] = experiments.check_reference(root)
+	files = autoopt.harness_files(root)
+	config['_harness'] = autoopt.harness_fingerprint(files)
+	problem = autoopt.harness_problem(root, files)
 
 	if problem:
 		fail(problem)
@@ -1124,6 +1146,14 @@ def _run_main_body(argv, stack):
 			<= 1:
 		screen = confirm = 1
 		staged = False
+
+	if linked:
+		available = autoopt.linked_reference(root).get('reference_seeds')
+		depth = max(screen, confirm) if staged else screen
+		if available is not None and not set(range(config['seed_base'],
+				config['seed_base'] + depth)).issubset(available):
+			fail('missing linked seed references. Measure the extra seeds on the '
+				'original search’s A0, then create a new linked search.')
 
 	if args.dry_run:
 		print('would run seeds {} in {}'.format(
@@ -1257,6 +1287,13 @@ def _run_main_body(argv, stack):
 	for device in devices:
 		free.put(device)
 
+	def publish_seed(run_dir):
+		# The commit is the last marker a reader needs to reuse this run.
+		with open(os.path.join(run_dir, 'env_fingerprint'), 'w') as out:
+			out.write(env_fingerprint(config) + '\n')
+		with open(os.path.join(run_dir, 'commit'), 'w') as out:
+			out.write(meta['commit'] + '\n')
+
 	def one(seed):
 		"""Run or recover a single seed. Returns a record, or None."""
 
@@ -1297,11 +1334,8 @@ def _run_main_body(argv, stack):
 				'  seed {}: FAILED -- {} (see {}/log.txt)'.format(seed,
 					message, os.path.relpath(run_dir, iteration))
 
-		with open(os.path.join(run_dir, 'commit'), 'w') as out:
-			out.write(meta['commit'] + '\n')
-
-		with open(os.path.join(run_dir, 'env_fingerprint'), 'w') as out:
-			out.write(env_fingerprint(config) + '\n')
+		if not linked:
+			publish_seed(run_dir)
 
 		if idle is not None:
 			with open(os.path.join(run_dir, 'idle'), 'w') as out:
@@ -1393,7 +1427,7 @@ def _run_main_body(argv, stack):
 	if (config.get('checks') or {}).get('first_call') and not meta.get(
 			'control'):
 		cold = autoopt.measure_cold(root, config, meta['id'], meta['commit'],
-			meta.get('parent'), fresh=args.rerun)
+			meta.get('parent'), fresh=args.rerun or linked, publish=not linked)
 		print('  ' + autoopt.check_line({'cold': cold}), flush=True)
 
 	cold_ok = cold is None or cold['verdict'] != 'error'
@@ -1423,12 +1457,12 @@ def _run_main_body(argv, stack):
 	# once, after the first run, and the compare only once the tests pass.
 	if config.get('tests') and screened():
 		tests = run_tests(config, iteration, checkout, meta['commit'],
-			args.rerun, parent_commit, full=args.full_tests)
+			args.rerun or linked, parent_commit, full=args.full_tests, publish=not linked)
 
 	if ((config.get('checks') or {}).get('compare') and screened()
 		and (tests is None or tests['pass'])):
 		checked = autoopt.check_compare(root, config, meta['id'],
-			meta['commit'], fresh=args.rerun)
+			meta['commit'], fresh=args.rerun or linked, publish=not linked)
 		print('  ' + autoopt.check_line(checked), flush=True)
 
 	compared = checked is None or checked['compare']['verdict'] == 'pass'
@@ -1486,7 +1520,7 @@ def _run_main_body(argv, stack):
 		if meta.get('control') or meta.get('parent') is None or not records:
 			return False
 		probe = {'status': 'ok', 'stage': stage, 'noise_band': band,
-			'n_runs': len(records),
+			'n_runs': len(records), 'harness_fingerprint': config['_harness'],
 			'objective': {'median': statistics.median(
 				[r['objective'] for r in records])}}
 		return autoopt.keep_verdict(config, probe, autoopt.load_result(root,
@@ -1496,10 +1530,27 @@ def _run_main_body(argv, stack):
 		and stage == 'confirmed' and compared and screened()
 		and (args.full_tests or keep_candidate())):
 		tests = run_tests(config, iteration, checkout, meta['commit'],
-			args.rerun, parent_commit, full=True)
+			args.rerun or linked, parent_commit, full=True, publish=not linked)
+
+	if autoopt.harness_fingerprint(autoopt.harness_files(root)) != config['_harness']:
+		fail('benchmark harness changed during measurement. Rerun this iteration.')
+	if linked:
+		# An interrupted or failed trial must leave no new reusable evidence.
+		if experiments.check_reference(root) != config['_verified_reference']:
+			fail('the linked reference changed during measurement')
+		for record in records:
+			publish_seed(os.path.join(iteration, record['dir']))
+		if cold is not None:
+			autoopt.write_json(os.path.join(iteration, 'cold.json'),
+				{key: value for key, value in cold.items() if key != 'parent_seconds'})
+		if tests is not None:
+			autoopt.write_json(os.path.join(iteration, 'unit-tests', 'result.json'), tests)
+		if checked is not None:
+			autoopt.write_json(os.path.join(iteration, 'check.json'), checked)
 
 	result = aggregate(root, config, meta, records, failures, stage,
 		frontier_value, band, tests)
+	result['harness_fingerprint'] = config['_harness']
 	if config['staged'] and screen_runs:
 		result['screen_runs'] = screen_runs
 	if config.get('workers'):
@@ -1544,7 +1595,8 @@ def _run_main_body(argv, stack):
 		}
 		if needs_confirm:
 			result['keep']['screen_verdict'] = 'pass'
-		if not args.rerun and prior_keep.get('paired'):
+		if (not args.rerun and prior_keep.get('paired')
+				and prior_keep['paired'].get('env_fingerprint') == env_fingerprint(config)):
 			result['keep']['paired'] = prior_keep['paired']
 
 	autoopt.write_json(os.path.join(iteration, 'result.json'), result)
@@ -1604,6 +1656,14 @@ def _run_main_body(argv, stack):
 
 	if meta['id'] == 0 and result['status'] == 'ok':
 		print('\n' + '\n'.join(autoopt.price_lines(root, config)))
+
+	if result['status'] == 'ok' and autoopt.is_time_objective(config) and (
+			meta['id'] == 0 or (result.get('keep') or {}).get('verdict') == 'pass'):
+		import experiments
+		duration = experiments.seconds(config, result['objective']['median'])
+		if duration and 0 < duration * config.get('inner_repeats', 1) < 0.010:
+			print('Short timing. Preview a linked search with autoopt.py '
+				'recalibrate {} --id {}'.format(shlex.quote(root), autoopt.label(root, meta['id'])))
 
 	return 0 if result['status'] != 'error' else 2
 

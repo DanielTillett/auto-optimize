@@ -116,6 +116,23 @@
 				<select id="compare-b" class="compare-select" aria-label="Candidate iteration B"></select>
 			</span>
 		</figcaption>
+		<details id="tradeoffs" hidden>
+			<summary>Explore trade-offs</summary>
+			<div class="trade-controls">
+				<label>Loss allowed vs A (%)
+					<input id="trade-pct" type="number" min="0" step="any" value="2">
+				</label>
+				<label>Measure <select id="trade-name"></select></label>
+				<label>Every run <select id="trade-kind">
+					<option value="max">At most</option>
+					<option value="min">At least</option>
+				</select></label>
+				<label>Limit <input id="trade-value" type="number" step="any" placeholder="Optional"></label>
+			</div>
+			<div id="trade-reference" role="status"></div>
+			<div id="trade-results" aria-live="polite"></div>
+			<div class="muted">Results reflect the last scan. Choose a row to compare with A. Recheck before switching.</div>
+		</details>
 		<div id="compare-body"></div>
 	</figure>
 </section>

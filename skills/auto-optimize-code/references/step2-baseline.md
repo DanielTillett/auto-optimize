@@ -187,7 +187,9 @@ parser.add_argument('--iteration', required=True)     # {iteration} in the comma
 reference = os.path.join(os.environ['AUTOOPT_REF'],
 	'baseline_predictions.seed-{}.npy'.format(args.seed))
 
-if os.path.basename(os.path.normpath(args.iteration)) == '0':
+# A recalibrated A0 must read the first search's outputs too.
+if (os.path.basename(os.path.normpath(args.iteration)) == '0'
+		and 'AUTOOPT_INNER_REPEATS' not in os.environ):
 	numpy.save(reference, predictions)
 elif not os.path.exists(reference):
 	sys.exit('no reference for seed {} at {}: run the baseline on this '
@@ -214,9 +216,11 @@ quotes (`AUTOOPT_REF='…/autooptimize/reference'`). `{iteration}` is the
 iteration's absolute directory in both modes. Placeholder rules:
 `references/layout.md`, *config.json*.
 
-A raised `runs_per_iteration` hits the missing-reference exit: seeds past
-A0's runs have no reference until A0 runs them. `run_iteration.py` on
-`iterations/0`, without `--rerun`, runs only the seeds it lacks.
+If you raise `runs_per_iteration`, run the original A0 on the extra seeds
+first. Run `run_iteration.py` on `iterations/0` without `--rerun` to reuse the
+seeds already measured. A linked search keeps the original references
+fixed. Create a new linked search after extending the original A0. Its
+gate proof and width checks start with private copies of those references.
 
 ## Parse the inputs once
 
@@ -690,12 +694,16 @@ nothing more:
 ## A benchmark skeleton
 
 The reference gate and the parse-once load are the snippets above.
+For repeatable calls, use the same inner loop in the timing probe so a
+[linked search](experiments.md) can recalibrate without editing the benchmark.
 
 ```python
 count_words(lines)                               # warmup on the full input
+repeats = int(os.environ.get('AUTOOPT_INNER_REPEATS', '1'))
 start = time.perf_counter()
-counts = count_words(lines)                      # the one timed call
-seconds = time.perf_counter() - start
+for _ in range(repeats):
+	counts = count_words(lines)
+seconds = (time.perf_counter() - start) / repeats
 
 times = []                                       # latency gate: one line is too short to time alone
 for i in range(200):
@@ -703,7 +711,7 @@ for i in range(200):
 	count_words(lines[i:i + 1])
 	times.append((time.perf_counter() - start) * 1000)
 
-json.dump({'objective': seconds,
+json.dump({'objective': seconds, 'inner_repeats': repeats,
 	'gates': {'single_line_ms': float(numpy.median(times)), 'n_mismatch_vs_base': n_mismatch},
 	'observers': {'peak_rss_mb': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024}},
 	open(os.path.join(args.out, 'metrics.json'), 'w'))

@@ -615,12 +615,19 @@ def leases(directory=None):
 
 
 def stdout_of(pid):
-	"""Where a process's stdout goes (`/proc/<pid>/fd/1`), or None. A job
+	"""Where a process's stdout goes on Linux or macOS, or None. A job
 	started as `python train.py > logs/m3.log` names its unit of work only
 	there."""
 
 	if pid is None:
 		return None
+
+	if sys.platform == 'darwin' and psutil is not None:
+		try:
+			return next((f.path for f in psutil.Process(pid).open_files()
+				if f.fd == 1), None)
+		except (psutil.Error, OSError, ValueError):
+			return None
 
 	try:
 		return os.readlink('/proc/{}/fd/1'.format(pid))

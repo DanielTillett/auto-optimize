@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_runner as tr
@@ -67,7 +68,26 @@ def check_macos(suite, base):
 			result[0] != 0 and 'denied' in sample['error']
 			and not (base / 'ran').exists(), sample)
 
+	check_busy_threshold(suite, backend, base)
 	check_cpu_sampler(suite)
+
+
+def check_busy_threshold(suite, backend, base):
+	"""Check the exact boundary independent of how much CPU the host grants."""
+
+	def sample(totals):
+		return [dict(pid=pid, create_time=1, cpu_times=SimpleNamespace(user=total, system=0))
+			for pid, total in enumerate(totals, start=100001)]
+
+	readings = [sample([0, 0, 0]), sample([0.98, 1.0, 1.02])]
+	with patch.object(backend, 'processes', side_effect=readings), \
+			patch.object(backend.time, 'monotonic', side_effect=[0, 2]), \
+			patch.object(backend.psutil, 'Process') as process:
+		process.return_value.as_dict.return_value = dict(create_time=1, cwd=str(base.parent),
+			cmdline=['worker'], username='test')
+		rows = backend.busy_processes(str(base), seconds=0, threshold=50)
+	suite.equal('only 51% exceeds 50%, excluding 49% and the exact boundary',
+		[pid for pid, _, _, _ in rows], [100003])
 
 
 def check_cpu_sampler(suite):

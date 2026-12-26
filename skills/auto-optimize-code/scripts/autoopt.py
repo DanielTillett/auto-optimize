@@ -120,15 +120,36 @@ def cache_dir(iteration, commit):
 LIVE = set()
 
 
+def stop_group(process):
+	"""True after signalling, False if gone, None on an unresolved error."""
+
+	for attempt in range(6):
+		try:
+			os.killpg(process.pid, signal.SIGKILL)
+			return True
+		except ProcessLookupError:
+			return False
+		except OSError as error:
+			# macOS can return EPERM when only a zombie remains at the
+			# deadline. Reap the leader and retry in case workers are alive.
+			process.poll()
+			if isinstance(error, PermissionError) and attempt < 5:
+				time.sleep(0.01)
+				continue
+			print('warning: could not stop process group {}: {}'.format(
+				process.pid, error), file=sys.stderr)
+			return None
+
+
 def kill_group(process):
 	"""SIGKILL a command's whole process group and reap the shell."""
 
+	stop_group(process)
 	try:
-		os.killpg(process.pid, signal.SIGKILL)
-	except OSError:
-		pass
-
-	process.wait()
+		process.wait(timeout=5)
+	except (OSError, subprocess.TimeoutExpired) as error:
+		print('warning: could not reap process {}: {}'.format(process.pid, error),
+			file=sys.stderr)
 
 
 def kill_live():
@@ -841,8 +862,22 @@ def lease_flag(config):
 		words else []
 
 
+def without_repeat_prefix(command):
+	return re.sub(r'^(?:export AUTOOPT_INNER_REPEATS=\d+ && )+', '', command)
+
+
 def load_config(root):
 	config = check_config(read_json(os.path.join(root, 'config.json')))
+	if 'inner_repeats' in config or os.path.isfile(os.path.join(root, 'linked.json')):
+		link = linked_reference(root)
+		if link.get('inner_repeats') != config.get('inner_repeats'):
+			fail('inner_repeats must match the count in linked.json')
+		if 'inner_repeats' in config:
+			# Include probes registered or replaced after the linked search began.
+			prefix = 'export AUTOOPT_INNER_REPEATS={} && '.format(config['inner_repeats'])
+			for block, key in ((config, 'command'), (config.get('checks') or {}, 'time')):
+				if block.get(key):
+					block[key] = prefix + without_repeat_prefix(block[key])
 	BUILD_ENV.clear()
 	BUILD_ENV.update(config.get('build_env') or {})
 
@@ -916,6 +951,10 @@ def check_config(config):
 	config.setdefault('seed_base', 0)
 	config.setdefault('gpus_per_agent', 1)
 	config.setdefault('timeout_seconds', 0)
+
+	repeats = config.get('inner_repeats', 1)
+	if type(repeats) is not int or not 1 <= repeats <= 1000000:
+		fail('inner_repeats must be a positive integer up to one million')
 
 	control_every = config.get('control_every')
 	if control_every is not None and (isinstance(control_every, bool)
@@ -1584,14 +1623,29 @@ def record_harness(root, reason=None):
 
 	files = harness_files(root)
 
-	if not files:
+	if not files and not os.path.exists(os.path.join(root, HARNESS_MANIFEST)):
 		return
 
 	write_json(os.path.join(root, HARNESS_MANIFEST), {'recorded': now(),
 		'reason': reason or 'setup --done', 'files': files})
 
 
-def harness_problem(root):
+def harness_fingerprint(files):
+	"""Identify the files measured, independently of when they were accepted."""
+
+	return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest() if files else None
+
+
+def measured_harness_problem(root, result):
+	files = harness_files(root)
+	problem = harness_problem(root, files)
+	if problem:
+		return problem
+	if result.get('harness_fingerprint') != harness_fingerprint(files):
+		return 'benchmark harness changed since measurement. Rerun this iteration.'
+
+
+def harness_problem(root, files=None):
 	"""Why no run may start: the harness differs from its manifest, or None.
 	The harness is outside `repo.git`, so no diff shows an edit to it."""
 
@@ -1601,7 +1655,7 @@ def harness_problem(root):
 		return None
 
 	recorded = read_json(path)['files']
-	current = harness_files(root)
+	current = harness_files(root) if files is None else files
 	changed = sorted(name for name in set(recorded) | set(current)
 		if recorded.get(name) != current.get(name))
 
@@ -1611,7 +1665,7 @@ def harness_problem(root):
 	return ('the harness changed since {} (`{}`): {}. The benchmark and its '
 		'build are the same for every iteration; if the change is meant, '
 		'`autoopt.py harness {} --accept --reason "..."` records it and the '
-		'baseline is re-measured'.format(read_json(path)['recorded'],
+		'baseline and candidates need fresh runs'.format(read_json(path)['recorded'],
 		os.path.join(root, 'harness'), ', '.join(changed[:6]), root))
 
 
@@ -3115,18 +3169,21 @@ PY_DEFINITION = re.compile(r'^(\s{0,4})(?:async\s+)?(def|class)\s+(\w+)')
 
 
 def code_inventory(directory, first=()):
-	"""Lines listing the tracked source files under `directory` (a git
-	worktree, or any directory) with their line counts, and for Python each
-	top-level function, class and method with its line number. Vendored
+	"""Lines listing the source files under `directory` (a git worktree, or
+	any directory) with their line counts, and for Python each top-level
+	function, class and method with its line number. Files git does not track
+	yet are listed too, since the code `init --copy` puts in a plain search's
+	baseline is first committed when A0 runs; ignored ones are not. Vendored
 	directories are one line each. Files named in `first` (a profile's)
 	come first, then the largest; past INVENTORY_LINES the rest are
 	counted."""
 
-	listed = subprocess.run(['git', '-C', directory, 'ls-files'],
-		capture_output=True, text=True)
-	if listed.returncode == 0:
-		names = listed.stdout.splitlines()
-	else:
+	listed = subprocess.run(['git', '-C', directory, 'ls-files', '--cached',
+		'--others', '--exclude-standard'], capture_output=True, text=True)
+	names = listed.stdout.splitlines() if listed.returncode == 0 else []
+	# None listed: no repository, or a harness inside one that ignores the
+	# search.
+	if not names:
 		names = [os.path.relpath(os.path.join(base, name), directory)
 			for base, folders, files in os.walk(directory)
 			for name in files if '.git' not in base.split(os.sep)
@@ -3495,7 +3552,37 @@ def tree_changes(left, right):
 
 # `AUTOOPT_REF=<dir>` in a command: where the benchmark keeps the gate's
 # reference (references/step2-baseline.md).
-REFERENCE_ASSIGNMENT = re.compile(r"""AUTOOPT_REF=('[^']*'|"[^"]*"|\S+)""")
+# A word may have several adjacent quoted and unquoted components. Leave
+# untouched words (including shell variables and operators) byte-for-byte.
+SHELL_WORD = re.compile(r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|<>()])+""")
+
+
+def map_shell_words(command, transform):
+	"""Transform literal arguments, preserving assignments and nested sh -c."""
+
+	previous = []
+	def replace(match):
+		raw = match.group()
+		word = shlex.split(raw)[0]
+		if (len(previous) >= 2 and os.path.basename(previous[-2]) in
+				('sh', 'bash', 'dash', 'zsh', 'ksh') and re.fullmatch('-[a-z]*c', previous[-1])):
+			updated = map_shell_words(word, transform)
+		else:
+			updated = transform(word)
+		previous.append(word)
+		if updated == word:
+			return raw
+		name, sep, value = updated.partition('=')
+		if sep and re.fullmatch(r'[A-Za-z_]\w*', name):
+			return name + '=' + shlex.quote(value)
+		return shlex.quote(updated)
+
+	return SHELL_WORD.sub(replace, command)
+
+
+def scratch_command(line, reference):
+	return map_shell_words(line, lambda word: 'AUTOOPT_REF=' + reference
+		if word.startswith('AUTOOPT_REF=') else word)
 
 
 def start_run(config, cwd, src, iteration, out, seed, reference):
@@ -3509,9 +3596,8 @@ def start_run(config, cwd, src, iteration, out, seed, reference):
 	os.makedirs(os.path.join(out, 'cache'), exist_ok=True)
 	line = fill(config['command'], seed=seed, out=out, out_abs=out,
 		iteration=iteration, src=src, cache=os.path.join(out, 'cache'))
-	line = REFERENCE_ASSIGNMENT.sub(lambda match: 'AUTOOPT_REF=' + shlex.quote(
-		reference), line)
-	env = dict(os.environ, AUTOOPT_REF=reference)
+	line = scratch_command(line, reference)
+	env = dict(clean_env(), AUTOOPT_REF=reference)
 	log = open(os.path.join(out, 'log.txt'), 'w')
 	log.write('$ {}\n\n'.format(line))
 	log.flush()
@@ -3639,8 +3725,15 @@ def prove_gates(root, config, args):
 		if os.path.isdir(stale):
 			shutil.rmtree(stale)
 
+	ref = folder
+	linked = os.path.isfile(os.path.join(root, 'linked.json'))
+	if linked:
+		import experiments
+		ref = os.path.join(folder, 'out-base', 'reference')
+		expected = experiments.scratch_reference(root, ref)
+
 	reference, error = finish_run(start_run(config, zero, checkout_dir(root, 0,
-		config), zero, os.path.join(folder, 'out-base'), seed, folder), config,
+		config), zero, os.path.join(folder, 'out-base'), seed, ref), config,
 		os.path.join(folder, 'out-base'))
 	if reference is None:
 		fail('A0 itself did not run: {}'.format(error))
@@ -3650,8 +3743,12 @@ def prove_gates(root, config, args):
 	if compare:
 		cached = os.path.join(folder, 'compare-ref')
 		os.makedirs(cached)
+		original = base_tree
+		if linked:
+			commit = compare_base_commit(root)
+			original = export_tree(root, commit, os.path.join(root, 'setup', 'original', commit))
 		wrote = run_compare(dict(config, checks=dict(config.get('checks')
-			or {}, compare=compare)), base_tree, cached, os.path.join(folder,
+			or {}, compare=compare)), original, cached, os.path.join(folder,
 			'compare-base.log'), folder, write=True)
 		if wrote['verdict'] != 'pass' or not os.listdir(cached):
 			fail('the compare could not cache A0\'s outputs ({}): see {}'.format(
@@ -3668,7 +3765,7 @@ def prove_gates(root, config, args):
 			metrics, error = reference, None
 		else:
 			metrics, error = finish_run(start_run(config, tree, tree, tree, out,
-				seed, folder), config, out)
+				seed, ref), config, out)
 		gate_results = []
 		if metrics is not None:
 			for gate in config['gates']:
@@ -3697,14 +3794,15 @@ def prove_gates(root, config, args):
 		timed = ''
 		if compare and (config.get('checks') or {}).get('time'):
 			line = fill(config['checks']['time'], src=tree)
-			line = REFERENCE_ASSIGNMENT.sub(lambda match: 'AUTOOPT_REF='
-				+ shlex.quote(folder), line)
+			line = scratch_command(line, ref)
 			with open(os.path.join(folder, 'time-{}.log'.format(name)),
 					'w') as out:
 				code, _ = run_shell(line, iteration_dir(root, 0), out, dict(
-					os.environ, AUTOOPT_REF=folder), config.get(
+					os.environ, AUTOOPT_REF=ref), config.get(
 						'timeout_seconds'))
 			timed = '; time exit {}'.format(code)
+		if linked:
+			experiments.check_scratch(ref, expected)
 		rows.append('{:<10} {} file(s) changed; {}{}{}{}'.format(name, changed,
 			gates, '; compare ' + verdict if verdict else '', timed, landed))
 
@@ -3721,8 +3819,8 @@ def prove_gates(root, config, args):
 				'step2-baseline.md, *Prove the gate*)'.format(os.path.join(
 				folder, 'out-same')))
 
-	print('gate proof in {} (A0 wrote the scratch reference; seed {}):'.format(
-		folder, seed))
+	print('gate proof in {} ({}; seed {}):'.format(folder,
+		'copied the original references' if linked else 'A0 wrote the scratch reference', seed))
 	for line in rows:
 		print('  ' + line)
 
@@ -3803,13 +3901,19 @@ def width_measure(root, args):
 				for i in range(n)]
 			# A0's code writes the gate's reference; each run gets its own,
 			# so no run reads another's half-written one.
+			linked = os.path.isfile(os.path.join(root, 'linked.json'))
 			for out in outs:
 				os.makedirs(os.path.join(out, 'reference'))
+				if linked:
+					import experiments
+					expected = experiments.scratch_reference(root, os.path.join(out, 'reference'))
 			started = [start_run(config, zero, src, zero, out, seed,
 				os.path.join(out, 'reference')) for out in outs]
 			values = []
 			for process, out in zip(started, outs):
 				metrics, error = finish_run(process, config, out)
+				if linked:
+					experiments.check_scratch(os.path.join(out, 'reference'), expected)
 				if metrics is None:
 					fail('a run at {} at once failed: {}'.format(n, error))
 				values.append(metrics['objective'])
@@ -3901,9 +4005,45 @@ def reference_dir(root):
 	return os.path.join(root, 'reference', 'checks')
 
 
+def linked_reference(root):
+	"""Validate the pinned baseline before any consumer uses a linked search."""
+
+	try:
+		link = read_json(os.path.join(root, 'linked.json'))
+	except FileNotFoundError:
+		fail('linked.json is missing. Restore it to keep the original correctness references.')
+	if not isinstance(link, dict) or not isinstance(link.get('reference_commit'), str) or not \
+			re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', link['reference_commit']):
+		fail('linked.json has no valid original baseline commit')
+	if not isinstance(link.get('reference_digest'), str) or not re.fullmatch(
+			r'[0-9a-f]{64}', link['reference_digest']):
+		fail('linked.json has no valid seed reference digest')
+	if 'reference_seeds' in link and (not isinstance(link['reference_seeds'], list)
+			or any(type(seed) is not int for seed in link['reference_seeds'])):
+		fail('linked.json has invalid seed references')
+	return link
+
+
 def compare_base_commit(root):
+	# A linked search starts from the previous winner but still checks
+	# correctness against the first search's original implementation.
+	link = os.path.join(root, 'linked.json')
+	if os.path.isfile(link):
+		return linked_reference(root)['reference_commit']
 	return ((load_meta(root, 0) or {}).get('commit')
 		or (load_result(root, 0) or {}).get('commit'))
+
+
+def verify_linked_inputs(root, expected=None):
+	"""Check linked measurements before using or publishing comparison data."""
+
+	if expected is None and not os.path.isfile(os.path.join(root, 'linked.json')):
+		return None
+	import experiments
+	digest = experiments.check_reference(root)
+	if expected is not None and digest != expected:
+		fail('linked seed references changed during comparison')
+	return digest
 
 
 def checks_fingerprint(root, config, base_commit=None):
@@ -3912,6 +4052,8 @@ def checks_fingerprint(root, config, base_commit=None):
 
 	inputs = [base_commit or compare_base_commit(root),
 		config['checks'].get('compare'), config['gates']]
+	if os.path.isfile(os.path.join(root, 'linked.json')):
+		inputs.append({'linked_reference': linked_reference(root)['reference_digest']})
 	harness_manifest = os.path.join(root, HARNESS_MANIFEST)
 
 	# Only the hashes: accepting the same files again keeps the outputs.
@@ -3989,6 +4131,7 @@ def ensure_reference(root, config):
 	outputs = os.path.join(folder, 'outputs')
 	with open(os.path.join(folder, '.lock'), 'w') as handle:
 		fcntl.flock(handle, fcntl.LOCK_EX)
+		pinned = verify_linked_inputs(root, config.get('_verified_reference'))
 		commit = compare_base_commit(root)
 		if not commit:
 			fail('A0 has no commit, so there is nothing to cache the compare '
@@ -4009,6 +4152,7 @@ def ensure_reference(root, config):
 		wrote = run_compare(config, tree, fresh, os.path.join(folder,
 			'write-{}.log'.format(stamp)), folder, write=True)
 
+		verify_linked_inputs(root, pinned)
 		if wrote['verdict'] != 'pass':
 			fail('compare could not cache A0\'s outputs with {}=1 (exit {}): '
 				'{}; see {}'.format(REFERENCE_ENV, wrote['exit'],
@@ -4028,6 +4172,7 @@ def ensure_reference(root, config):
 				'{}; see {}'.format(again['verdict'], again['summary'],
 					REFERENCE_ENV, again['log']))
 
+		verify_linked_inputs(root, pinned)
 		if checks_fingerprint(root, config) != fingerprint:
 			fail(CHECKS_CHANGED)
 
@@ -4039,6 +4184,8 @@ def ensure_reference(root, config):
 		manifest = {'fingerprint': fingerprint, 'commit': commit,
 			'created': now(), 'summary': again['summary'],
 			'replaced': replaced}
+		if pinned:
+			manifest['linked_reference'] = pinned
 		write_json(manifest_path, manifest)
 		print('  check: cached A0\'s compare outputs ({}){}'.format(
 			again['summary'], '; the baseline, gates, checks or harness changed '
@@ -4046,7 +4193,7 @@ def ensure_reference(root, config):
 		return manifest
 
 
-def check_compare(root, config, identifier, commit, fresh=False):
+def check_compare(root, config, identifier, commit, fresh=False, publish=True):
 	"""The compare on one iteration's code against A0's cached outputs,
 	written to `iterations/<id>/check.json` and reused for the same commit
 	and the same cached outputs unless `fresh`."""
@@ -4065,17 +4212,19 @@ def check_compare(root, config, identifier, commit, fresh=False):
 	compare = run_compare(config, tree, os.path.join(reference_dir(root),
 		'outputs'), os.path.join(folder, 'compare.log'), directory)
 
+	verify_linked_inputs(root, manifest.get('linked_reference'))
 	if (compare['verdict'] == 'pass'
 			and checks_fingerprint(root, config) != manifest['fingerprint']):
 		compare.update(verdict='error', summary=CHECKS_CHANGED)
 
 	record = {'commit': commit, 'reference': manifest['fingerprint'],
 		'compare': compare, 'created': now()}
-	write_json(path, record)
+	if publish:
+		write_json(path, record)
 	return record
 
 
-def compare_problem(root, config, result):
+def compare_problem(root, config, result, fingerprint=None):
 	"""Why the iteration has no passing compare of its measured commit on the
 	current inputs (checks_fingerprint), or None."""
 
@@ -4083,11 +4232,17 @@ def compare_problem(root, config, result):
 		return None
 
 	path = os.path.join(iteration_dir(root, result['id']), 'check.json')
-	checked = read_json(path) if os.path.exists(path) else {}
+	try:
+		with open(path) as handle:
+			checked = json.load(handle)
+	except (OSError, ValueError):
+		# A missing or damaged check cannot vouch for the measured commit.
+		checked = {}
 
-	if ((checked.get('compare') or {}).get('verdict') == 'pass'
+	if (isinstance(checked, dict) and isinstance(checked.get('compare'), dict)
+			and checked['compare'].get('verdict') == 'pass'
 			and checked.get('commit') == result.get('commit')
-			and checked.get('reference') == checks_fingerprint(root, config)):
+			and checked.get('reference') == (fingerprint or checks_fingerprint(root, config))):
 		return None
 
 	return ('iteration {} has no passing check for the current comparison: '
@@ -4118,7 +4273,7 @@ def _run_child_forward_termination(command):
 		raise
 
 
-def run_paired(config, a, b, log, threads=None):
+def run_paired(config, a, b, log, threads=None, fixed_pairs=None):
 	"""paired.py on the task's timing probe; at `threads`, every common
 	thread-pool variable is set to it. A comparison that `after.
 	pair_cap_hours` would not hold is `over cap`, and one of whose runs was
@@ -4129,6 +4284,10 @@ def run_paired(config, a, b, log, threads=None):
 	command = [sys.executable, os.path.join(SCRIPTS, 'paired.py'), '--a', a,
 		'--b', b, '--cmd', config['checks']['time'], '--json', '--log', log]
 
+	if fixed_pairs:
+		command += ['--min-pairs', str(fixed_pairs), '--max-pairs', str(fixed_pairs)]
+		if after.get('pair_cap_hours'):
+			command += ['--deadline-hours', str(after['pair_cap_hours'])]
 	if after.get('pair_cap_hours'):
 		command += ['--cap-hours', str(after['pair_cap_hours'])]
 
@@ -4155,6 +4314,8 @@ def run_paired(config, a, b, log, threads=None):
 			'stopped_by', 'per_look_alpha', 'calibrated'):
 		if key in data:
 			record[key] = data[key]
+	if fixed_pairs:
+		record.update(a_times=data['a_times'], b_times=data['b_times'])
 	return record
 
 
@@ -4171,6 +4332,9 @@ def run_cold(config, src, folder, reps=2):
 	if config.get('timeout_seconds'):
 		command += ['--run-timeout', str(config['timeout_seconds'])]
 	returncode, stdout, stderr = _run_child_forward_termination(command)
+	if os.path.isdir(folder):
+		with open(os.path.join(folder, 'cold.log'), 'w') as log:
+			log.write(stdout + stderr)
 
 	if returncode != 0:
 		return {'verdict': 'error',
@@ -4189,31 +4353,35 @@ def run_cold(config, src, folder, reps=2):
 		'runs': data['runs']}
 
 
-def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
+def measure_cold(root, config, identifier, commit, parent=None, fresh=False, publish=True):
 	"""The cold first call of one iteration's code, before its timed runs,
 	beside its parent's recorded value: the parent is never re-measured.
 	A measured value is kept in `iterations/<id>/cold.json` for the same
 	commit and probe command unless `fresh`; a failure is tried again."""
 
 	command = config['checks']['first_call']
+	harness = (config['_harness'] if '_harness' in config
+		else harness_fingerprint(harness_files(root)))
 	folder = os.path.join(iteration_dir(root, identifier), 'check')
 	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
 	earlier = None if fresh or not os.path.exists(path) else read_json(path)
 
 	if (earlier and earlier.get('verdict') != 'error'
 			and earlier.get('commit') == commit
+			and earlier.get('harness_fingerprint') == harness
 			and earlier.get('command') == command):
 		record = earlier
 	else:
 		tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
 		record = dict(run_cold(config, tree, folder), commit=commit,
-			command=command)
-		write_json(path, record)
+			command=command, harness_fingerprint=harness)
+		if publish:
+			write_json(path, record)
 
 	recorded = (((load_result(root, parent) or {}).get('check') or {}).get(
 		'cold') or {}) if parent is not None else {}
 	parent_seconds = (recorded.get('seconds') if recorded.get('command')
-		== command else None)
+		== command and recorded.get('harness_fingerprint') == harness else None)
 	return dict(record, parent_seconds=parent_seconds)
 
 
@@ -4298,19 +4466,29 @@ def check(args):
 		fail('{} needs a result.json with a commit: run it with '
 			'run_iteration.py first'.format(label(root, args.id)))
 
+	pinned = verify_linked_inputs(root)
 	record = check_compare(root, config, args.id, result['commit'],
-		fresh=True)
+		fresh=True, publish=False)
 	meta = load_meta(root, args.id) or {}
 
 	if (config.get('checks') or {}).get('first_call') and not meta.get(
 			'control'):
 		record['cold'] = measure_cold(root, config, args.id, result['commit'],
-			meta.get('parent'), fresh=True)
+			meta.get('parent'), fresh=True, publish=False)
 
+	verify_linked_inputs(root, pinned)
 	# Recorded where the runner records it, since promote and status read
 	# result.json.
 	with Lock(root):
 		result = load_result(root, args.id)
+		if result.get('commit') != record['commit']:
+			fail('iteration changed during comparison. Run the check again.')
+		directory = iteration_dir(root, args.id)
+		if 'cold' in record:
+			write_json(os.path.join(directory, 'cold.json'),
+				{k: v for k, v in record['cold'].items() if k != 'parent_seconds'})
+		write_json(os.path.join(directory, 'check.json'),
+			{k: v for k, v in record.items() if k != 'cold'})
 		failed = apply_check(result, record, config['runs_per_iteration'])
 		write_json(os.path.join(iteration_dir(root, args.id), 'result.json'),
 			result)
@@ -7029,7 +7207,8 @@ def promote(args):
 		# The gates come before the tests and the compare: re-judging the
 		# stored runs, which their refusal asks for, runs the other two.
 		config = load_config(root)
-		problem = (measured_commit_problem(root, args.id, result)
+		problem = (measured_harness_problem(root, result)
+			or measured_commit_problem(root, args.id, result)
 			or numeric_gate_problem(root, config, result))
 		if problem:
 			fail(problem)
@@ -7254,7 +7433,7 @@ def config_change(args):
 		check_config(json.loads(json.dumps(raw)))
 		write_json(path, raw)
 
-		lines = ['- {}: config {} by the orchestrator. Reason: "{}"'.format(
+		lines = ['- {}: config {}. Reason: "{}"'.format(
 			time.strftime('%Y-%m-%d'), '; '.join('{} {} -> {}'.format(key,
 				json.dumps(old), json.dumps(new)) if not str(new).startswith('+')
 				else 'observer {} added'.format(str(new)[1:])
@@ -10501,6 +10680,8 @@ def keep_verdict(config, result, parent_result):
 
 	if median is None or base is None:
 		return False, 'no median for it or its parent'
+	if result.get('harness_fingerprint') != parent_result.get('harness_fingerprint'):
+		return False, 'benchmark harness changed. Rerun the parent before comparing.'
 
 	gain = base - median if direction == 'min' else median - base
 	band_k, minimum = keep_settings(config)
@@ -10718,6 +10899,21 @@ def squash_commit(repository, tree, parent, message, identity):
 		input=message, env=dict(os.environ, **identity)).strip()
 
 
+def binary_patch(repository, before, after):
+	"""Produce an applicable patch independently of user diff preferences."""
+
+	patch = subprocess.run(['git', '-C', repository, 'diff', '--binary',
+		'--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/',
+		'--dst-prefix=b/', before, after, '--'], capture_output=True)
+	if patch.returncode:
+		raise RuntimeError('git diff failed: ' + patch.stderr.decode(errors='replace').strip())
+	return patch.stdout
+
+
+class PatchConflict(RuntimeError):
+	"""Git could read the change, but could not apply it to this tree."""
+
+
 def apply_tree(repository, parent_tree, before, after):
 	"""`parent_tree` with the change from tree `before` to tree `after`
 	applied, as a tree id, in a temporary index: no worktree is touched.
@@ -10726,19 +10922,18 @@ def apply_tree(repository, parent_tree, before, after):
 	with tempfile.TemporaryDirectory() as scratch:
 		env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
 		git('-C', repository, 'read-tree', parent_tree, env=env)
-		patch = subprocess.run(['git', '-C', repository, 'diff', '--binary',
-			before, after], capture_output=True)
-
-		if patch.returncode != 0:
-			raise RuntimeError('git diff failed: {}'.format(
-				patch.stderr.decode(errors='replace').strip()))
-
+		patch = binary_patch(repository, before, after)
 		done = subprocess.run(['git', '-C', repository, 'apply', '--cached',
-			'--binary'], input=patch.stdout, env=env, capture_output=True)
+			'--binary', '--whitespace=nowarn'], input=patch,
+			env=dict(env, LC_ALL='C'), capture_output=True)
 
-		if done.returncode != 0:
-			raise RuntimeError('the change does not apply: {}'.format(
-				done.stderr.decode(errors='replace').strip()))
+		if done.returncode:
+			reason = done.stderr.decode(errors='replace').strip()
+			if any(text in reason for text in ('patch does not apply',
+					'already exists in index', 'does not exist in index',
+					'does not match index', 'does not match current contents')):
+				raise PatchConflict('the change does not apply: ' + reason)
+			raise RuntimeError('git apply failed: ' + reason)
 
 		return git('-C', repository, 'write-tree', env=env).strip()
 
@@ -10931,7 +11126,8 @@ def measured_problem(root, config, identifier):
 			'shipped'.format(label(root, identifier), (result or {}).get(
 			'status', 'unfinished')))
 
-	problem = (measured_commit_problem(root, identifier, result)
+	problem = (measured_harness_problem(root, result)
+		or measured_commit_problem(root, identifier, result)
 		or numeric_gate_problem(root, config, result)
 		or compare_problem(root, config, result))
 	if problem:
@@ -13803,6 +13999,47 @@ def build_parser():
 		help='rebuild an existing .vera/ index from scratch')
 	vera_parser.set_defaults(func=vera_index)
 
+	import experiments
+	for name, help_text in (('recalibrate', 'preview or start a linked repeat-aware search'),
+			('ablate', 'preview or test removing steps from the winning patch')):
+		trial = subparsers.add_parser(name, help=help_text)
+		trial.add_argument('root')
+		trial.add_argument('--id', default='best')
+		trial.add_argument('--json', action='store_true')
+		if name == 'recalibrate':
+			trial.add_argument('--target-ms', type=float, default=100)
+			trial.add_argument('--dest', help='create this new directory and measure A0')
+		else:
+			trial.add_argument('--out', help='run trials and write to this new directory')
+			trial.add_argument('--max-loss-pct', type=float, default=0,
+				help='accepted loss vs winner, in percent (default 0)')
+			trial.add_argument('--max-steps', type=int, default=5)
+		trial.set_defaults(func=experiments.run)
+
+	import scout
+	profiler = subparsers.add_parser('scout', help='profile a trusted Python '
+		'script in disposable project copies before init')
+	profiler.add_argument('--repo', default='.', help='project directory')
+	profiler.add_argument('--runs', type=int, default=3)
+	profiler.add_argument('--timeout', type=float, default=60, help='seconds per run')
+	profiler.add_argument('--json', action='store_true')
+	profiler.add_argument('command', nargs=argparse.REMAINDER,
+		help='-- script.py [args ...] (uses this Python interpreter)')
+	profiler.set_defaults(func=scout.scout)
+
+	import tradeoffs
+	explorer = subparsers.add_parser('tradeoffs', help='shortlist alternatives '
+		'using recorded runs only')
+	explorer.add_argument('root')
+	explorer.add_argument('--id', default='best', help='reference iteration')
+	explorer.add_argument('--within-pct', type=float, default=2,
+		help='allowed objective loss in percent (default 2)')
+	for kind in ('max', 'min'):
+		explorer.add_argument('--' + kind, action='append', default=[],
+			metavar='OBSERVER=VALUE', help='inclusive per-run limit, repeatable')
+	explorer.add_argument('--json', action='store_true')
+	explorer.set_defaults(func=tradeoffs.tradeoffs)
+
 	for add in EXTRA_PARSERS:
 		add(subparsers)
 
@@ -13846,8 +14083,19 @@ def main(argv=None):
 		setattr(args, flag, to_id(resolve(args.root), value,
 			'--' + flag.replace('_', '-')))
 
+	if args.subcommand in ('scout', 'ablate', 'recalibrate'):
+		def terminate(signum, frame):
+			raise KeyboardInterrupt('terminated by signal {}'.format(signum))
+
+		previous = signal.signal(signal.SIGTERM, terminate)
+		try:
+			return args.func(args)
+		finally:
+			signal.signal(signal.SIGTERM, previous)
 	return args.func(args)
 
 
 if __name__ == '__main__':
+	# Helpers importing autoopt share this process's build environment and records.
+	sys.modules['autoopt'] = sys.modules[__name__]
 	sys.exit(main())

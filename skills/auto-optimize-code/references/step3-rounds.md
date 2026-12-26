@@ -264,7 +264,9 @@ that moves the objective tenfold or more leaves both behind:
 - **A timed call below about 10 ms** is mostly clock noise when the benchmark
   times it once (`references/step2-baseline.md`, *One run is a warmup and one
   timed call*). Changing the benchmark is a new search; propose one, seeded
-  from the current best, whose benchmark repeats the call.
+  from the current best, whose benchmark repeats the call. Preview it with
+  `autoopt.py recalibrate $WORK`. See [experiments.md](experiments.md) for
+  repeat support and the linked baseline.
 
 ## The round summary
 

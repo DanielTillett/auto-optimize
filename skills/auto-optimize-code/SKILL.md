@@ -117,6 +117,7 @@ advance.
 | The checks `promote` makes without measuring: text, the `## Change` and `## Commit message` sections of `notes.md`, indentation, license markers, the oldest toolchain (`preflight.py`, `lint_text.py`) | `references/promotion.md`, *The preflight* |
 | What is on disk, what the JSON files hold, the version fields | `references/layout.md` |
 | Changing what the skill does: every setting, environment variable and hook, and where to edit the code when none fits | `references/extending.md` |
+| Profiling before a search, comparing resource limits, recalibrating timings and testing a smaller patch | `references/experiments.md` |
 | Every script flag (the dashboard's are in `scripts/dashboard/README.md`) | `references/cli.md` |
 | Reading a search without changing it: `autoopt.py table` and `show`, which file answers which question | `references/reading-a-search.md` |
 | Ending the search, reopening it, an iteration made after the end (`--after-end`), what `end` leaves on disk | `references/step4-final.md` |

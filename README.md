@@ -443,6 +443,17 @@ python3 $AO/autoopt.py path <work> --markdown                # the kept changes 
 `show --json` print raw values for a program; the record files are described
 in `skills/auto-optimize-code/references/layout.md`.
 
+## Exploring alternatives
+
+Run `autoopt.py scout` on a trusted Python script to find expensive functions
+before starting a search. For a measured search, use `tradeoffs` or **Explore
+trade-offs** in the dashboard to find candidates within a resource limit.
+Use `recalibrate` to preview a linked search for short calls and `ablate` to
+preview testing a smaller patch. Both need a new destination to run.
+
+See [experiments and examples](skills/auto-optimize-code/references/experiments.md)
+for commands, costs and verification rules.
+
 ## Getting the result back
 
 The search never writes to your code. Once it has ended, step 5 asks you how

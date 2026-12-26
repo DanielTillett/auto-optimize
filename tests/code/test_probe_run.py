@@ -12,6 +12,7 @@ import time
 import shutil
 import tempfile
 import subprocess
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The skill's scripts, which these tests import and run.
@@ -28,6 +29,45 @@ def main():
 	suite = tr.Suite()
 	base = tempfile.mkdtemp(prefix='probe-')
 	cache = os.path.join(base, 'cache')
+
+	# A process can finish during the short retry window at a deadline.
+	for outcome in (None, ProcessLookupError()):
+		child = mock.Mock(pid=123)
+		with mock.patch.object(os, 'killpg', side_effect=[PermissionError(), outcome]) as kill:
+			probe_run._kill_group(child)
+		suite.equal('a transient refusal retries and reaps the probe ({})'.format(
+			'stopped' if outcome is None else 'already exited'),
+			(kill.call_count, child.poll.call_count, child.communicate.call_count), (2, 1, 1))
+
+	# An unresolved error must not skip reaping or abandon the next group.
+	one, two = mock.Mock(pid=101), mock.Mock(pid=102)
+	one.wait.side_effect = subprocess.TimeoutExpired('worker', 5)
+	with mock.patch.object(autoopt, 'LIVE', [one, two]), \
+			mock.patch.object(os, 'killpg', side_effect=PermissionError()) as kill, \
+			mock.patch('sys.stderr.write') as warning:
+		autoopt.kill_live()
+		probe_run._kill_group(one)
+	suite.equal('a refused kill still tries every group', {c.args[0] for c in kill.call_args_list},
+		{101, 102})
+	suite.check('reaping is bounded even when the signal is refused',
+		one.wait.call_args == two.wait.call_args == one.communicate.call_args == mock.call(timeout=5))
+	messages = ''.join(c.args[0] for c in warning.call_args_list)
+	suite.check('the caller is warned about both unresolved workers and the reap timeout',
+		all(text in messages for text in ['process group 101', 'process group 102', 'reap process 101']))
+
+	one.communicate.side_effect = [subprocess.TimeoutExpired('probe', 1), ('', '')]
+	with mock.patch.object(os, 'killpg', side_effect=PermissionError()), \
+			mock.patch.object(subprocess, 'Popen', return_value=one), \
+			mock.patch('sys.stderr.write') as warning:
+		try:
+			probe_run.run_probe('probe', base, 'a', cache, timeout=1)
+		except SystemExit as error:
+			suite.equal('the deadline exit code survives a refused kill', error.code, 4)
+		else:
+			suite.check('a timed-out probe must exit', False)
+	messages = ''.join(c.args[0] for c in warning.call_args_list)
+	suite.check('a refused kill never claims the probe was killed',
+		'could not stop' in messages and 'timed out' in messages and 'was killed' not in messages)
 
 	def seconds(command, **kwargs):
 		return probe_run.run_probe(command, base, 'a', cache, **kwargs)

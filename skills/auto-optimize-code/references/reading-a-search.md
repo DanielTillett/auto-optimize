@@ -30,6 +30,7 @@ python3 $AO/autoopt.py status $WORK --brief # round, root, counts, what is in fl
 |---|---|
 | Has it ended, and what won? | `$WORK/autooptimize/ended.md`, present only after `end`; the paired timing of the winner against A0 is `final.json` beside it |
 | What is the best so far, and by how much over A0? | `autoopt.py table $WORK --status ok --sort best --limit 5 --fields id,title,median,vs_base,vs_base_pct` |
+| Which versions fit a tighter memory limit? | `autoopt.py tradeoffs $WORK --max peak_mb=10 --within-pct 2` with the recorded observer name. See [experiments.md](experiments.md) |
 | Which iterations improved on everything before them? | `autoopt.py table $WORK --frontier` |
 | Every iteration, or one slice | `autoopt.py table $WORK` with `--status`, `--category`, `--round`, `--parent A5`, `--promoted`, `--sort`, `--limit`, `--fields` (`references/cli.md`) |
 | What did A7 try, and how did it do? | `autoopt.py show $WORK A7`: numbers, both differences, the keep verdict, gates, observers, the code change, the notes, and the paths to read further |

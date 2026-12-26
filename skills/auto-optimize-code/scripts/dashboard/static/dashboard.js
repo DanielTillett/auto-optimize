@@ -3260,6 +3260,93 @@ function renderCharts() {
 	renderIterationLog();
 }
 
+// Keep exact decimal endpoints inclusive, including e.g. 0.0918 at 2%
+// above 0.09. Match the CLI by comparing integer ratios.
+function decimalRatio(value) {
+	const [mantissa, exponent = '0'] = String(value).toLowerCase().split('e');
+	const [whole, fraction = ''] = mantissa.split('.');
+	const shift = Number(exponent) - fraction.length;
+	const digits = BigInt(whole + fraction);
+	return shift >= 0 ? [digits * 10n ** BigInt(shift), 1n]
+		: [digits, 10n ** BigInt(-shift)];
+}
+
+function renderTradeoffs() {
+	const panel = $('tradeoffs');
+	if (!panel || !state.snapshot) return;
+	const snap = state.snapshot;
+	const measures = snap.observers || [];
+	panel.hidden = !measures.length || !(snap.iterations || []).some((r) => r.tradeoff);
+	if (panel.hidden || !panel.open) return;
+
+	const menu = $('trade-name');
+	const options = JSON.stringify(measures);
+	if (menu.dataset.options !== options) {
+		const previous = menu.value;
+		menu.replaceChildren(...measures.map((o) => el('option', {
+			value: o.name, text: o.name + (o.unit ? ' (' + o.unit + ')' : '') })));
+		if (measures.some((m) => m.name === previous)) menu.value = previous;
+		menu.dataset.options = options;
+	}
+	const base = snap.iterations.find((r) => r.id === state.compareA);
+	const note = (text) => fill('trade-results', el('p', { text }));
+	const warning = $('trade-reference');
+	if (warning) warning.textContent = base?.tradeoff?.retest.length
+		? 'Retest reference ' + tag(base.id) + ' · ' + base.tradeoff.retest.join(', ') : '';
+	if (!base || !base.tradeoff) return note('Choose a passing reference for A.');
+	const pct = $('trade-pct').valueAsNumber;
+	const input = $('trade-value');
+	if (!Number.isFinite(pct) || pct < 0 || !input.validity.valid
+			|| (input.value !== '' && !Number.isFinite(input.valueAsNumber)))
+		return note('Enter a non-negative allowance and a numeric limit, or leave the limit empty.');
+	const cap = input.value === '' ? null : input.valueAsNumber;
+	const kind = $('trade-kind').value;
+	const sign = snap.objective.direction === 'min' ? 1 : -1;
+	const ref = Number(base.tradeoff.median);
+	const [a, scale] = decimalRatio(base.tradeoff.median);
+	const [percent, units] = decimalRatio(pct);
+	const magnitude = a < 0n ? -a : a;
+	const rows = [];
+	for (const r of snap.iterations) {
+		const entry = r.tradeoff;
+		if (!entry || r.id === base.id) continue;
+		const value = Number(entry.median);
+		const [b, divisor] = decimalRatio(entry.median);
+		if (BigInt(sign) * (b * scale - a * divisor) * 100n * units
+				> magnitude * percent * divisor) continue;
+		const metric = entry.metrics[menu.value];
+		if (!metric) continue;
+		const worst = metric[kind] == null ? null : Number(metric[kind]);
+		if (cap != null && worst != null && (kind === 'max' ? worst > cap : worst < cap))
+			continue;
+		const reasons = entry.retest.slice();
+		if (cap != null && !metric.complete) reasons.push('missing readings');
+		rows.push({ id: r.id, value, worst, reasons });
+	}
+	if (!rows.length) return note('No other passing versions meet these limits.');
+	rows.sort((a, b) => sign * (a.value - b.value));
+	const unit = snap.objective.unit ? ' (' + snap.objective.unit + ')' : '';
+	const headers = ['Compare', 'Median' + unit, 'Change vs A',
+		kind === 'max' ? 'Maximum' : 'Minimum', 'Evidence'];
+	fill('trade-results', el('div', { class: 'table-scroll' }, [
+		el('table', {}, [
+			el('thead', {}, [el('tr', {}, headers.map((text) => el('th', { text })))]),
+			el('tbody', {}, rows.map((r) => el('tr', {}, [
+				el('td', {}, [el('button', { type: 'button', class: 'ghost small', text: tag(r.id), onclick: () => {
+					state.compareB = r.id;
+					renderCompare();
+				} })]),
+				el('td', { class: 'num', text: fmt.sig(r.value) }),
+				el('td', { class: 'num', text: ref === 0 ? '–'
+					: fmt.signed(100 * (r.value - ref) / Math.abs(ref)) + '%' }),
+				el('td', { class: 'num', text: r.worst == null ? '–' : fmt.sig(r.worst) }),
+				el('td', {}, [el('span', { class: r.reasons.length ? 'warn' : 'good',
+					text: r.reasons.length ? 'Retest · ' + r.reasons.join(', ') : 'Shortlist' })]),
+			]))),
+		]),
+	]));
+}
+
 function renderCompare() {
 	const card = $('compare-card');
 	const selA = $('compare-a');
@@ -3426,6 +3513,7 @@ function renderAll() {
 	renderCharts();
 	renderDiff();
 	renderCompare();
+	renderTradeoffs();
 	renderTree();
 	renderSidebar();
 }
@@ -3712,12 +3800,17 @@ function init() {
 	if ($('compare-a') && $('compare-b')) {
 		$('compare-a').addEventListener('change', (ev) => {
 			state.compareA = Number(ev.target.value);
+			renderTradeoffs();
 			renderCompare();
 		});
 		$('compare-b').addEventListener('change', (ev) => {
 			state.compareB = Number(ev.target.value);
 			renderCompare();
 		});
+	}
+	if ($('tradeoffs')) {
+		$('tradeoffs').addEventListener('toggle', renderTradeoffs);
+		$('tradeoffs').addEventListener('input', renderTradeoffs);
 	}
 	toggle('toggle-live', setLive);
 	setLive(false);

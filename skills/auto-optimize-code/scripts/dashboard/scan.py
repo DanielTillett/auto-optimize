@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import autoopt
 import stages
+import tradeoffs
 from gpu_scan import Hardware, stdout_of
 
 
@@ -552,13 +553,14 @@ class RunScanner:
 	def iterations(self, config):
 		out = []
 		ids = autoopt.iteration_ids(self.root)
+		current = tradeoffs.CurrentEvidence(self.root, config)
 		budget = NOTES_CHARS if len(ids) <= MANY else NOTES_CHARS_LARGE
 
 		for identifier in ids:
 			# One malformed result.json costs its own row, not the scan: a
 			# failed snapshot freezes state.json for every iteration.
 			try:
-				row = self.iteration(identifier, config, budget)
+				row = self.iteration(identifier, config, budget, current)
 			except Exception as error:
 				row = self.unreadable(identifier, error)
 
@@ -699,7 +701,7 @@ class RunScanner:
 
 		return out
 
-	def iteration(self, identifier, config, notes_chars=NOTES_CHARS):
+	def iteration(self, identifier, config, notes_chars=NOTES_CHARS, current=None):
 		directory = autoopt.iteration_dir(self.root, identifier)
 		meta = autoopt.load_meta(self.root, identifier) or {}
 		result = autoopt.load_result(self.root, identifier)
@@ -755,6 +757,7 @@ class RunScanner:
 			'stage': result.get('stage'),
 			'n_runs': result.get('n_runs') or 0,
 			'n_failed': result.get('n_failed') or 0,
+			'tradeoff': (current or tradeoffs.CurrentEvidence(self.root, config)).assess(result),
 			'value': objective.get('median'),
 			'objective': dict({key: objective.get(key) for key in
 				('median', 'mean', 'std', 'min', 'max', 'values')},

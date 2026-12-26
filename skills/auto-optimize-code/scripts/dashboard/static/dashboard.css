@@ -398,7 +398,11 @@
 	display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: var(--space-4);
 }
 .autoopt-root .reorder-card { position: relative; transition: opacity 120ms; }
-.autoopt-root .reorder-card figcaption { gap: var(--space-2); justify-content: flex-start; }
+.autoopt-root .reorder-card figcaption {
+	padding-top: var(--space-0);
+	gap: var(--space-2);
+	justify-content: flex-start;
+}
 .autoopt-root .grip {
 	cursor: grab; color: var(--text-faint); font-size: 15px; line-height: 1;
 	padding: var(--space-0) var(--space-1); margin: calc(-1 * var(--space-0)); user-select: none; border-radius: 4px;
@@ -775,6 +779,30 @@
 
 
 /* ==== SECTION: compare ==== */
+.autoopt-root #tradeoffs {
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--line);
+	font-size: 12px;
+}
+.autoopt-root #tradeoffs summary { cursor: pointer; color: var(--cyan); }
+.autoopt-root .trade-controls { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0; }
+.autoopt-root .trade-controls label { display: grid; gap: var(--space-1); min-width: 0; color: var(--text-dim); }
+.autoopt-root .trade-controls input, .autoopt-root .trade-controls select {
+	background: var(--panel-2);
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	padding: var(--space-1) var(--space-2);
+	max-width: 100%;
+	font: inherit;
+	color: var(--text);
+}
+.autoopt-root .trade-controls input { width: 108px; }
+.autoopt-root #trade-results { margin-bottom: var(--space-2); }
+.autoopt-root #trade-results button { color: var(--cyan); }
+.autoopt-root #trade-reference:not(:empty) { color: var(--warn); margin-bottom: var(--space-2); }
+.autoopt-root #trade-results .warn { color: var(--warn); }
+.autoopt-root #trade-results .good { color: var(--good); }
+.autoopt-root .compare-controls { flex-wrap: wrap; }
 .compare-controls {
 	display: inline-flex;
 	align-items: center;

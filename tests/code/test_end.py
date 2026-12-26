@@ -45,6 +45,15 @@ def build(root):
 	open, files for the clean-up to find, and a README on A3."""
 
 	search = tr.make_search(root, staged=False, runs=3)
+	# The clean-up sentinels are part of the fixture. Measure the baseline
+	# with them present so the candidate and baseline share a harness.
+	for name in ('harness', 'checks', 'reference', 'tools', 'elsewhere',
+			'final'):
+		os.makedirs(os.path.join(search, name), exist_ok=True)
+		with open(os.path.join(search, name, 'sentinel.npy'), 'w') as out:
+			out.write(name)
+	tr.call([RUNNER, autoopt.iteration_dir(search, 0)])
+
 	tr.add(search, 1, 0.60)
 	tr.call([AUTOOPT, 'promote', search, '--id', '1'])
 	tr.add(search, 2, 0.70)
@@ -66,12 +75,6 @@ def build(root):
 
 	for identifier in (1, 2, 3):
 		write_readme(search, identifier)
-
-	for name in ('harness', 'checks', 'reference', 'tools', 'elsewhere',
-			'final'):
-		os.makedirs(os.path.join(search, name), exist_ok=True)
-		with open(os.path.join(search, name, 'sentinel.npy'), 'w') as out:
-			out.write(name)
 
 	return search
 
@@ -186,6 +189,14 @@ def main():
 			and not os.path.exists(os.path.join(search, 'ended.json')), out)
 
 		# The ending.
+		sentinel = os.path.join(search, 'harness', 'sentinel.npy')
+		with open(sentinel, 'w') as handle:
+			handle.write('changed')
+		code, out = run_end(search, reason='noise')
+		suite.check('end refuses a winner measured before a harness change',
+			code == 1 and 'harness changed' in out and not autoopt.load_ended(search), out)
+		with open(sentinel, 'w') as handle:
+			handle.write('harness')
 		code, out = run_end(search, reason='noise')
 		ended = autoopt.read_json(os.path.join(search, 'ended.json'))
 		results = {i: autoopt.load_result(search, i) for i in (0, 1, 2, 3)}

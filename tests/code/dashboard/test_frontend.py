@@ -339,7 +339,7 @@ def publisher(root, work):
 		check('--out publishes where it says, and --start warns outside the '
 			'served root', run.returncode == 0 and 'warning' in run.stdout
 			and monitor_writer.writer_info(outside) is not None
-			and repr(outside) in open(os.path.join(work, 'out.ipynb')).read()
+			and repr(os.path.realpath(outside)) in open(os.path.join(work, 'out.ipynb')).read()
 			and 'interval=60.0' in open(os.path.join(work, 'out.ipynb')).read(),
 			(run.returncode, run.stdout[-300:], run.stderr[-300:]))
 	finally:
@@ -849,7 +849,7 @@ def check_live_button(root, work, args=None):
 			page.on('request', lambda r: polls.append(time.time())
 				if 'resources.json' in r.url else None)
 			page.goto(server[1] + 'slow.html')
-			page.wait_for_selector('.gpu-card')
+			page.wait_for_selector('#gpu-cards[data-stale]', state='attached')
 			button = page.locator('#toggle-live')
 			check('the toggle is shown and off by default',
 				button.is_visible() and button.get_attribute('aria-pressed')
@@ -881,7 +881,7 @@ def check_live_button(root, work, args=None):
 				and len(polls) - seen <= 1, (len(polls) - seen,))
 
 			page.goto(refusing[1] + 'slow.html')
-			page.wait_for_selector('.gpu-card')
+			page.wait_for_selector('#gpu-cards[data-stale]', state='attached')
 			page.locator('#toggle-live').click()
 			page.wait_for_timeout(1500)
 			check('a refused write turns the toggle back off and says why',
@@ -1846,6 +1846,63 @@ def run(base, snapshot, resources, exported, args):
 		page.goto(base + 'index.html')
 		page.wait_for_selector('#main-chart .main-svg')
 		page.wait_for_timeout(900)
+
+		if not args.scale:
+			page.click('#tradeoffs summary')
+			page.fill('#trade-pct', '100')
+			page.select_option('#trade-name', 'allocs')
+			page.fill('#trade-value', '1000000')
+			equal('trade-offs hide runs over the limit',
+				page.locator('#trade-results button', has_text='A1').count(), 0)
+			page.locator('#trade-results').get_by_role('button', name='A3', exact=True).click()
+			equal('trade-off choice loads the candidate',
+				page.input_value('#compare-b'), '3')
+			page.fill('#trade-value', '0')
+			check('empty shortlist explains the limits', 'No other passing'
+				in page.inner_text('#trade-results'))
+			# Use the real render path and restore the fixture before the other panels.
+			flags = page.evaluate("""() => {
+				const { state } = autooptDashboard;
+				const saved = state.snapshot;
+				const snap = state.snapshot = structuredClone(saved);
+				const a = snap.iterations.find((r) => r.id === state.compareA).tradeoff;
+				const b = snap.iterations.find((r) => r.id === 3).tradeoff;
+				const menu = document.getElementById('trade-name');
+				const cap = document.getElementById('trade-value');
+				const pct = document.getElementById('trade-pct');
+				const refresh = () => cap.dispatchEvent(new Event('input', { bubbles: true }));
+				const candidate = () => [...document.querySelectorAll('#trade-results tr')]
+					.find((tr) => tr.querySelector('button')?.textContent === 'A3');
+				try {
+					snap.objective.direction = 'min';
+					a.median = '0.09';
+					a.retest = ['incomplete seeds'];
+					b.median = '0.0918';
+					b.retest = [];
+					b.metrics.allocs.complete = false;
+					pct.value = '2';
+					cap.value = '';
+					refresh();
+					const blank = candidate()?.textContent.includes('Shortlist') || false;
+					const warning = document.getElementById('trade-reference')
+						.textContent.includes('incomplete seeds');
+					cap.value = '10000000';
+					refresh();
+					const retest = candidate()?.textContent.includes('Retest') || false;
+					snap.observers.unshift({name: 'new_metric'});
+					b.median = '0.0918001';
+					refresh();
+					return [blank, warning, retest, menu.value === 'allocs', !candidate()];
+				} finally {
+					state.snapshot = saved;
+					pct.value = '2';
+					cap.value = '';
+					refresh();
+				}
+			}""")
+			equal('inclusive trade-off limits, evidence and observer selection', flags, [True] * 5)
+			page.click('#tradeoffs summary')
+			page.evaluate('window.scrollTo(0, 0)')
 
 		print('\nsummary band')
 		check('no stale-markup banner', not page.query_selector('#stale-markup'))
@@ -3478,7 +3535,7 @@ def main(argv=None):
 			'checks that only fail at that size')
 	args = parser.parse_args(argv)
 
-	work = tempfile.mkdtemp(prefix='autoopt-test-')
+	work = os.path.realpath(tempfile.mkdtemp(prefix='autoopt-test-'))
 	root = make_fixture.build(os.path.join(work, 'fixture'))
 	out = os.path.join(work, 'published')
 

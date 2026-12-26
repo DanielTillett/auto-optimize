@@ -167,7 +167,7 @@ def main():
 
 	if shutil.which('node'):
 		js_check = subprocess.run(
-			['node', '--check', os.path.join(static_dir, 'dashboard.js')],
+			['node', '--input-type=module', '--check'], input=js,
 			capture_output=True, text=True)
 		suite.equal('dashboard.js passes node --check', js_check.returncode, 0)
 

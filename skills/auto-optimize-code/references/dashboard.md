@@ -91,6 +91,7 @@ Panels, marks and interactions are specified in `scripts/dashboard/README.md`,
 |---|---|
 | Is the publisher alive? | the topbar pulse, below |
 | Best so far, and by how much | the summary band and the sidebar's Frontier card |
+| Which versions fit a different budget | **Compare iterations → Explore trade-offs** filters recorded medians and checks an observer limit on every run |
 | Which ideas worked | the objective chart: the dotted staircase is the frontier; ✕ failed a gate and a hollow square has fewer runs than `runs_per_iteration`, and neither is ever on it |
 | Is it noise? | *Confidence intervals* and *All runs* on the objective chart |
 | What is running now | hollow diamonds on the chart's floor; ringed points are measured iterations whose subagent is still writing its README |

@@ -7,7 +7,11 @@
   structured user input where available.
 - Gemini (Antigravity / Gemini CLI) can dispatch a brief with `invoke_subagent`
   (or `delegate_task` in T3 Code) and relay answers with `send_message` when
-  those tools are exposed. Use `ask_question` for structured choices.
+  those tools are exposed. Use `ask_question` for structured choices. In
+  Antigravity, spawn with `TypeName: "self"` (a `research` subagent cannot edit
+  files or spawn its own). Where the shell tool merges stderr into stdout, take
+  the description and model from the `spawn with the Agent tool: …` line and
+  leave that line out of the prompt.
 - With any host, dispatch only when allowed by the host and user. Otherwise
   perform setup, idea mining, each iteration, and document drafting directly
   from their generated briefs. For a required answer, ask in chat if needed,

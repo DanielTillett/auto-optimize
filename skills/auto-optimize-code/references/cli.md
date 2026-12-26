@@ -51,6 +51,7 @@ python3 $AO/autoopt.py summary <work> --round N
 python3 $AO/autoopt.py promote <work> --id A7
 python3 $AO/autoopt.py rebase <work> --id A7 [--new-id N] [--title '…']  # repo mode: fork from current root and cherry-pick A7's commits
 python3 $AO/autoopt.py doctor <work> [--json]                            # read-only search health and recovery diagnostic
+python3 $AO/autoopt.py vera-index <work> [--id N] [--full-text-only] [--replace]  # index a worktree for semantic search with Vera
 python3 $AO/autoopt.py validate <work> [--round N] [--id A7] [--approve] [--dry-run] [--out DIR] [--background]
 python3 $AO/autoopt.py watch <work> [--cap 10800] [--every 60]
 python3 $AO/autoopt.py bg <work> <log> '<command>'       # a long command of the main session, detached, with its log
@@ -71,6 +72,19 @@ python3 $AO/autoopt.py reset <work> [--keep 0,7] [--new-root 7] [--force] [--app
 ```
 
 `<work>` may be the search's directory or its `autooptimize/` subdirectory. `--help` of each subcommand explains every flag. `new` takes a lock around id allocation, so concurrent calls cannot take the same id. `prune` and `reset` only report without `--apply`, which is given after the user agrees. `brief --gpus` is required unless `gpu` is false or `gpu_command` is set.
+
+## Optional experiments
+
+```bash
+python3 $AO/autoopt.py scout [--repo DIR] [--runs 3] [--timeout 60] [--json] -- script.py [args ...]
+python3 $AO/autoopt.py tradeoffs <work> [--id best] [--within-pct 2] [--max NAME=VALUE ...] [--min NAME=VALUE ...] [--json]
+python3 $AO/autoopt.py recalibrate <work> [--id best] [--target-ms 100] [--dest NEW_DIR] [--json]
+python3 $AO/autoopt.py ablate <work> [--id best] [--max-steps 5] [--max-loss-pct 0] [--out NEW_DIR] [--json]
+```
+
+See [experiments.md](experiments.md) for the repeat contract, evidence rules
+and compute costs. Recalibration and ablation only preview without their
+destination flags. The scout runs the supplied script immediately.
 
 ## `stages.py` — the stages and the next move
 
