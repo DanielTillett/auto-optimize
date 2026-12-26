@@ -6,6 +6,8 @@
 4. stages.py preserves paths containing spaces in argv for `next --run`.
 5. run_iteration.py leases a GPU for runs past `runs_per_iteration`.
 6. `autoopt.py check --id` leases a GPU.
+7. So does code run on saved runs: A0's cached outputs, a compare, the tests.
+8. `init` refuses `nan` and `inf`.
 """
 
 import json
@@ -262,6 +264,76 @@ def main():
 		code, out = check('--id', '9')
 		suite.check('an iteration with no result is refused before the lease',
 			code != 0 and 'needs a result.json' in out, out)
+
+		# 7. The runs are saved, and code runs for another reason. Each command
+		# writes down the devices it saw. The runner starts again under
+		# gpu_command, so it must release its locks first.
+		seen = os.path.join(base, 'seen')
+		record = 'echo "{}[$CUDA_VISIBLE_DEVICES]" >> "' + seen + '"'
+		scripts = {}
+		for name in ('run_iteration', 'autoopt'):
+			scripts[name] = os.path.join(base, 'lease_{}.py'.format(name))
+			with open(scripts[name], 'w') as out:
+				out.write(runner.replace('run_iteration', name))
+
+		def configure(**changes):
+			config = autoopt.read_json(os.path.join(search, 'config.json'))
+			autoopt.write_json(os.path.join(search, 'config.json'),
+				dict(config, **changes))
+
+		def compare(word):
+			return {'compare': record.format(word) + '; touch {reference}/saved'}
+
+		def devices(name, *arguments):
+			"""The exit code, what ran on which devices, and the output."""
+
+			open(seen, 'w').close()
+			env = {key: value for key, value in os.environ.items()
+				if key != 'CUDA_VISIBLE_DEVICES'}
+			done = subprocess.run([sys.executable, scripts[name], *arguments],
+				capture_output=True, text=True, env=env, timeout=300)
+			with open(seen) as infile:
+				return (done.returncode, sorted(set(infile.read().split())),
+					done.stdout + done.stderr)
+
+		configure(checks=compare('none'))
+		got = devices('run_iteration', baseline)
+		suite.check('A0\'s compare outputs are not cached without a lease',
+			got[0] != 0 and got[1] == [] and 'gpu_command' in got[2], got)
+		configure(gpu_command='env CUDA_VISIBLE_DEVICES=7',
+			checks=compare('one'))
+		got = devices('run_iteration', baseline)
+		suite.check('the runner caches them under one', got[:2] == (0,
+			['one[7]']), got)
+		configure(checks=compare('two'))
+		got = devices('autoopt', 'check', search, '--reference')
+		suite.check('so does check --reference', got[:2] == (0, ['two[7]']), got)
+		got = devices('autoopt', 'check', search, '--reference')
+		suite.check('which leases nothing when they are cached', got[:2] == (0,
+			[]) and 'no GPU lease held' not in got[2], got)
+		got = devices('run_iteration', baseline)
+		suite.check('a compare on saved runs is leased', got[:2] == (0,
+			['two[7]']), got)
+		configure(tests={'command': record.format('tests'),
+			'timeout_seconds': 60})
+		got = devices('run_iteration', baseline, '--full-tests')
+		suite.check('so are the unit tests', got[:2] == (0, ['tests[7]']), got)
+		got = devices('run_iteration', baseline, '--full-tests')
+		suite.check('and both are read again without a lease', got[:2] == (0,
+			[]) and 'no GPU lease held' not in got[2], got)
+
+		# 8. A number that is not one is refused before the search is made.
+		for flag, value in (('--floor', 'nan'), ('--after',
+				'{"pair_cap_hours": NaN}'), ('--after',
+				'{"budget_hours": 1e999}')):
+			done = subprocess.run([sys.executable, os.path.join(SCRIPTS,
+				'autoopt.py'), 'init', os.path.join(base, 'refused'), '--task',
+				't', '--command', 'true {seed} {out}', '--objective', 'score',
+				'--direction', 'min', '--no-gpu', flag, value],
+				capture_output=True, text=True)
+			suite.check('init {} {} is refused'.format(flag, value),
+				done.returncode != 0 and 'finite' in done.stderr,
+				done.stderr[-300:])
 
 	print('\n{} passed, {} failed'.format(len(suite.passed), len(suite.failed)))
 	for line in suite.failed:

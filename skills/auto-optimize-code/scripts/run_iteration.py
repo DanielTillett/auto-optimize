@@ -353,7 +353,7 @@ def remove_created(checkout, before):
 
 
 def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
-	full=False, pending=None):
+	full=False, pending=None, lease=check_lease):
 	"""The package's own test suite, once per iteration, as a gate.
 
 	Once and not per run: the suite checks the code, which is the same for
@@ -365,7 +365,7 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 	With `{selected}` in the command, only the test files for the changed
 	modules run (`select_tests`); `full=True` runs the whole suite, which an
 	iteration whose median passes the keep rule gets before it can be
-	promoted.
+	promoted. `lease` takes the GPU lease before they run.
 	"""
 
 	tests = config['tests']
@@ -400,6 +400,9 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 				record.get('scope', 'full')))
 			return record
 
+	# With every run saved, this can be the first code to run. Everything
+	# before it was read from disk, so starting again under the lease is safe.
+	lease(config)
 	selected, reason = ((None, 'the full suite was asked for') if full
 		else select_tests(config, checkout, parent_commit, commit))
 	scope = 'full' if selected is None else 'subset'
@@ -1282,10 +1285,19 @@ def _run_main_body(argv, stack):
 	meta['commit'] = commit_worktree(checkout, meta)
 	autoopt.write_meta(root, meta['id'], meta)
 
+	def lease(config):
+		"""check_lease, for a runner that holds the locks above. Without a
+		lease it runs this script again under gpu_command and exits with its
+		code: release the locks for that child."""
+
+		if config.get('gpu', True) and not os.environ.get('CUDA_VISIBLE_DEVICES'):
+			stack.pop_all().close()
+		check_lease(config)
+
 	# A compare reads A0's cached outputs: cache them before any run is
 	# spent, when they are missing or stale (autoopt.checks_fingerprint).
 	if (config.get('checks') or {}).get('compare'):
-		autoopt.ensure_reference(root, config)
+		autoopt.ensure_reference(root, config, lease)
 
 	everything = autoopt.all_results(root)
 	results = [r for r in everything if r.get('id') != meta['id']]
@@ -1348,11 +1360,7 @@ def _run_main_body(argv, stack):
 		and not meta.get('after_end')
 	)
 	if to_run or cold_to_run or needs_paired_confirm:
-		# Without a lease, check_lease runs this script again under gpu_command
-		# and exits with its code: release the locks for that child.
-		if config.get('gpu', True) and not os.environ.get('CUDA_VISIBLE_DEVICES'):
-			stack.pop_all().close()
-		check_lease(config)
+		lease(config)
 
 	# The baseline sets the frontier and the noise band: measured beside
 	# another job, it makes every later iteration look like a win once that
@@ -1605,12 +1613,14 @@ def _run_main_body(argv, stack):
 	# once, after the first run, and the compare only once the tests pass.
 	if config.get('tests') and passing():
 		tests = run_tests(config, iteration, checkout, meta['commit'],
-			args.rerun or linked, parent_commit, full=args.full_tests, pending=pending)
+			args.rerun or linked, parent_commit, full=args.full_tests, pending=pending,
+			lease=lease)
 
 	if ((config.get('checks') or {}).get('compare') and passing()
 		and (tests is None or tests['pass'])):
 		checked = autoopt.check_compare(root, config, meta['id'],
-			meta['commit'], fresh=args.rerun or linked, pending=pending)
+			meta['commit'], fresh=args.rerun or linked, pending=pending,
+			lease=lease)
 		print('  ' + autoopt.check_line(checked), flush=True)
 
 	compared = checked is None or checked['compare']['verdict'] == 'pass'
@@ -1643,7 +1653,8 @@ def _run_main_body(argv, stack):
 		and stage == 'confirmed' and compared and passing()
 		and (args.full_tests or keep_candidate())):
 		tests = run_tests(config, iteration, checkout, meta['commit'],
-			args.rerun or linked, parent_commit, full=True, pending=pending)
+			args.rerun or linked, parent_commit, full=True, pending=pending,
+			lease=lease)
 
 	if autoopt.harness_fingerprint(autoopt.harness_files(root)) != config['_harness']:
 		fail('benchmark harness changed during measurement. Rerun this iteration.')

@@ -74,12 +74,16 @@ runs again (`check --id`) against newly cached A0 outputs.
   check added since. `--runs` below 1 is refused.
 - `check --id` takes the GPU lease: it runs the iteration's code, and ran it
   without one.
+- Caching A0's compare outputs takes the GPU lease, in the runner and in
+  `check --reference`, and so do a compare or the unit tests on saved runs.
+  Each ran without one.
 - A paired confirmation that was over its cap, hung or failed is made again on
   the next run, rather than kept as the iteration's verdict.
 - `tradeoffs` and the dashboard ask for a retest of an iteration whose last
   measurement was interrupted, which `promote` already refused.
 - `config --set` and the `keep` block refuse `nan` and `inf`: a
   `keep.min_gain_pct` of `nan` kept a change on a single run.
+- `init` refuses `nan` and `inf` for `--floor` and in `--after`.
 - `status --resume` names the file to delete when a brief was cut off before
   its record was written.
 - A stored run is reused only when it finished successfully. A benchmark that
