@@ -12,7 +12,7 @@ bind you as much as this file does. A term you do not know is in
 `run_iteration.py` bare, since it takes and waits for the lease itself, and put
 the allocator's words before every other command that runs the code
 (`paired.py`, `cold.py`, `validate`, your probes). Never pick a device from
-`nvidia-smi` yourself (`references/step2-baseline.md`, *GPU leases*).
+`nvidia-smi` yourself (`references/machine.md`, *GPU leases*).
 
 ## The sequence
 
@@ -302,29 +302,29 @@ instruction set.
 `notes.md`, ask whether the gain exists because of how one compiler, version,
 flag or optimization level treats the code: an attribute, pragma, inline hint,
 build flag or source order that steers it, or a cause that names a compiler or
-pass. Pragmas and attributes on a new function you add are allowed. Start a
-`## Toolchain` section with `Relies on a compiler decision: no` or `yes`, then
-the mechanism that makes the change faster. `yes` rejects the idea: `finish`
-records it, `promote` refuses it, and the ledger closes it (`[closed]`, the
-compiler named). `finish` also scans the diff against the parent and refuses
-without the section when an existing function's hint or pragma changed (or a
-lone one was added) or a build flag changed; `promote` refuses until the
-answer is `no`. With `promote: auto` the runner then prints `keep: passes (…);
-not promoted: <reason>`: fix what the reason names, run `finish`, and put that
-line first in item 2 of your report; the orchestrator promotes it (`promote
---id`). The scan also flags every build
-file (Makefile and `*.inc`, `CMakePresets.json`, `build.sh`, `config.toml`, an
-`include` of a new file), a compiler or flag variable set in one, an optimize
-or target pragma or attribute wherever it sits, a new assembly file, a binary
-or library, and a file under `vendor/` or `third_party/`. The runner scrubs
-`CC`, `CFLAGS` and the other build variables from every run and test and sets
-those in `config.json` `build_env`, so exporting one changes nothing. The
-harness is hashed when step 2 closes; a run refuses once it differs
-(`autoopt.py harness`). A new binary is flagged by content, not suffix, so a
-build's output committed by accident is refused too: ignore build outputs in
-the repository's `.gitignore`. A changed build file, a binary or library, a
-vendored tree and an assembly file are refused whatever the answer is, unless
-`config --set allow_build_changes=yes` (tuning the build is the task).
+pass. Pragmas and attributes on a new function you add are allowed.
+
+- **Say so in `notes.md`** when the answer could be yes: a `## Toolchain`
+  section starting `Relies on a compiler decision: no` or `yes`, then the
+  mechanism that makes the change faster. `yes` rejects the idea: `finish`
+  records it, `promote` refuses it, and the ledger closes it (`[closed]`, the
+  compiler named).
+- **`finish` requires the section** when the diff changes an existing
+  function's hint or pragma, adds a lone one, or changes a build flag, and
+  `promote` refuses until the answer is `no`. With `promote: auto` the runner
+  then prints `keep: passes (…); not promoted: <reason>`: fix what the reason
+  names, run `finish`, and put that line first in item 2 of your report; the
+  orchestrator promotes it (`promote --id`).
+- **Refused whatever the answer**: a changed build file (a Makefile or
+  `*.inc`, `CMakePresets.json`, `build.sh`, `config.toml`), a binary or
+  library, an assembly file, and a file under `vendor/` or `third_party/`,
+  unless `config --set allow_build_changes=yes` (tuning the build is the task).
+  A binary is recognized by content, so ignore build outputs in the
+  repository's `.gitignore`.
+- **The build and the harness are fixed.** The runner sets `CC`, `CFLAGS` and
+  the other build variables from `config.json` `build_env` for every run and
+  test, so exporting one changes nothing. A run refuses once the harness
+  differs from the one step 2 closed with (`autoopt.py harness`).
 
 **Constants fit to this machine.** A number you chose by timing here (a block
 or tile size, a thread count, a buffer length, a prefetch distance, the cutoff

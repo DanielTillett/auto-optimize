@@ -28,6 +28,14 @@ runs again (`check --id`) against newly cached A0 outputs.
 
 ### Changed
 
+- The interview asks only what has no safe default (the objective, the run it
+  is measured on, the gates, the thread count, the GPU command, new unit tests
+  and the budget) and shows every other setting as one list to accept or edit.
+- More refusals name the section to read or the fix, and
+  `references/symptoms.md` no longer lists those.
+- `references/step2-baseline.md` is split: the task's checks are in
+  `references/step2-checks.md`, and concurrency, busy machines and GPU leases in
+  `references/machine.md`.
 - Briefs and the miner's prompt leave out changes to `checks.*`, `after.*` and
   `loop_handback`, which only the scripts read. They filled the rules section
   of every brief.

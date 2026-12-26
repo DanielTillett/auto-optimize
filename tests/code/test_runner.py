@@ -976,6 +976,9 @@ def setup_step(suite, base):
 	out = strict([AUTOOPT, 'setup', search], expect=(1,))
 	suite.check('setup refuses before the interview is written down',
 		'interview is not written down' in out, out[-300:])
+	out = strict([AUTOOPT, 'promote', search, '--id', '9'], expect=(1,))
+	suite.check('a refusal ends with the section to read', out.rstrip()
+		.endswith('read references/subagent.md, *When a run fails*'), out)
 
 	with open(spec) as handle:
 		text = handle.read()

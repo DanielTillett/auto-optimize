@@ -7,6 +7,9 @@ import re
 import ast
 import json
 import glob
+import subprocess
+import sys
+import concurrent.futures
 
 import pytest
 
@@ -175,6 +178,29 @@ def test_every_cited_section_is_a_heading_of_that_file(folder):
 					name, name_md, heading))
 
 	assert missing == []
+
+
+@pytest.mark.parametrize('folder', FOLDERS, ids=IDS)
+def test_cli_md_and_the_autoopt_parser_name_the_same_flags(folder):
+	script = os.path.join(folder, 'scripts', 'autoopt.py')
+
+	def usage(*words):
+		return subprocess.run([sys.executable, script, *words, '--help'],
+			capture_output=True, text=True, check=True).stdout
+
+	commands = set(re.search(r'\{([\w,-]+)\}', usage()).group(1).split(','))
+	# One entry per command, its indented continuation lines included.
+	entries = re.findall(r'^python3 \$AO/autoopt\.py ([\w-]+)(.*(?:\n +.*)*)',
+		read(os.path.join(folder, 'references', 'cli.md')), re.M)
+
+	assert {command for command, _ in entries} == commands
+
+	with concurrent.futures.ThreadPoolExecutor(4) as pool:
+		helps = dict(zip(sorted(commands), pool.map(usage, sorted(commands))))
+
+	assert [(command, flag) for command, text in entries for flag in
+		re.findall(r'(?<![\w-])--[a-z][\w-]*', re.sub(r' # .*', '', text))
+		if not re.search(re.escape(flag) + r'(?![\w-])', helps[command])] == []
 
 
 @pytest.mark.parametrize('folder', FOLDERS, ids=IDS)

@@ -460,14 +460,20 @@ def check_placeholders(name, template, kind):
 			'shell variable is written $VAR, not ${{VAR}}, and a literal '
 			'brace is doubled: {{{{ }}}}. Got {!r}'.format(name,
 				error.args[0], ', '.join('{' + key + '}'
-					for key in PLACEHOLDERS[kind]), template))
+					for key in PLACEHOLDERS[kind]), template),
+			see='references/layout.md, *config.json*')
 	except (IndexError, ValueError) as error:
 		fail('{} has a brace that is not a placeholder ({}); a literal brace '
 			'is doubled: {{{{ }}}}. Got {!r}'.format(name, error, template))
 
 
-def fail(message):
+def fail(message, see=None):
+	"""Stop with `message`, and `see`, the reference section that says what
+	to do about it."""
+
 	sys.stderr.write('error: {}\n'.format(message))
+	if see:
+		sys.stderr.write('read {}\n'.format(see))
 	sys.exit(1)
 
 
@@ -709,7 +715,8 @@ def hold_lease(config, argv=None):
 			'with CUDA_VISIBLE_DEVICES=<the indices you hold>. If the '
 			'benchmark needs no GPU, set "gpu": false.'.format(
 				script=os.path.join(SCRIPTS, 'autoopt.py'),
-				count=config.get('gpus_per_agent', 1) or 1))
+				count=config.get('gpus_per_agent', 1) or 1),
+			see='references/machine.md, *GPU leases*')
 
 	if mark:
 		fail('`gpu_command` ({}) ran this without setting '
@@ -779,7 +786,8 @@ def check_config(config):
 
 	if '{seed}' not in config['command'] or '{out}' not in config['command']:
 		fail('config.json "command" must contain both {seed} and {out}; got '
-			+ repr(config['command']))
+			+ repr(config['command']),
+			see='references/layout.md, *config.json*')
 
 	check_placeholders('config.json "command"', config['command'], 'command')
 
@@ -1317,7 +1325,7 @@ def check_suite_squashed(top, branch):
 			'commit. Squash it, then run init again:\n\n  git -C {} reset '
 			'--soft $(git -C {} merge-base HEAD refs/remotes/origin/HEAD) && '
 			'git -C {} commit -m "<message>"'.format(branch, ahead, top, top,
-				top))
+				top), see='references/step1-unit-tests.md, *Where it lives*')
 
 
 def copy_repository(source, repo, allow_dirty):
@@ -1353,7 +1361,8 @@ def copy_repository(source, repo, allow_dirty):
 		fail('{} has uncommitted changes to tracked files, and the copy is '
 			'taken from the last commit, so they would not be in it:\n{}\n\n'
 			'Commit them in the original, or pass --allow-dirty to start '
-			'from {} without them.'.format(top, dirty, branch))
+			'from {} without them.'.format(top, dirty, branch),
+			see='references/repo-mode.md, *Setting it up*')
 
 	commit = git('-C', top, 'rev-parse', 'HEAD').strip()
 
@@ -1613,7 +1622,8 @@ def init(args):
 			'them and no iteration would have them:\n  {}\n\nPut inputs '
 			'the benchmark reads in {} and point the command at them there; '
 			'nothing was created.'.format(len(hidden), '\n  '.join(
-				hidden[:20]), os.path.join(root, 'reference') + os.sep))
+				hidden[:20]), os.path.join(root, 'reference') + os.sep),
+			see='references/layout.md, *The git model*')
 
 	# The bare repo has no working tree of its own, so every iteration --
 	# including the baseline -- is a worktree, and they are all the same shape.
@@ -2378,6 +2388,10 @@ def new(args):
 # brief: the prompt that starts a subagent
 ###
 
+# Where a refusal sends its reader (`fail(see=)`).
+CHECKS_SECTION = 'references/step2-checks.md, *Write the checks*'
+PROMOTION_SECTION = 'references/promotion.md, *Promotion follows the keep rule*'
+
 SPEC_ADDED = '## Rules added during the search'
 SPEC_ADDED_PREAMBLE = ("Each with the date and the user's words, written "
 	'before it is used.')
@@ -2791,7 +2805,7 @@ def setup_missing(root, config):
 	if config.get('gpu', True) and not config.get('gpu_command'):
 		missing.append('no gpu_command: `end` takes its GPU lease through '
 			'it, and so does anything run on this search afterwards (`config --set '
-			'gpu_command="<the allocator> --"`; references/step2-baseline.md, '
+			'gpu_command="<the allocator> --"`; references/machine.md, '
 			'*GPU leases*)')
 
 	if algorithm_search(root):
@@ -3239,7 +3253,8 @@ def setup(args):
 				missing.insert(0, 'a question waits for the user: {}'.format(
 					record.get('question')))
 			if missing:
-				fail('step 2 is not finished:\n  ' + '\n  '.join(missing))
+				fail('step 2 is not finished:\n  ' + '\n  '.join(missing),
+					see='references/step2-baseline.md, *Closing step 2*')
 			record.update(status='done', finished=now())
 			save_state(root, state)
 			record_harness(root)
@@ -3903,12 +3918,12 @@ def ensure_reference(root, config):
 		if wrote['verdict'] != 'pass':
 			fail('compare could not cache A0\'s outputs with {}=1 (exit {}): '
 				'{}; see {}'.format(REFERENCE_ENV, wrote['exit'],
-					wrote['summary'], wrote['log']))
+					wrote['summary'], wrote['log']), see=CHECKS_SECTION)
 
 		if not os.listdir(fresh):
 			fail('compare exited 0 with {}=1 but wrote nothing into {}: it '
 				'caches the outputs of {{src}} there'.format(REFERENCE_ENV,
-					fresh))
+					fresh), see=CHECKS_SECTION)
 
 		again = run_compare(config, tree, fresh, os.path.join(folder,
 			'verify-{}.log'.format(stamp)), folder)
@@ -3917,10 +3932,10 @@ def ensure_reference(root, config):
 			fail('compare does not pass A0 against its own cached outputs '
 				'({}: {}): they vary between processes, or the script ignores '
 				'{}; see {}'.format(again['verdict'], again['summary'],
-					REFERENCE_ENV, again['log']))
+					REFERENCE_ENV, again['log']), see=CHECKS_SECTION)
 
 		if checks_fingerprint(root, config) != fingerprint:
-			fail(CHECKS_CHANGED)
+			fail(CHECKS_CHANGED, see=CHECKS_SECTION)
 
 		if os.path.isdir(outputs):
 			os.rename(outputs, os.path.join(folder, 'outputs.old-' + stamp))
@@ -4138,7 +4153,7 @@ def check(args):
 	if not (config.get('checks') or {}).get('compare'):
 		fail('this search has no checks: write them at step 2 and register '
 			'them with `autoopt.py config --set checks.compare=…` '
-			'(references/step2-baseline.md, *Write the checks*)')
+			'(references/step2-checks.md, *Write the checks*)')
 
 	if args.reference:
 		manifest = ensure_reference(root, config)
@@ -5677,7 +5692,7 @@ def brief(args):
 			.strip():
 		fail('this search uses GPUs and records no `gpu_command`: record the '
 			'words that lease one with `config --set gpu_command="..."` '
-			'(references/step2-baseline.md, *GPU leases*)')
+			'(references/machine.md, *GPU leases*)')
 
 	with open(spec_path(root)) as infile:
 		spec = infile.read()
@@ -6312,8 +6327,9 @@ def preflight_problem(root, identifier):
 	if not found:
 		return None
 
-	return ('iteration {} fails the preflight (scripts/preflight.py): fix each '
-		'in a new commit of its branch, then run_iteration.py again\n  {}'
+	return ('iteration {} fails the preflight (scripts/preflight.py; '
+		'references/promotion.md, *The preflight*): fix each in a new commit '
+		'of its branch, then run_iteration.py again\n  {}'
 		.format(label(root, identifier), '\n  '.join('{}: {}'.format(*item)
 		for item in found)))
 
@@ -6351,11 +6367,13 @@ def promote(args):
 	result = load_result(root, args.id)
 
 	if result is None:
-		fail('iteration {} has no result.json'.format(args.id))
+		fail('iteration {} has no result.json'.format(args.id),
+			see='references/subagent.md, *When a run fails*')
 
 	if result.get('status') != 'ok':
 		fail('iteration {} is {}; only a passing iteration can become the '
-			'root'.format(label(root, args.id), result.get('status')))
+			'root'.format(label(root, args.id), result.get('status')),
+			see=PROMOTION_SECTION)
 
 	if result.get('control') or (load_meta(root, args.id) or {}).get(
 			'control'):
@@ -6383,7 +6401,7 @@ def promote(args):
 		problem = (measured_commit_problem(root, args.id, result)
 			or numeric_gate_problem(root, config, result))
 		if problem:
-			fail(problem)
+			fail(problem, see=PROMOTION_SECTION)
 
 		# The root has to have passed the whole suite, as it is configured now.
 		settings, tested = config.get('tests'), result.get('tests') or {}
@@ -6407,7 +6425,7 @@ def promote(args):
 				'it would drop {}\'s change. Fork from the current root and '
 				're-implement the change there if it is still wanted'.format(
 					label(root, args.id), label(root, state['root']),
-					label(root, state['root'])))
+					label(root, state['root'])), see=PROMOTION_SECTION)
 
 		state['root'] = args.id
 		state['round'] = state.get('round', 1) + 1
@@ -6987,7 +7005,7 @@ def validate(args):
 		fail("the external validation has not been approved. It can be slow "
 			"and it is the user's compute: show them the command and what it "
 			"measures, and run `validate --approve` only once they have said "
-			"yes.")
+			"yes.", see='references/external-validation.md')
 
 	state = load_state(root)
 	round_number = args.round if args.round is not None else state['round']
@@ -8033,12 +8051,14 @@ def finish(args):
 	sections, problem = notes_problem(root, identifier)
 
 	if problem:
-		fail(problem + '. Nothing was written')
+		fail(problem + '. Nothing was written',
+			see='references/subagent.md, *Before you stop*')
 
 	answer, problem = toolchain_problem(root, identifier, sections)
 
 	if problem:
-		fail(problem + '. Nothing was written')
+		fail(problem + '. Nothing was written',
+			see='references/subagent.md, *Before you stop*')
 
 	if args.ledger:
 		ledger_plan(root, args.ledger)
@@ -11518,7 +11538,7 @@ def busy(args):
 				machine['free'], needed))
 		return 0
 	print('A busy machine before the baseline is the user\'s decision '
-		'(references/step2-baseline.md, *Check the machine is quiet*): {}'
+		'(references/machine.md, *Check the machine is quiet*): {}'
 		.format('about {} idle cores against the {} this search\'s runs use '
 			'at once'.format(machine['free'], needed) if machine and needed
 			else 'how many cores a run uses is not recorded (`workers`, '

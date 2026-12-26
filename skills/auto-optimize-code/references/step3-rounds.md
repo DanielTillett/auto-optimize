@@ -165,7 +165,7 @@ the measurement the frontier rests on. The control stays in the table, never
 holds the frontier however it reads, and cannot be promoted.
 
 **The machine is busy** when, on a CPU benchmark, `autoopt.py busy $WORK` exits 1
-(`references/step2-baseline.md`, *Check the machine is quiet*), or the
+(`references/machine.md`, *Check the machine is quiet*), or the
 control's median falls outside the noise band. **When it is busy before the first iteration**, put the choice to the
 user with `AskUserQuestion`, giving the idle share, what is running and, once there
 is one, the control's median against the band. Do not narrow the runs
