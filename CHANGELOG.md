@@ -140,6 +140,9 @@ runs again (`check --id`) against newly cached A0 outputs.
 - A setting changed with `config --set` is recorded in `spec.md` without naming
   who changed it. Every change was put down to the orchestrator, including the
   setup subagent's and the main session's.
+- `config --set` and the `keep` block refuse `nan` and `inf`. A
+  `keep.min_gain_pct` of `nan` was taken and set no minimum, and a
+  `keep.band_k` of `nan` kept nothing.
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!

@@ -4646,13 +4646,24 @@ def perf_hooks(suite, base):
 
 	for setting, ok in (('keep.band_k=2.5', True), ('keep.min_gain_pct=1',
 			True), ('keep.band_k=0', False), ('keep.min_gain_pct=-1', False),
-			('keep.margin=2', False)):
+			('keep.margin=2', False), ('keep.min_gain_pct=nan', False),
+			('keep.min_gain_pct=inf', False), ('keep.band_k=nan', False),
+			('after.pair_cap_hours=nan', False)):
 		out = call([AUTOOPT, 'config', search, '--set', setting, '--reason',
 			'test'], expect=(0,) if ok else (1,))
 		suite.check('config --set {} is {}'.format(setting, 'taken' if ok
 			else 'refused'), ok == ('->' in out), out[-300:])
 	suite.equal('the keep block holds what was set', autoopt.load_config(
 		search)['keep'], {'band_k': 2.5, 'min_gain_pct': 1.0})
+
+	for value in (float('nan'), float('inf'), 10 ** 400):
+		try:
+			autoopt.check_keep({'min_gain_pct': value})
+			refused = False
+		except SystemExit:
+			refused = True
+		suite.check('a keep.min_gain_pct of {:.8} in config.json is refused'
+			.format(str(value)), refused)
 
 	# The runner applies the same rule, so promote: auto follows it.
 	values = autoopt.load_result(search, 0)['objective']['values']

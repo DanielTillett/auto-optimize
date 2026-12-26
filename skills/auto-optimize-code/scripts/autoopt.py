@@ -94,8 +94,11 @@ OPS = {
 def finite_number(value):
 	"""An int or float that is neither a bool nor NaN/Infinity."""
 
-	return (not isinstance(value, bool) and isinstance(value, (int, float))
-		and math.isfinite(value))
+	try:
+		return (not isinstance(value, bool) and isinstance(value, (int, float))
+			and math.isfinite(value))
+	except OverflowError:       # an int past what a float holds
+		return False
 
 
 def cache_dir(iteration, commit):
@@ -891,8 +894,8 @@ def check_keep(block):
 				' and '.join(sorted(KEEP_DEFAULTS))))
 		if value is None:
 			continue
-		if isinstance(value, bool) or not isinstance(value, (int, float)) \
-				or value < 0 or (key == 'band_k' and value == 0):
+		if not finite_number(value) or value < 0 or (key == 'band_k'
+				and value == 0):
 			fail('config.json "keep.{}" is {!r}; {}'.format(key, value,
 				'a number above 0' if key == 'band_k' else 'a number, 0 or '
 				'more'))
@@ -6599,6 +6602,8 @@ def parse_value(kind, text):
 		return None
 	if kind is float:
 		value = float(text)
+		if not math.isfinite(value):
+			raise ValueError(text)
 		return int(value) if value.is_integer() and 'e' not in text.lower() \
 			and '.' not in text else value
 	return kind(text)
