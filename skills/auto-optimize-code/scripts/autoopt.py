@@ -7980,6 +7980,13 @@ def resume_lines(root, config, state):
 			verdict))
 
 	for identifier in sorted(pending_briefs(root)):
+		brief = os.path.join(root, 'briefs', str(identifier))
+		if not os.path.exists(brief + '.json'):
+			# `brief` writes the .json last, and `new --brief` needs it.
+			verdicts.append('  {}: its brief was cut off before {}.json was '
+				'written: withdraw it by deleting {}.md'.format(label(root,
+					identifier), identifier, brief))
+			continue
 		verdicts.append('  {}: brief written, worktree absent. If no worker '
 			'owns it, continue with `autoopt.py brief <work> --prompt {}`'
 			.format(label(root, identifier), identifier))

@@ -61,6 +61,8 @@ runs again (`check --id`) against newly cached A0 outputs.
 
 ### Running iterations
 
+- `status --resume` names the file to delete when a brief was cut off before
+  its record was written.
 - A stored run is reused only when it finished successfully. A benchmark that
   wrote `metrics.json` and then failed was counted as a good run on the next
   attempt, and could set a false frontier (#19). Thanks @rpinho!

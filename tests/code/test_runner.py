@@ -4081,6 +4081,14 @@ def orchestrator_phases(suite, base):
 		'A4: brief written, worktree absent' in resume
 		and '--prompt 4' in resume, resume[-800:])
 
+	record = os.path.join(search, 'briefs', '4.json')
+	os.replace(record, record + '.aside')
+	resume = call([AUTOOPT, 'status', search, '--resume'])
+	suite.check('a brief whose record was never written is to be withdrawn',
+		'withdraw it by deleting' in resume and '--prompt 4`' not in resume,
+		resume[-800:])
+	os.replace(record + '.aside', record)
+
 
 
 def tree_reference(suite, base):
