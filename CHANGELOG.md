@@ -74,6 +74,8 @@ runs again (`check --id`) against newly cached A0 outputs.
   check added since. `--runs` below 1 is refused.
 - A paired confirmation that was over its cap, hung or failed is made again on
   the next run, rather than kept as the iteration's verdict.
+- `tradeoffs` and the dashboard ask for a retest of an iteration whose last
+  measurement was interrupted, which `promote` already refused.
 - `status --resume` names the file to delete when a brief was cut off before
   its record was written.
 - A stored run is reused only when it finished successfully. A benchmark that

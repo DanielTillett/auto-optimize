@@ -51,7 +51,8 @@ excludes the version even if other measurements are missing.
 
 The report skips failed iterations, controls and check-only splits. It flags
 incomplete seeds, subset tests and failed or pending paired confirmations
-for retesting. It also checks the measured branch, benchmark harness and
+for retesting, and a measurement that was started again and not finished.
+It also checks the measured branch, benchmark harness and
 comparison inputs. Each measurement records which benchmark files it used.
 After changing and accepting a harness, rerun the parent and candidates.
 Older measurements without this record also need a fresh run when a harness

@@ -442,6 +442,11 @@ sys.exit(0 if answer == (ref / 'original').read_text() else 1)
 			for command in ['recalibrate', 'ablate']:
 				self.assertIn(reason, call(command, self.work, '--id', 'A2', ok=False))
 		path.write_text(before)
+		marker = self.root / 'iterations/2/runs/.measurement_id'
+		started = marker.read_text()
+		marker.write_text('interrupted')
+		check('measurement not finished')
+		marker.write_text(started)
 		one = self.root / 'iterations/1'
 		(one / 'src/speed').write_text('3')
 		call(one, runner=True)

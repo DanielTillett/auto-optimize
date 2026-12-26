@@ -99,6 +99,8 @@ class CurrentEvidence:
 		if (self.fingerprint and 'fresh compare required' not in reasons
 				and autoopt.compare_problem(self.root, self.config, result, self.fingerprint)):
 			reasons.append('fresh compare required')
+		if autoopt.unfinished_measurement(self.root, result['id'], result):
+			reasons.append('measurement not finished')
 		return entry
 
 
