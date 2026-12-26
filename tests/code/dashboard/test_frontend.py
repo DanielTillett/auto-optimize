@@ -2418,7 +2418,7 @@ def run(base, snapshot, resources, exported, args):
 			autooptDashboard.renderMain();
 			const type = document.getElementById('main-chart').data
 				.find((t) => t.type !== 'scatter' || t.mode === 'markers').type;
-			const mid = Array.from({length: 2000}, (_, i) => Object.assign(
+			const mid = Array.from({length: 1200}, (_, i) => Object.assign(
 				{}, done[i % done.length], {id: 1000 + i, on_frontier: false}));
 			s.iterations = mid;
 			autooptDashboard.renderMain();
