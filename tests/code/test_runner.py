@@ -22,6 +22,7 @@ import time
 import shlex
 import shutil
 import argparse
+import contextlib
 import statistics
 import tempfile
 import subprocess
@@ -33,6 +34,7 @@ SCRIPTS = os.path.normpath(os.path.join(HERE, os.pardir, os.pardir, 'skills',
 sys.path.insert(0, SCRIPTS)
 
 import autoopt
+import run_iteration
 
 # Every search below is built without an interview; the spec check has its
 # own case, which clears this.
@@ -4346,6 +4348,62 @@ def waiting(suite, base):
 		'watch `probe/runner.log` with `autoopt.py wait`' in out, out[-1500:])
 
 
+def spread_load(suite, search):
+	"""Load spread over many small processes: `busy` reads the idle share, and
+	a report says when its runs and its parent's saw different load."""
+
+	class Sampler:
+		idle = 19.0
+
+		def sample(self, least=0.2):
+			return {'cores': 18, 'idle_pct': self.idle, 'free': 3}
+
+	saved = autoopt.CpuSampler, autoopt.busy_processes
+	skip = os.environ.pop('AUTOOPT_SKIP_QUIET_CHECK', None)
+	autoopt.CpuSampler = Sampler
+	autoopt.busy_processes = lambda *args, **kwargs: []
+	seen = {}
+	try:
+		for idle in (19.0, 90.0):
+			Sampler.idle = idle
+			out = io.StringIO()
+			with contextlib.redirect_stdout(out):
+				code = autoopt.busy(argparse.Namespace(root=search, seconds=0))
+			seen[idle] = code, out.getvalue()
+	finally:
+		autoopt.CpuSampler, autoopt.busy_processes = saved
+		if skip is not None:
+			os.environ['AUTOOPT_SKIP_QUIET_CHECK'] = skip
+	suite.check('busy exits 1 on a machine with few CPUs idle and no one busy '
+		'process', seen[19.0][0] == 1 and 'only 19% of the CPUs were idle' in
+		seen[19.0][1] and 'CPU: the machine is quiet' not in seen[19.0][1], seen)
+	suite.check('and 0 on an idle one', seen[90.0][0] == 0 and 'the machine is '
+		'quiet' in seen[90.0][1], seen)
+
+	def runs(median, *idle):
+		return {'objective': {'median': median}, 'runs': [{'seed': i,
+			'idle': value} for i, value in enumerate(idle)]}
+
+	quiet, loaded = runs(1.0, 94.0, 90.0, 88.0), runs(1.4, 18.0, 14.0, 20.0)
+	cpu = {'gpu': False, 'objective': {'direction': 'min'}}
+	note = run_iteration.load_note(loaded, quiet, 'A0', cpu)
+	suite.check('a report says when its runs saw more load than the parent\'s',
+		'18% idle' in note and '90% before A0\'s' in note and '--rerun' in note,
+		note)
+	note = run_iteration.load_note(quiet, loaded, 'A0', cpu)
+	suite.check('and when they saw less, asks for a control', '--control' in note
+		and '--rerun' not in note, note)
+	suite.equal('and nothing for like load, a GPU search, no parent or no idle '
+		'share', [run_iteration.load_note(quiet, runs(1.4, 80.0), 'A0', cpu),
+			run_iteration.load_note(loaded, quiet, 'A0', {}),
+			run_iteration.load_note(loaded, None, None, cpu),
+			run_iteration.load_note(runs(1.4, None), quiet, 'A0', cpu)], [''] * 4)
+	suite.equal('nor for a gain made under more load, whichever way the '
+		'objective runs', [run_iteration.load_note(runs(0.6, 18.0), quiet, 'A0',
+			cpu), run_iteration.load_note(loaded, quiet, 'A0', {'gpu': False,
+				'objective': {'direction': 'max'}})], ['', ''])
+
+
 def perf_hooks(suite, base):
 	"""The CPU idle sample, /proc as a requirement, `busy_percent`, the keep
 	rule's settings and the dashboard's state.json writer."""
@@ -4412,6 +4470,8 @@ def perf_hooks(suite, base):
 		and 'AUTOOPT_SKIP_QUIET_CHECK' in refusals[0][1], refusals)
 	suite.check('and the idle sample is None', missing is None, missing)
 
+	spread_load(suite, search)
+
 	out = call([AUTOOPT, 'config', search, '--set', 'busy_percent=100000',
 		'--reason', 'test'], expect=(0,))
 	suite.check('busy_percent is set with config --set', autoopt.load_config(
@@ -4434,8 +4494,8 @@ def perf_hooks(suite, base):
 	done = subprocess.run([sys.executable, AUTOOPT, 'busy', search,
 		'--seconds', '0.2'], capture_output=True, text=True, env=env)
 	suite.check('busy names the threshold that is not the default, and how '
-		'idle the machine is', done.returncode == 0 and 'no process outside '
-		'this search is above 100000% CPU' in done.stdout and re.search(
+		'idle the machine is', done.returncode in (0, 1)
+		and 'above 100000% CPU' in done.stdout and re.search(
 			r'machine: \d+ cores, \d+% idle, ~\d+ free over 0.2 s',
 			done.stdout), done.stdout + done.stderr)
 	for value in ('0', '-5', 'many'):

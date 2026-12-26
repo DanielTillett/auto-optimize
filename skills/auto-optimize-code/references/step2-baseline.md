@@ -537,7 +537,8 @@ environment* line allows. On a CPU benchmark, before A0 runs: `python3 $AO/autoo
 samples every process for two seconds and names each one outside this search
 above about 110% of one core (`busy_percent` in `config.json`, or
 `AUTOOPT_BUSY_PERCENT`), with its user, its share and its command (exit 1
-when there is one). It reads native CPU counters through `/proc` on Linux and `psutil` on
+when there is one). It also exits 1 when under 50% of the CPUs were idle, which
+catches a load spread over many processes that are each below that limit. It reads native CPU counters through `/proc` on Linux and `psutil` on
 macOS. `AUTOOPT_SKIP_QUIET_CHECK=1` explicitly skips contention checking.
 The runner reports each run's CPU idle share (`idle 82%` in its report,
 `runs[].idle` in `result.json`), and `width` prints it per concurrency. When
@@ -546,6 +547,10 @@ the plan, it is the user's decision (*Decisions that are the user's*): ask with 
 and on their answer run A0 as usual. The runner names what was busy at A0's
 start in its report (`busy at start:`) and `result.json`, and never
 refuses: when A0 ran under load, say so in its README and the ledger.
+Later iterations' reports carry a `load:` line when the CPUs' idle share before
+their runs was 25 points or more from the parent's and the busier of the two
+measured worse; the keep rule does not
+read it.
 
 | Option | What it means |
 |---|---|

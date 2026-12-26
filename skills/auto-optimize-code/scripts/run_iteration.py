@@ -67,6 +67,10 @@ from autoopt import OPS, fail, git, fmt, cache_dir
 # run before.
 RUN_IDLE_SAMPLE = 0.2
 
+# Percentage points between an iteration's median idle share and its parent's
+# from which the report says the two were measured under different load.
+LOAD_GAP = 25
+
 
 def _on_sigterm(signum, frame):
 	raise KeyboardInterrupt('terminated by signal {}'.format(signum))
@@ -860,6 +864,38 @@ def report(result, config, reason, parent=None, parent_label=None):
 	return '\n'.join(lines)
 
 
+def load_note(result, parent, parent_label, config):
+	"""A line for the report of a CPU benchmark when the median idle share
+	before these runs is LOAD_GAP points or more from the parent's and the
+	busier of the two measured worse, or '': the keep rule compares the two
+	medians as if the load were alike. A gain made under more load stands."""
+
+	def idle(record):
+		shares = [run['idle'] for run in (record or {}).get('runs') or []
+			if run.get('idle') is not None]
+		return statistics.median(shares) if shares else None
+
+	mine, theirs = idle(result), idle(parent)
+
+	if (config.get('gpu', True) or mine is None or theirs is None
+			or abs(mine - theirs) < LOAD_GAP):
+		return ''
+
+	ours, before = (record['objective']['median'] for record in (result, parent))
+	better = (ours < before if config['objective']['direction'] == 'min'
+		else ours > before)
+
+	if better == (mine < theirs):
+		return ''
+
+	return ('load: the CPUs were {:.0f}% idle before these runs and {:.0f}% '
+		'before {}\'s, so the load may explain the difference between the '
+		'medians: {}').format(mine, theirs, parent_label, 'measure this '
+		'iteration again with `--rerun` once the machine is quiet'
+		if mine < theirs else 'measure the parent\'s code again with a '
+		'same-code control (`brief --control`)')
+
+
 def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 	"""With `promote: auto`, promote an iteration that passes
 	the keep rule while its parent is still the root, then run the approved
@@ -1289,17 +1325,19 @@ def _run_main_body(argv, stack):
 	# job ends. This never refuses: whether to measure a CPU benchmark under
 	# load is the user's call, asked before this runs (`autoopt.py busy`);
 	# what was busy is recorded.
-	busy_at_start = []
+	busy_at_start, crowded = [], ''
 	if (meta['id'] == 0 and already < full and not config.get('gpu', True)
 			and not os.environ.get('AUTOOPT_SKIP_QUIET_CHECK')):
 		busy_at_start = [{'pid': pid, 'user': user, 'percent': round(percent),
 			'command': command} for pid, user, percent, command in
 			autoopt.busy_processes(root)]
-		if busy_at_start:
+		crowded = autoopt.crowded_words(autoopt.cpu_idle(1.0))
+		if busy_at_start or crowded:
 			print('  the machine is busy: {}. The baseline is measured under '
 				'this load: say so in A0\'s README and the ledger '
 				'(references/step2-baseline.md, *Check the machine is quiet*)'
-				.format(autoopt.busy_words(busy_at_start[:8])), flush=True)
+				.format('; '.join(filter(None, [crowded, autoopt.busy_words(
+					busy_at_start[:8])]))), flush=True)
 
 	records, failures = [], []
 
@@ -1668,13 +1706,17 @@ def _run_main_body(argv, stack):
 	keep_lines = promote_on_keep(root, config, meta, result,
 		args.no_promote, rerun=args.rerun)
 
-	text = report(result, config, 'noise band ' + fmt(band), autoopt.load_result(root,
-		meta['parent']) if meta.get('parent') is not None else None,
-		autoopt.label(root, meta['parent'])
+	parent = (autoopt.load_result(root, meta['parent'])
 		if meta.get('parent') is not None else None)
+	parent_label = (autoopt.label(root, meta['parent'])
+		if meta.get('parent') is not None else None)
+	text = report(result, config, 'noise band ' + fmt(band), parent, parent_label)
 	if result.get('busy_at_start'):
 		text += '\nbusy at start: ' + autoopt.busy_words(
 			result['busy_at_start'][:8])
+	load = load_note(result, parent, parent_label, config)
+	if load:
+		text += '\n' + load
 	if result.get('check'):
 		text += '\n' + autoopt.check_line(result['check'])
 	if keep_lines:

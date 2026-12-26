@@ -3904,6 +3904,8 @@ def width_measure(root, args):
 	table = {}
 	busy_at_start = ([] if os.environ.get('AUTOOPT_SKIP_QUIET_CHECK')
 		else busy_processes(root, seconds=1.0))
+	crowded = ('' if os.environ.get('AUTOOPT_SKIP_QUIET_CHECK')
+		else crowded_words(cpu_idle(1.0)))
 
 	for rep in range(args.reps):
 		for n in counts:
@@ -3966,6 +3968,9 @@ def width_measure(root, args):
 		line += ('; measured under load from {} process(es) outside the '
 			'search, so measure it again once the machine is quiet'.format(
 				len(busy_at_start)))
+	elif crowded:
+		line += ('; measured under load ({}), so measure it again once the '
+			'machine is quiet'.format(crowded))
 	print('\n' + line)
 	print('runs in {}'.format(folder))
 
@@ -12898,6 +12903,10 @@ def machine_words(sample):
 # search: step 2's "above about 100% CPU". `config.json` `busy_percent`
 # changes it for one search, and AUTOOPT_BUSY_PERCENT overrides both.
 BUSY_PERCENT = 110.0
+# Percent of the CPUs idle below which the machine is busy although no process
+# passes BUSY_PERCENT: a job of many processes, each below it, takes the
+# machine too.
+LOW_IDLE = 50.0
 
 
 def busy_threshold(root=None):
@@ -12982,6 +12991,17 @@ def busy_processes(root, seconds=2.0, threshold=None):
 	return sorted(busy, key=lambda item: -item[2])
 
 
+def crowded_words(sample):
+	"""What a CpuSampler sample below LOW_IDLE says, or '' for one above it or
+	for none."""
+
+	if not sample or sample['idle_pct'] >= LOW_IDLE:
+		return ''
+
+	return ('only {:.0f}% of the CPUs were idle, whichever processes use '
+		'them'.format(sample['idle_pct']))
+
+
 def busy_words(busy):
 	"""`pid 12 ana at 300% CPU: modisco …; …` for busy_processes' records
 	(tuples, or the dicts result.json keeps)."""
@@ -12994,7 +13014,9 @@ def busy_words(busy):
 
 def busy(args):
 	"""Step 2's quiet check: the processes outside the search above about
-	100% CPU over two seconds. Exit 1 when there is one."""
+	100% CPU over two seconds, and the CPUs' idle share, which also counts a
+	load spread over many smaller processes. Exit 1 when there is such a
+	process or the share is below LOW_IDLE."""
 
 	root = resolve(args.root)
 
@@ -13013,13 +13035,17 @@ def busy(args):
 		print('machine: {} over {:g} s'.format(machine_words(machine),
 			args.seconds))
 
-	if not found:
+	crowded = crowded_words(machine)
+
+	if not found and not crowded:
 		print('busy: no process outside this search is {}: the machine is '
 			'quiet'.format(above))
 		return 0
 
-	print('busy: {} process(es) outside this search {} over {:g} s:'.format(
-		len(found), above, args.seconds))
+	if crowded:
+		print('busy: {} (this search\'s own runs included)'.format(crowded))
+	print('busy: {} process(es) outside this search {} over {:g} s{}'.format(
+		len(found), above, args.seconds, ':' if found else ''))
 	for pid, user, percent, command in found:
 		print('  pid {:<8} {:<10} {:>5.0f}%  {}'.format(pid, user, percent,
 			command))

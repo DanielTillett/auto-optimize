@@ -116,7 +116,8 @@ iteration from the current root and cherry-pick `<id>`'s commit range onto it
 for fresh re-measurement.
 
 **The machine is busy** when, on a CPU benchmark, any process outside this
-search runs above `busy_percent` (110% of one core by default), or the control's median falls outside the
+search runs above `busy_percent` (110% of one core by default), `busy` finds
+under 50% of the CPUs idle, or the control's median falls outside the
 noise band. **When it is busy before the first iteration**, put the choice to the
 user with the host’s question mechanism, giving the idle share, what is running and, once there
 is one, the control's median against the band. Do not narrow the runs
@@ -132,6 +133,10 @@ quietly.
 run at a time*, record it in `ideas.md` under *Decisions taken while the user was
 away*, and tell the user. Either way, tell the user with the round's summary
 that it was measured under contention.
+
+**A `load:` line in a report** says the iteration and its parent were measured
+under different load, so its `keep:` line may be about the load. Do what the
+line says before striking the idea or building on the gain.
 
 ## Keeping the ideas
 
