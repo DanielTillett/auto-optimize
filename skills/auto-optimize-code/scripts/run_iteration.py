@@ -1202,6 +1202,9 @@ def _run_main_body(argv, stack):
 		fail('{} has no meta.json; make the iteration with `autoopt.py new` '
 			'rather than by hand'.format(iteration))
 
+	if args.runs is not None and args.runs < 1:
+		fail('--runs must be at least 1; got {}'.format(args.runs))
+
 	full = config['runs_per_iteration']
 	runs = args.runs or full
 
@@ -1308,14 +1311,21 @@ def _run_main_body(argv, stack):
 	if os.path.exists(clearing_path):
 		clear_markers()
 
-	# The contiguous prefix of saved runs.
+	# The contiguous prefix of saved runs. `--runs` may ask for more than the
+	# configured count, and a run past it is a run like the others.
 	already = 0
 
 	if not args.rerun:
-		while already < full and reusable(os.path.join(iteration, 'runs',
-				'seed-{}'.format(config['seed_base'] + already)), config,
-				meta['commit']) is not None:
+		while already < max(runs, full) and reusable(os.path.join(iteration,
+				'runs', 'seed-{}'.format(config['seed_base'] + already)),
+				config, meta['commit']) is not None:
 			already += 1
+
+	to_run = already < runs
+	cold_check = bool((config.get('checks') or {}).get('first_call')
+		and not meta.get('control'))
+	cold_to_run = cold_check and (args.rerun or linked
+		or autoopt.stored_cold(root, config, meta['id'], meta['commit']) is None)
 
 	# Only when a run could actually happen. Re-aggregating an iteration
 	# whose seeds are all on disk needs no GPU, and demanding a lease for it
@@ -1324,9 +1334,10 @@ def _run_main_body(argv, stack):
 		autoopt.keep_confirm_mode(config) == 'paired'
 		and config.get('promote', 'orchestrator') == 'auto'
 		and not args.no_promote and meta['id'] != 0
-		and not meta.get('control')
+		and not meta.get('control') and not meta.get('split')
+		and not meta.get('after_end')
 	)
-	if already < full or needs_paired_confirm:
+	if to_run or cold_to_run or needs_paired_confirm:
 		# Without a lease, check_lease runs this script again under gpu_command
 		# and exits with its code: release the locks for that child.
 		if config.get('gpu', True) and not os.environ.get('CUDA_VISIBLE_DEVICES'):
@@ -1339,7 +1350,7 @@ def _run_main_body(argv, stack):
 	# load is the user's call, asked before this runs (`autoopt.py busy`);
 	# what was busy is recorded.
 	busy_at_start, crowded = [], ''
-	if (meta['id'] == 0 and already < full and not config.get('gpu', True)
+	if (meta['id'] == 0 and to_run and not config.get('gpu', True)
 			and not os.environ.get('AUTOOPT_SKIP_QUIET_CHECK')):
 		busy_at_start = [{'pid': pid, 'user': user, 'percent': round(percent),
 			'command': command} for pid, user, percent, command in
@@ -1552,8 +1563,7 @@ def _run_main_body(argv, stack):
 	pending = {} if linked else None
 	cold = None
 
-	if (config.get('checks') or {}).get('first_call') and not meta.get(
-			'control'):
+	if cold_check:
 		cold = autoopt.measure_cold(root, config, meta['id'], meta['commit'],
 			meta.get('parent'), fresh=args.rerun or linked, pending=pending)
 		print('  ' + autoopt.check_line({'cold': cold}), flush=True)

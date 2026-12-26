@@ -4,6 +4,7 @@
 2. probe_run.py uses clean_env (strips exported CFLAGS) while honoring extra=.
 3. run_iteration.py holds a per-iteration flock so concurrent runners refuse.
 4. stages.py preserves paths containing spaces in argv for `next --run`.
+5. run_iteration.py leases a GPU for runs past `runs_per_iteration`.
 """
 
 import json
@@ -22,6 +23,7 @@ SCRIPTS = os.path.normpath(os.path.join(HERE, os.pardir, os.pardir, 'skills',
 sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
 
+import autoopt
 import probe_run
 import stages
 import test_runner as tr
@@ -184,6 +186,54 @@ def main():
 		suite.check('stages.next_action_spec keeps space-containing path intact in argv',
 			kind == 'run' and argv is not None and str(work) in argv,
 			(stage, kind, text, argv))
+
+		# 5. A run past the configured count is a run: it needs the lease too.
+		search = tr.make_search(os.path.join(base, 'extra'), runs=1)
+		config = autoopt.load_config(search)
+		autoopt.write_json(os.path.join(search, 'config.json'),
+			dict(config, gpu=True))
+		runner = ('import sys\nsys.path.insert(0, {!r})\nimport autoopt\n'
+			'import run_iteration\n'
+			'autoopt.macos_gpu_guard = lambda config: None\n'
+			'sys.exit(run_iteration.main(sys.argv[1:]))\n').format(SCRIPTS)
+		baseline = autoopt.iteration_dir(search, 0)
+
+		def run(count, device=None):
+			env = {key: value for key, value in os.environ.items()
+				if key != 'CUDA_VISIBLE_DEVICES'}
+			if device:
+				env['CUDA_VISIBLE_DEVICES'] = device
+			done = subprocess.run([sys.executable, '-c', runner, baseline,
+				'--runs', str(count)], capture_output=True, text=True, env=env)
+			return (done.returncode, (autoopt.load_result(search, 0) or
+				{}).get('n_runs'), done.stdout + done.stderr)
+
+		code, runs, out = run(1, '0')
+		suite.check('a leased GPU run is measured', (code, runs) == (0, 1), out)
+		code, runs, out = run(1)
+		suite.check('reading saved runs again needs no lease',
+			(code, runs) == (0, 1), out)
+		code, runs, out = run(2)
+		suite.check('a run past runs_per_iteration is refused without a lease',
+			code != 0 and runs == 1 and 'gpu_command' in out, out)
+		code, runs, out = run(2, '0')
+		suite.check('and made with one', (code, runs) == (0, 2), out)
+		code, runs, out = run(2)
+		suite.check('after which it is read again without one',
+			(code, runs) == (0, 2), out)
+		code, runs, out = run(-1)
+		suite.check('a run count below one is refused', code != 0
+			and 'at least 1' in out, out)
+		config = autoopt.load_config(search)
+		autoopt.write_json(os.path.join(search, 'config.json'), dict(config,
+			checks=dict(config.get('checks') or {}, first_call='echo 0.01')))
+		code, runs, out = run(2)
+		suite.check('a first-call check not yet made needs the lease', code != 0
+			and 'gpu_command' in out, out)
+		code, runs, out = run(2, '0')
+		suite.check('and is made with one', code == 0 and 'cold' in out, out)
+		code, runs, out = run(2)
+		suite.check('and read again without one', code == 0, out)
 
 	print('\n{} passed, {} failed'.format(len(suite.passed), len(suite.failed)))
 	for line in suite.failed:

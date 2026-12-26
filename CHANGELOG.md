@@ -67,6 +67,9 @@ runs again (`check --id`) against newly cached A0 outputs.
   search in progress carries over, unless an earlier version accepted a
   harness change and its results do not record the harness: then A0 and the
   root are measured again first.
+- A run that `--runs` adds past `runs_per_iteration` takes the GPU lease. With
+  the configured runs already saved, it ran without one, as did a first-call
+  check added since. `--runs` below 1 is refused.
 - `status --resume` names the file to delete when a brief was cut off before
   its record was written.
 - A stored run is reused only when it finished successfully. A benchmark that
