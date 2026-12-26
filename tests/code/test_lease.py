@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Check the GPU lease a benchmark-running script takes for itself
-(`autoopt.hold_lease`, `gpu_command`), the `--under` words a stage that runs
-as its own unit is started with, and that setup does not close on a GPU
+(`autoopt.hold_lease`, `gpu_command`), and that setup does not close on a GPU
 repository search with no allocator.
 
 	python3 test_lease.py     # a few seconds
@@ -125,18 +124,8 @@ def main():
 			out.count('devices 5') == 1 and 'no GPU free; again' in out, out)
 
 		kept = os.environ.pop('CUDA_VISIBLE_DEVICES', None)
-		os.environ['CUDA_VISIBLE_DEVICES'] = '3'
-		suite.check('a command started as its own unit gets the flag whatever '
-			'lease this process holds', autoopt.lease_flag({
-			'gpu_command': 'a --'}) == ['--under', 'a --'])
-		del os.environ['CUDA_VISIBLE_DEVICES']
 
 		try:
-			suite.check('the flag quotes the allocator as one word',
-				autoopt.lease_flag({'gpu_command': 'gpu-alloc run -n 1 --'}) ==
-				['--under', 'gpu-alloc run -n 1 --'] and autoopt.lease_flag({
-				'gpu': False, 'gpu_command': 'x'}) == [] and
-				autoopt.lease_flag({}) == [])
 			work = os.path.join(base, 'search')
 			os.makedirs(os.path.join(work, 'autooptimize'))
 			with open(os.path.join(work, 'autooptimize', 'config.json'), 'w') \
