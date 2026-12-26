@@ -4582,6 +4582,7 @@ def check(args):
 		fail('{} needs a result.json with a commit: run it with '
 			'run_iteration.py first'.format(label(root, args.id)))
 
+	hold_lease(config)
 	pinned = verify_linked_inputs(root)
 	pending = {}
 	record = check_compare(root, config, args.id, result['commit'],

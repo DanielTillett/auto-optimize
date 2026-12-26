@@ -5,6 +5,7 @@
 3. run_iteration.py holds a per-iteration flock so concurrent runners refuse.
 4. stages.py preserves paths containing spaces in argv for `next --run`.
 5. run_iteration.py leases a GPU for runs past `runs_per_iteration`.
+6. `autoopt.py check --id` leases a GPU.
 """
 
 import json
@@ -234,6 +235,33 @@ def main():
 		suite.check('and is made with one', code == 0 and 'cold' in out, out)
 		code, runs, out = run(2)
 		suite.check('and read again without one', code == 0, out)
+
+		# 6. `check --id` runs the iteration's code, so it is leased as well.
+		config = autoopt.load_config(search)
+		autoopt.write_json(os.path.join(search, 'config.json'), dict(config,
+			checks=dict(config['checks'], compare='touch {reference}/saved '
+				'&& echo devices $CUDA_VISIBLE_DEVICES')))
+		checker = runner.replace('run_iteration', 'autoopt')
+
+		def check(*flags, device=None):
+			env = {key: value for key, value in os.environ.items()
+				if key != 'CUDA_VISIBLE_DEVICES'}
+			if device:
+				env['CUDA_VISIBLE_DEVICES'] = device
+			done = subprocess.run([sys.executable, '-c', checker, 'check',
+				search, *flags], capture_output=True, text=True, env=env)
+			return done.returncode, done.stdout + done.stderr
+
+		code, out = check('--id', '0')
+		suite.check('check --id is refused without a lease', code != 0
+			and 'gpu_command' in out and 'devices' not in out.replace(
+			'CUDA_VISIBLE_DEVICES', ''), out)
+		code, out = check('--id', '0', device='0')
+		suite.check('and runs both checks with one', code == 0
+			and 'devices 0' in out and 'cold first call' in out, out)
+		code, out = check('--id', '9')
+		suite.check('an iteration with no result is refused before the lease',
+			code != 0 and 'needs a result.json' in out, out)
 
 	print('\n{} passed, {} failed'.format(len(suite.passed), len(suite.failed)))
 	for line in suite.failed:

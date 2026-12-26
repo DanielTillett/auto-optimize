@@ -72,6 +72,8 @@ runs again (`check --id`) against newly cached A0 outputs.
 - A run that `--runs` adds past `runs_per_iteration` takes the GPU lease. With
   the configured runs already saved, it ran without one, as did a first-call
   check added since. `--runs` below 1 is refused.
+- `check --id` takes the GPU lease: it runs the iteration's code, and ran it
+  without one.
 - A paired confirmation that was over its cap, hung or failed is made again on
   the next run, rather than kept as the iteration's verdict.
 - `tradeoffs` and the dashboard ask for a retest of an iteration whose last
