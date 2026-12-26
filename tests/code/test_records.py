@@ -48,7 +48,7 @@ def main():
 	with open(os.path.join(os.path.dirname(SCRIPTS), 'VERSION')) as handle:
 		version = handle.read().strip()
 
-	search = test_runner.make_search(os.path.join(base, 'a'), staged=False,
+	search = test_runner.make_search(os.path.join(base, 'a'),
 		runs=3)
 	config = read_json(os.path.join(search, 'config.json'))
 

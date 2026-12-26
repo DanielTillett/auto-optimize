@@ -2,7 +2,7 @@
 
 Subagents start cold: unless the search keeps what each learned, every
 iteration re-reads the same code, re-measures the same premises and rewrites
-the same helpers: the same alternate build, the same side-by-side checker.
+the same helpers: the same alternate build, the same side-by-side check.
 
 `init` starts three shared files under `autooptimize/`, outside every
 worktree. None of them is the harness, and none changes a measurement.
@@ -11,16 +11,15 @@ worktree. None of them is the harness, and none changes a measurement.
 |---|---|---|
 | knowledge ledger | `knowledge.md` | every subagent, the setup subagent and the idea miner included (*The knowledge ledger*) |
 | shared tools | `tools/`, listed in `tools/README.md` | a subagent (*Shared tools*) |
-| checker library | `tools/checkers/<subsystem>-<label>/`, listed in `tools/checkers/README.md` | the subagent that wrote the checker, every time (sources and scripts, not build trees) |
 
 These are the only places a subagent writes outside its iteration directory.
 
 ## The knowledge ledger
 
 Append only, so the miner and the iteration subagents cannot clobber each other: each writes
-its entries to `$DIR/probe/ledger.txt` and appends them under the ledger's
-lock with `python3 $AO/autoopt.py ledger $WORK --by <label> --add
-$DIR/probe/ledger.txt` (Linux `flock`). An entry is one to three lines:
+its entries to a file, which `finish --ledger` (or the miner's `mine --done`)
+appends under the ledger's lock (Linux `flock`). `python3 $AO/autoopt.py
+ledger $WORK --by <label> --add <file>` appends one on its own. An entry is one to three lines:
 
 ```markdown
 - [machine] AVX-512 VNNI present; 32 MB L3 per 8-core group (A0, root A0).
@@ -47,7 +46,7 @@ was measured on.
 
 | Who | Does |
 |---|---|
-| setup subagent, after the baseline | appends the machine, the toolchain, what the harness measures, and a profile of the baseline, with `ledger --by A0` |
+| setup subagent, after the baseline | appends the machine, the toolchain, what the harness measures, and a profile of the baseline, with `finish --id A0 --ledger` |
 | `autoopt.py brief` | points every brief at the ledger; `--sections` names the tags that matter for the idea |
 | subagent, first | reads it before reading code or planning; a premise it settles is not measured again |
 | subagent, last | appends what it established and a correction for what it disproved, with `finish --ledger`; if writing a `.md` file is refused, returns the entries in its reply |
@@ -67,6 +66,8 @@ candidates:
 - the alternate builds the checks need (debug, sanitized, another ISA level,
   CI's variants) and the test run against them;
 - a profiler wrapper that knows the platform's pitfalls;
+- a check that runs the parent's and the new code side by side on inputs the
+  compare does not reach, when later changes there need it again;
 - a cached scratch build (below).
 
 Each tool gets a row in `tools/README.md`, appended under a lock
@@ -75,24 +76,10 @@ $DIR/probe/row.md`, Linux): what it does, typical use, and its measured
 cost. A tool's interface is documented
 there, not only in a docstring.
 
-## The checker library
-
-A checker for a change that must keep outputs identical runs the parent's and
-the new code side by side on every call and compares the full result. It is
-specific to a subsystem and costly to write, and the next change there needs
-it again. `autoopt.py finish --checker` runs it on the parent and the new
-code, then copies it into `tools/checkers/<subsystem>-<label>/` with its
-full row in `ROW.md` there (the files it guards, what it compares, how it is
-built, the `run` line, its planted-fault controls, its inputs and its measured
-run time) and one line in `tools/checkers/README.md`, the index every
-iteration reads (`references/subagent.md`, *Before you stop*). `autoopt.py
-checkers --touched` runs every checker guarding a file an edit changes, so
-nobody reads a checker's code to learn how to run it.
-
 ## A cached scratch build
 
 When the build compiles every source of a binary in one compiler command
-(common in Makefiles), every variant or checker build pays the whole
+(common in Makefiles), every variant build pays the whole
 compile. A tool can take the build's exact commands (`make -n -B <goal>`),
 compile each source separately under ccache with the same flags, and link
 with the same command, so a one-file change rebuilds in seconds. Pitfalls:

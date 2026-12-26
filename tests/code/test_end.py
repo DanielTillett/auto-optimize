@@ -44,7 +44,7 @@ def build(root):
 	"""A search with a winner A2 (A1 then A2 promoted), A3 in the round still
 	open, files for the clean-up to find, and a README on A3."""
 
-	search = tr.make_search(root, staged=False, runs=3)
+	search = tr.make_search(root, runs=3)
 	tr.add(search, 1, 0.60)
 	tr.call([AUTOOPT, 'promote', search, '--id', '1'])
 	tr.add(search, 2, 0.70)
@@ -118,7 +118,7 @@ def run_end(search, **kwargs):
 
 
 def rejected_winner(root, suite):
-	search = tr.make_search(root, staged=False, runs=3)
+	search = tr.make_search(root, runs=3)
 	tr.add(search, 1, 0.70)
 	failed = tr.add(search, 2, 0.90, gate=2.0)
 	for identifier in (1, 2):
@@ -278,8 +278,8 @@ def main():
 
 		# After the ending: best is the recorded winner, the gates close.
 		tr.call([AUTOOPT, 'brief', search, '--id', '9', '--title', 't',
-			'--category', 'MISC', '--tried', 'none', '--idea', 'x', '--gpus',
-			'0'], expect=(1,))
+			'--category', 'MISC', '--tried', 'none', '--idea', 'x'],
+			expect=(1,))
 		refused = tr.call([AUTOOPT, 'new', search, '--id', '9', '--title',
 			't', '--category', 'MISC'], expect=(1,))
 		suite.check('new needs --after-end once the search has ended',
@@ -384,8 +384,7 @@ def main():
 			'bench.py --src {{src}} --seed {{seed}} --out {{out}}'.format(
 			repo_search), '--objective', 'score', '--direction', 'max',
 			'--gates', json.dumps([{'name': 'cost', 'op': '<=', 'threshold':
-			1.0}]), '--observers', 'size', '--no-gpu', '--runs', '3',
-			'--staged', '--confirm-runs', '3', '--promote', 'orchestrator'])
+			1.0}]), '--observers', 'size', '--no-gpu', '--runs', '3', '--promote', 'orchestrator'])
 		tr.call([RUNNER, autoopt.iteration_dir(repo_search, 0)])
 		tr.repo_add(repo_search, 1, 0, 0.60)
 		tr.repo_add(repo_search, 2, 1, 0.70)
@@ -404,8 +403,7 @@ def main():
 			out[-400:])
 
 		# A search that kept nothing ends on A0, with nothing to ship.
-		empty = tr.make_search(os.path.join(base, 'kept-nothing'),
-			staged=False, runs=3)
+		empty = tr.make_search(os.path.join(base, 'kept-nothing'), runs=3)
 		tr.add(empty, 1, 0.40)
 		write_readme(empty, 1)
 		code, out = run_end(empty, reason='stalled')

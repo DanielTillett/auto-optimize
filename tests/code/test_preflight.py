@@ -71,7 +71,7 @@ def search_checks(suite, base):
 		'{{src}} --seed {{seed}} --out {{out}}'.format(shlex.quote(search)),
 		'--objective', 'score', '--direction', 'max', '--gates', json.dumps([
 		{'name': 'cost', 'op': '<=', 'threshold': 1.0}]), '--observers',
-		'size', '--no-gpu', '--runs', '3', '--staged', '--confirm-runs', '3',
+		'size', '--no-gpu', '--runs', '3',
 		'--promote', 'orchestrator'])
 	tr.call([tr.RUNNER, autoopt.iteration_dir(search, 0)])
 

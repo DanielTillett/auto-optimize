@@ -195,7 +195,7 @@ def main():
 
 	suite.equal('and closes on that count when A0 ran four', [line for line in
 		autoopt.setup_missing(priced, four) if 'workers' in line], [])
-	low = dict(four, floor=0.1, confirm_runs=5)
+	low = dict(four, floor=0.1)
 	lines = autoopt.price_lines(priced, low)
 	suite.check('an A0 five times the floor is marked: a 5x gain ends the '
 		'search there', any('A0 is 5 times the floor' in line and '!' in line
@@ -275,7 +275,7 @@ def main():
 		json.loads(line), ['final', '/x', '--keep'])
 
 	# `spec --set` takes FIELD VALUE and FIELD=VALUE.
-	search = tr.make_search(os.path.join(base, 'spec-search'), staged=False)
+	search = tr.make_search(os.path.join(base, 'spec-search'))
 	environment = dict(os.environ, AUTOOPT_SKIP_SPEC_CHECK='1')
 
 	for words, want in ((['Gate proof', 'one 1'], 'one 1'),
@@ -344,7 +344,7 @@ def main():
 		done.returncode == 0 and tr.git('-C', suite_dir, 'rev-list',
 		'--count', 'origin/HEAD..HEAD').strip() == '1', done.stderr)
 
-	search = tr.make_search(os.path.join(base, 'template-search'), staged=False)
+	search = tr.make_search(os.path.join(base, 'template-search'))
 
 	config_path = os.path.join(search, 'config.json')
 	done = subprocess.run([sys.executable, tr.AUTOOPT, 'config', search,

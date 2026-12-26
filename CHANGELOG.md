@@ -3,10 +3,48 @@
 ## [Unreleased]
 
 Corrections to how a search reuses earlier results, contributed by @rpinho. A
-search in progress carries over, with three things done again once: an
-iteration is promoted only after a full unit-test run under this version, a
-checker is registered only after a new `prove --id`, and the compare runs again
-(`check --id`) against newly cached A0 outputs.
+search in progress carries over, with two things done again once: an iteration
+is promoted only after a full unit-test run under this version, and the compare
+runs again (`check --id`) against newly cached A0 outputs.
+
+### Removed
+
+- The checker library: `autoopt.py checkers`, `prove --id`, and the
+  `--checker` and `--checker-row` options of `finish`. Each iteration spent
+  time registering and proving a checker that the task's compare made
+  unnecessary. A check later iterations need goes in `tools/`, and the ones a
+  search already registered stay under `tools/checkers/`, run by hand. Thanks
+  @rpinho for the fixes to its proofs (#36) and its rebuilds (#40)!
+- Staged runs: `init --staged` and `--confirm-runs`, and the runner's
+  `--confirm-runs` and `--stage`. An iteration runs `runs_per_iteration` seeds.
+  A search made with two counts runs the deeper one, `confirm_runs`, which its
+  baseline ran. Thanks @rpinho for the fix to resuming an interrupted
+  confirmation (#27)! The screening depth from #44 goes with them.
+
+- `brief --gpus`. A brief names the recorded `gpu_command`, without which
+  setup already refused to finish a GPU search, and `brief` refuses a GPU
+  search that has none. On a machine with no allocator, record `env
+  CUDA_VISIBLE_DEVICES=<index>`.
+
+### Changed
+
+- The interview asks only what has no safe default (the objective, the run it
+  is measured on, the gates, the thread count, the GPU command, new unit tests
+  and the budget) and shows every other setting as one list to accept or edit.
+- More refusals name the section to read or the fix, and
+  `references/symptoms.md` no longer lists those.
+- The runner's `keep: … not promoted` line gives the whole reason `promote`
+  refused, on one line. It gave the last line of it, which for a failed
+  preflight was one item of the list.
+- `references/step2-baseline.md` is split: the task's checks are in
+  `references/step2-checks.md`, and concurrency, busy machines and GPU leases in
+  `references/machine.md`.
+- Briefs and the miner's prompt leave out changes to `checks.*`, `after.*` and
+  `loop_handback`, which only the scripts read. They filled the rules section
+  of every brief.
+- `autoopt.py busy` goes on beside other jobs when at least twice the cores the
+  search's runs use are idle. It stopped to ask about any process above 110% of
+  one core, on a machine with 256 of them.
 
 ### Other agents
 
@@ -51,9 +89,6 @@ checker is registered only after a new `prove --id`, and the compare runs again
 - A stored run is reused only when it finished successfully. A benchmark that
   wrote `metrics.json` and then failed was counted as a good run on the next
   attempt, and could set a false frontier (#19). Thanks @rpinho!
-- An interrupted confirmation resumes with the seeds it is missing. The
-  iteration was recorded as screened only, with part of its runs (#27). Thanks
-  @rpinho!
 - A run fails when its objective or a gate is a boolean, NaN or Infinity, or
   when `gates` or `observers` is not an object; a gate's `threshold` and `tol`
   must be finite. `false` was read as 0, and an infinite tolerance passed every
@@ -72,24 +107,37 @@ checker is registered only after a new `prove --id`, and the compare runs again
 - The worst value reported for a `<` or `>` gate is the one closest to failing.
   It was the one furthest from it; whether the gate passed was right (#15).
   Thanks @rpinho!
-- Lowering `runs_per_iteration` in a staged search no longer confirms an
-  iteration that was screened out; `result.json` keeps the screening depth as
-  `screen_runs` (#44).
 - A first-call check that failed is measured again on the next run, so raising
   `timeout_seconds` takes effect (#44).
 - A compare that writes under `checks/` is refused with the reason. Each write
   made every stored compare out of date (#44).
+- `status --resume` lists an iteration that was briefed but never started, with
+  the command that prints its prompt. A session that stopped between the two
+  left a brief that held the only slot, and the next session was not told of
+  it (#14). Thanks @wfondrie!
+- A stored run is measured again when a harness file has changed since. After
+  `harness --accept` a resumed iteration kept the score of the old input. A
+  result from before the change is off the frontier, and `run_iteration.py`,
+  `brief`, `new`, `promote` and `end` refuse to compare with it, until it is
+  measured again. A search in progress carries over, unless it accepted a
+  harness change under an earlier version: then A0 and the root are measured
+  again first (#26, #50). Thanks @rpinho and @Paradoxicaly!
 
 ### Proofs and setup
 
+- The setup prompt lists the code of a plain search. `init --copy` leaves the
+  files uncommitted until A0 runs, and only committed files were listed, so the
+  setup subagent was told `(no source files found)`.
+- The idea miner follows the user's *Portability* and *Off limits* answers. It
+  was told to drop ideas specific to one OS even when the user allowed them,
+  and to allow compiler hints even when the user ruled them out.
+- A setting changed with `config --set` is recorded in `spec.md` without naming
+  who changed it. Every change was put down to the orchestrator, including the
+  setup subagent's and the main session's.
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!
-- `finish` asks for a new proof when a checker or its run line changed after
-  `prove --id`, and `prove --id` refuses a checker that changes while it runs.
-  An edited checker was registered with the faults the earlier version caught
-  (#36). Thanks @rpinho!
-- Checker and profile trees are built again when `checks.build` changes, from
+- Profile trees are built again when `checks.build` changes, from
   a clean export (#40). Thanks @rpinho!
 - `check_seeding.py` started again under `gpu_command` exits with its own
   verdict and keeps its log whole. A WARNING or FAIL came back as exit 3, a

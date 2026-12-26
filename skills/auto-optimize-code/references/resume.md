@@ -59,6 +59,8 @@ rule, the rules added during the search, what is off limits.
 | Verdict | Do |
 |---|---|
 | its runner is alive | leave it: resuming it runs the same seeds twice |
+| briefed, not started | its brief holds the one slot, so `brief --next` briefs nothing. Unless its subagent is still alive, spawn a new one with the prompt `autoopt.py brief $WORK --prompt <id>` prints |
+| its brief was cut off | delete the file it names; `brief --next` then briefs the idea again |
 | its subagent wrote recently | it may still be working (a resume after a compaction keeps its subagent): look again before handing it on |
 | an empty fork, never edited | set it aside with the two commands it names; its branch `autoopt/<id>` stays and keeps the id taken, and `new` without `--id` skips it |
 | edited, not measured; measured, no README; partial | hand it to a new subagent with the prompt `autoopt.py brief $WORK --prompt <id>` prints, which carries the line for where the last one stopped. Seeds already measured on its current commit are not run again |

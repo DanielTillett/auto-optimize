@@ -150,7 +150,7 @@ fails the same way.
   or `setup.py`) is the same with its own build: `(cd {src} && make -j8 -s) && …`
   in `--command`, and `make -C {src} test` (or the repository's test target) as
   `--tests`. The build alone is also `checks.build`
-  (`references/step2-baseline.md`, *Write the checks*).
+  (`references/step2-checks.md`, *Write the checks*).
 
 ## The unit-test gate
 
@@ -203,14 +203,15 @@ search is most likely to break.
 
 ## What this mode adds to the interview
 
-Rows for group 4 of `references/step0-interview.md`, *The questions*. The
-first is asked in these words, and never assumed.
+Rows for `references/step0-interview.md`, *The questions*: the first two are
+asked, the first in these words, and the test command joins the list of
+settings.
 
-| Group | Question | Options to offer | Default | Recorded in `spec.md` |
-|---|---|---|---|---|
-| 4 | "Do you want to add new unit tests?" | no; yes, which needs the original's branch committed and pushed to its remote (`references/step1-unit-tests.md`) | none: always asked | New unit tests |
-| 4 | On a yes: for the functions being optimized, or the whole repository? | the functions being optimized (Recommended); the whole repository | none: always asked, though one option is recommended (step 0's one exception) | New unit tests |
-| 4 | Which command runs the repository's tests, and with how many threads? | the command its CI runs, with thread pools pinned | from CI | the `--tests` flag |
+| Question | Options to offer | Default | Recorded in `spec.md` |
+|---|---|---|---|
+| "Do you want to add new unit tests?" | no; yes, which needs the original's branch committed and pushed to its remote (`references/step1-unit-tests.md`) | none: always asked | New unit tests |
+| On a yes: for the functions being optimized, or the whole repository? | the functions being optimized (Recommended); the whole repository | none: always asked, though one option is recommended | New unit tests |
+| Which command runs the repository's tests, and with how many threads? | the command its CI runs, with thread pools pinned | from CI | the `--tests` flag |
 
 ## Common errors
 

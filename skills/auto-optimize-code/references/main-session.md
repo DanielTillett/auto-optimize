@@ -38,8 +38,5 @@ and its kind: `agent` (do it; the table below says how), `run` (add `--run`: the
 Nothing wakes the main session on a timer: an agent's report does, or the
 `autoopt.py wait` it ends a turn on.
 
-A claim in a brief (a count, a cause, a result) must come from a log the main session has read, not from memory of an
-earlier turn or another agent's summary; when it has not read the log, it reads it first or leaves the claim out.
-
 A resumed session starts with `references/resume.md`. `status` names a phase
 still open from the old session, and `loop $WORK --force` replaces it.
