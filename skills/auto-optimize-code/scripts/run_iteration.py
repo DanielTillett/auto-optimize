@@ -1253,6 +1253,19 @@ def _run_main_body(argv, stack):
 	stack.enter_context(iteration_lock(iteration,
 		autoopt.label(root, meta['id'])))
 
+	# Its frontier, noise band and keep verdict come from A0 and its parent.
+	# An iteration already promoted keeps its verdict, so after a harness
+	# change the root is measured again without its whole ancestry.
+	stale_parent = (autoopt.stale_harness_problem(root, (meta['parent'],))
+		if meta.get('parent') is not None else None)
+	promoted = meta['id'] in autoopt.known_lineage(root, autoopt.load_state(
+		root)['root'])
+	problem = meta['id'] != 0 and (autoopt.stale_harness_problem(root, (0,))
+		or not promoted and stale_parent)
+
+	if problem:
+		fail(problem)
+
 	meta['commit'] = commit_worktree(checkout, meta)
 	autoopt.write_meta(root, meta['id'], meta)
 
@@ -1597,6 +1610,8 @@ def _run_main_body(argv, stack):
 		whole test suite."""
 		if meta.get('control') or meta.get('parent') is None or not records:
 			return False
+		if stale_parent:
+			return True
 		probe = {'status': 'ok', 'stage': stage, 'noise_band': band,
 			'n_runs': len(records), 'harness_fingerprint': config['_harness'],
 			'objective': {'median': statistics.median(
@@ -1668,7 +1683,10 @@ def _run_main_body(argv, stack):
 	write_measurement_id(result['measurement_id'])
 	if same_measurement and prior_result.get('profile_seconds') is not None:
 		result['profile_seconds'] = prior_result['profile_seconds']
-	if (meta.get('parent') is not None and result['status'] == 'ok'
+	if stale_parent:
+		if result['status'] == 'ok' and prior_keep:
+			result['keep'] = prior_keep
+	elif (meta.get('parent') is not None and result['status'] == 'ok'
 		and not meta.get('control') and not meta.get('split')):
 		passes, why = autoopt.keep_verdict(config, result,
 			autoopt.load_result(root, meta['parent']))
@@ -1714,7 +1732,8 @@ def _run_main_body(argv, stack):
 	if result.get('busy_at_start'):
 		text += '\nbusy at start: ' + autoopt.busy_words(
 			result['busy_at_start'][:8])
-	load = load_note(result, parent, parent_label, config)
+	load = '' if stale_parent else load_note(result, parent, parent_label,
+		config)
 	if load:
 		text += '\n' + load
 	if result.get('check'):

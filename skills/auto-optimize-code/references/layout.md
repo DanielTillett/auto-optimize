@@ -272,6 +272,7 @@ and chart. Read it rather than recomputing anything from `runs/`.
 | `workers`, `busy_at_start`, `profile_seconds` | with `config.json` `workers`: `{expected, busy_peak, procs_peak, samples}`, the most threads seen running at once; on A0 of a CPU benchmark, the processes outside the search above `busy_percent` before its runs; the seconds `checks.profile` took when `promote` profiled this iteration as the new root |
 | `best_run` | the run directory of the best single run: its outputs are one sample, so compare nothing to it |
 | `commit`, `branch`, `parent`, `prediction`, `round`, `category`, `title`, `topic`, `control` | the record of what this was; `prediction` is `{"delta", "basis"}` or null; `control` is true for a same-code control, which is never on the frontier |
+| `harness_fingerprint` | a hash of the harness files it was measured on, or null without any. After `harness --accept` a result with another is off the frontier until it is measured again |
 | `split` | true when an extension set `meta.split`: an iteration built from others' code, run once for the gates and tests, never on the frontier or kept, and never written up |
 
 Only `status == "ok"` is eligible for the frontier. A `partial` iteration

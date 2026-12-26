@@ -63,5 +63,6 @@
 | `the search ended on …: only an iteration made after the end`; `refusing to fork an iteration` after `end` | `references/step4-final.md`, *An iteration made after the end* |
 | A search is running and this session knows nothing about it | `references/resume.md` |
 | `has no git checkout: it was pruned, or made by hand`; the search directory has grown to tens of GB | `references/step6-finish.md`, *3. Reclaim the disk* |
+| `was measured before the harness changed` | `references/changes.md`, *Changing the harness in place* |
 | `the harness changed since …`, `relies on a compiler decision` | `references/subagent.md`, *Portability* (Toolchain); `autoopt.py harness --accept --reason` for a change that is meant |
 | Start the ideas over without re-running the baseline | `references/changes.md`, *Starting the ideas over, keeping the baseline* |

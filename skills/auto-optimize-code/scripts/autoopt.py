@@ -1311,10 +1311,13 @@ def load_meta(root, identifier):
 
 def all_results(root):
 	out = []
+	marks = accepted_marks(root)
 
 	for identifier in iteration_ids(root):
 		result = load_result(root, identifier)
 		if result is not None:
+			result['stale'] = bool(marks) and result.get(
+				'harness_fingerprint') not in marks
 			# The control flag may be recorded only in meta.json.
 			if 'control' not in result and (load_meta(root, identifier)
 					or {}).get('control'):
@@ -1348,14 +1351,15 @@ def frontier(results, direction, exclude=None):
 	Only `status == "ok"` counts. An iteration that broke a gate is not on
 	the frontier however good its objective, which is the entire point of a
 	gate. Nor is a same-code control: its code is its parent's, so a better
-	reading is the machine's drift, not an improvement.
+	reading is the machine's drift, not an improvement. Nor is a result
+	measured before the harness changed (`stale`, from `all_results`).
 	"""
 
 	best, best_id = None, None
 
 	for result in results:
 		if (result.get('status') != 'ok' or result.get('control')
-				or result.get('split')
+				or result.get('split') or result.get('stale')
 				or result.get('id') == exclude):
 			continue
 
@@ -1380,7 +1384,7 @@ def frontier_path(results, direction, seed=None):
 
 	for result in sorted(results, key=lambda r: r.get('id', 0)):
 		if result.get('status') != 'ok' or result.get('control') or \
-				result.get('split'):
+				result.get('split') or result.get('stale'):
 			continue
 
 		value = (result.get('objective') or {}).get('median')
@@ -1603,6 +1607,8 @@ def orphan_worktree(repo, directory, branch):
 
 
 HARNESS_MANIFEST = 'harness.json'
+# The manifest's reason until `harness --accept` records another.
+HARNESS_SETUP = 'setup --done'
 
 
 def harness_files(root):
@@ -1634,18 +1640,68 @@ def record_harness(root, reason=None):
 	says the harness is. Every run checks it (`harness_problem`)."""
 
 	files = harness_files(root)
+	path = os.path.join(root, HARNESS_MANIFEST)
+	earlier = read_json(path) if os.path.exists(path) else None
 
-	if not files and not os.path.exists(os.path.join(root, HARNESS_MANIFEST)):
+	if not files and earlier is None:
 		return
 
-	write_json(os.path.join(root, HARNESS_MANIFEST), {'recorded': now(),
-		'reason': reason or 'setup --done', 'files': files})
+	# Whether results from before this may have measured other files.
+	changed = (earlier['files'] != files or harness_changed(earlier)
+		if earlier is not None else reason is not None)
+
+	write_json(path, {'recorded': now(), 'reason': reason or HARNESS_SETUP,
+		'files': files, 'changed': changed})
+
+
+def harness_changed(manifest):
+	"""Whether a change was accepted since `setup --done`. A manifest from
+	before `changed` was recorded says so by its reason."""
+
+	return manifest.get('changed', manifest.get('reason') != HARNESS_SETUP)
 
 
 def harness_fingerprint(files):
 	"""Identify the files measured, independently of when they were accepted."""
 
 	return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest() if files else None
+
+
+def accepted_marks(root):
+	"""The `harness_fingerprint`s a result may hold and still count as measured
+	on the accepted files, or None when no manifest says what they are. A
+	result from before fingerprints were recorded (None) counts until a change
+	is accepted."""
+
+	path = os.path.join(root, HARNESS_MANIFEST)
+
+	if not os.path.exists(path):
+		return None
+
+	manifest = read_json(path)
+	digest = harness_fingerprint(manifest['files'])
+
+	return (digest,) if harness_changed(manifest) else (digest, None)
+
+
+def stale_harness_problem(root, identifiers, marks=None):
+	"""Why nothing may be compared with the first of `identifiers` measured
+	on other harness files than the accepted ones (or than `marks`), or
+	None."""
+
+	marks = marks or accepted_marks(root)
+
+	for identifier in identifiers:
+		result = load_result(root, identifier)
+
+		if marks and result and result.get('harness_fingerprint') not in marks:
+			return ('{} was measured before the harness changed, so its '
+				'numbers are not comparable with new ones. Measure it again '
+				'first: python3 {} {}'.format(label(root, identifier),
+					os.path.join(SCRIPTS, 'run_iteration.py'),
+					iteration_dir(root, identifier)))
+
+	return None
 
 
 def measured_harness_problem(root, result):
@@ -1689,9 +1745,23 @@ def harness(args):
 			fail('--accept needs --reason: the harness is fixed for the '
 				'whole search')
 
+		before = accepted_marks(root)
 		record_harness(root, args.reason)
 		print('recorded the harness ({} files)'.format(
 			len(harness_files(root))))
+
+		if accepted_marks(root) != before:
+			# The noise band's spread was the root's on the old files.
+			with Lock(root):
+				state = load_state(root)
+				if state.pop('band', None):
+					save_state(root, state)
+
+			print('Results from before this change are off the frontier until '
+				'they are measured again. Run `run_iteration.py` on A0, then '
+				'on the root and on every iteration still to be promoted; '
+				'nothing else is briefed or measured before A0 and its parent.')
+
 		return 0
 
 	problem = harness_problem(root)
@@ -2431,6 +2501,10 @@ def check_fork(root, config, state, parent):
 					label(root, state['root'])))
 
 	require_ok(parent, 'parent')
+	problem = stale_harness_problem(root, (0, parent))
+
+	if problem:
+		fail(problem)
 
 
 def pending_briefs(root):
@@ -2985,6 +3059,12 @@ def setup_missing(root, config):
 	elif baseline.get('status') != 'ok' or baseline.get('stage') != 'confirmed':
 		missing.append('A0 is {} ({}), not ok with its full count of runs'.format(
 			baseline.get('status'), baseline.get('stage')))
+	else:
+		# The files as they are: `setup --done` is about to accept them.
+		problem = stale_harness_problem(root, (0,), (harness_fingerprint(
+			harness_files(root)), None))
+		if problem:
+			missing.append(problem)
 
 	if not os.path.exists(os.path.join(iteration_dir(root, 0), 'README.md')):
 		missing.append('A0 has no README.md: autoopt.py finish --id A0')
@@ -5195,6 +5275,11 @@ def end(args):
 				fail('A0 is the baseline, not a winner: the search kept {}, which '
 					'`end` ends on by default'.format(label(root, resolve_id(root,
 						config, 'best'))))
+
+			problem = stale_harness_problem(root, (0, winner))
+
+			if problem:
+				fail(problem)
 
 			if winner != 0:
 				winner_res = load_result(root, winner) or {}
@@ -7819,7 +7904,8 @@ def search_frontier(root, results, direction):
 	if 0 not in {r.get('id') for r in results}:
 		seed = load_result(root, 0)
 
-		if seed is not None and seed.get('status') == 'ok':
+		if seed is not None and seed.get('status') == 'ok' and \
+				not stale_harness_problem(root, (0,)):
 			value = (seed.get('objective') or {}).get('median')
 
 			if better(value, best, direction):
@@ -10486,7 +10572,9 @@ def best_id(root, config):
 				or {}).get('verdict') == 'pass'):
 			chosen.append(result)
 	if chosen:
-		return frontier(chosen, direction)[1]
+		# All of them stale after a harness change: the root is still the one.
+		return frontier(chosen, direction)[1] if any(not result['stale']
+			for result in chosen) else state.get('root', 0) or 0
 
 	value, found = frontier(all_results(root), direction)
 

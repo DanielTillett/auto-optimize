@@ -386,13 +386,17 @@ sys.exit(0 if answer == (ref / 'original').read_text() else 1)
 		dash = scan.RunScanner(str(self.root)).snapshot()
 		self.assertTrue(all('benchmark harness changed' in row['tradeoff']['retest']
 			for row in dash['iterations']))
+		self.assertTrue(all(row.get('stale') for row in dash['iterations']))
 		for command in ['recalibrate', 'ablate']:
 			self.assertIn('harness changed', call(command, self.work, '--id', '1', ok=False))
 		directory = self.root / 'iterations/1'
+		self.assertIn('was measured before the harness changed',
+			call(directory, runner=True, ok=False))
+		self.assertNotIn('already done', call(self.root / 'iterations/0', runner=True))
 		self.assertNotIn('already done', call(directory, runner=True))
 		updated = autoopt.load_result(self.root, 1)
 		self.assertEqual(updated['objective']['median'], 200)
-		self.assertIn('Rerun the parent', updated['keep']['why'])
+		self.assertEqual(updated['keep']['verdict'], 'pass', updated['keep'])
 		self.assertIn('already done', call(directory, runner=True))
 
 	def test_current_evidence(self):

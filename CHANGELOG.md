@@ -61,6 +61,12 @@ runs again (`check --id`) against newly cached A0 outputs.
 
 ### Running iterations
 
+- After `harness --accept` records a changed file, results from before the
+  change are off the frontier, and `run_iteration.py`, `brief`, `new`,
+  `promote` and `end` refuse to compare with one until it is measured again. A
+  search in progress carries over, unless an earlier version accepted a
+  harness change and its results do not record the harness: then A0 and the
+  root are measured again first.
 - `status --resume` names the file to delete when a brief was cut off before
   its record was written.
 - A stored run is reused only when it finished successfully. A benchmark that
