@@ -57,7 +57,7 @@ runs again (`check --id`) against newly cached A0 outputs.
   @DanielTillett!
 - `auto-optimize install` and `uninstall` need `--force` for a folder whose
   `.install.json` the installer did not write for that skill. Any file of that
-  name let them replace or remove the folder.
+  name let them replace or remove the folder (#56). Thanks @DanielTillett!
 
 ### Promotion and shipping
 
@@ -127,7 +127,8 @@ runs again (`check --id`) against newly cached A0 outputs.
   again first (#26, #50). Thanks @rpinho and @Paradoxicaly!
 - A run that `--runs` adds past `runs_per_iteration` takes the GPU lease. With
   the configured runs already saved, it ran without one, as did a first-call
-  check added since. `--runs` below 1 is refused.
+  check added since. `--runs` below 1 is refused (#56). Thanks
+  @DanielTillett!
 
 ### Proofs and setup
 
@@ -142,7 +143,7 @@ runs again (`check --id`) against newly cached A0 outputs.
   setup subagent's and the main session's.
 - `config --set` and the `keep` block refuse `nan` and `inf`. A
   `keep.min_gain_pct` of `nan` was taken and set no minimum, and a
-  `keep.band_k` of `nan` kept nothing.
+  `keep.band_k` of `nan` kept nothing (#56). Thanks @DanielTillett!
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!
