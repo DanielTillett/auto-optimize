@@ -349,7 +349,7 @@ def remove_created(checkout, before):
 
 
 def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
-	full=False, publish=True):
+	full=False, pending=None):
 	"""The package's own test suite, once per iteration, as a gate.
 
 	Once and not per run: the suite checks the code, which is the same for
@@ -369,10 +369,9 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 	record_path = os.path.join(directory, 'result.json')
 
 	earlier = 0.0
+	record = pending.get(record_path) if pending is not None else None
 
-	record = None
-
-	if os.path.exists(record_path):
+	if record is None and os.path.exists(record_path):
 		try:
 			with open(record_path) as infile:
 				record = json.load(infile)
@@ -444,8 +443,7 @@ def run_tests(config, iteration, checkout, commit, rerun, parent_commit=None,
 	autoopt.record_artifacts(os.path.dirname(os.path.dirname(os.path.abspath(
 		iteration))), created)
 
-	if publish:
-		autoopt.write_json(record_path, record)
+	autoopt.publish_json(record_path, record, pending)
 
 	print('  unit tests: {} {} (exit {}, {:.0f} s; {})'.format(
 		'pass' if record['pass'] else 'FAIL', scope, code, record['seconds'],
@@ -1422,12 +1420,13 @@ def _run_main_body(argv, stack):
 	# The cold first call, before any timed run: this iteration's code on
 	# empty compiler caches, beside the parent's recorded value, which is
 	# never re-measured. A crash stops the iteration here.
+	pending = {} if linked else None
 	cold = None
 
 	if (config.get('checks') or {}).get('first_call') and not meta.get(
 			'control'):
 		cold = autoopt.measure_cold(root, config, meta['id'], meta['commit'],
-			meta.get('parent'), fresh=args.rerun or linked, publish=not linked)
+			meta.get('parent'), fresh=args.rerun or linked, pending=pending)
 		print('  ' + autoopt.check_line({'cold': cold}), flush=True)
 
 	cold_ok = cold is None or cold['verdict'] != 'error'
@@ -1457,12 +1456,12 @@ def _run_main_body(argv, stack):
 	# once, after the first run, and the compare only once the tests pass.
 	if config.get('tests') and screened():
 		tests = run_tests(config, iteration, checkout, meta['commit'],
-			args.rerun or linked, parent_commit, full=args.full_tests, publish=not linked)
+			args.rerun or linked, parent_commit, full=args.full_tests, pending=pending)
 
 	if ((config.get('checks') or {}).get('compare') and screened()
 		and (tests is None or tests['pass'])):
 		checked = autoopt.check_compare(root, config, meta['id'],
-			meta['commit'], fresh=args.rerun or linked, publish=not linked)
+			meta['commit'], fresh=args.rerun or linked, pending=pending)
 		print('  ' + autoopt.check_line(checked), flush=True)
 
 	compared = checked is None or checked['compare']['verdict'] == 'pass'
@@ -1530,7 +1529,7 @@ def _run_main_body(argv, stack):
 		and stage == 'confirmed' and compared and screened()
 		and (args.full_tests or keep_candidate())):
 		tests = run_tests(config, iteration, checkout, meta['commit'],
-			args.rerun or linked, parent_commit, full=True, publish=not linked)
+			args.rerun or linked, parent_commit, full=True, pending=pending)
 
 	if autoopt.harness_fingerprint(autoopt.harness_files(root)) != config['_harness']:
 		fail('benchmark harness changed during measurement. Rerun this iteration.')
@@ -1540,13 +1539,7 @@ def _run_main_body(argv, stack):
 			fail('the linked reference changed during measurement')
 		for record in records:
 			publish_seed(os.path.join(iteration, record['dir']))
-		if cold is not None:
-			autoopt.write_json(os.path.join(iteration, 'cold.json'),
-				{key: value for key, value in cold.items() if key != 'parent_seconds'})
-		if tests is not None:
-			autoopt.write_json(os.path.join(iteration, 'unit-tests', 'result.json'), tests)
-		if checked is not None:
-			autoopt.write_json(os.path.join(iteration, 'check.json'), checked)
+		autoopt.flush_pending(pending)
 
 	result = aggregate(root, config, meta, records, failures, stage,
 		frontier_value, band, tests)
@@ -1659,8 +1652,7 @@ def _run_main_body(argv, stack):
 
 	if result['status'] == 'ok' and autoopt.is_time_objective(config) and (
 			meta['id'] == 0 or (result.get('keep') or {}).get('verdict') == 'pass'):
-		import experiments
-		duration = experiments.seconds(config, result['objective']['median'])
+		duration = autoopt.time_seconds(config, result['objective']['median'])
 		if duration and 0 < duration * config.get('inner_repeats', 1) < 0.010:
 			print('Short timing. Preview a linked search with autoopt.py '
 				'recalibrate {} --id {}'.format(shlex.quote(root), autoopt.label(root, meta['id'])))

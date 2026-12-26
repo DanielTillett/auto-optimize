@@ -557,6 +557,22 @@ def write_json(path, data, **kwargs):
 		raise
 
 
+def publish_json(path, data, pending=None):
+	"""Write `data` to `path` now, or stage it in a path-keyed `pending` map."""
+
+	if pending is None:
+		write_json(path, data)
+	else:
+		pending[path] = data
+
+
+def flush_pending(pending):
+	"""Write every staged JSON record in insertion order; each file is replaced atomically."""
+
+	for path, data in pending.items():
+		write_json(path, data)
+
+
 def read_json(path):
 	"""Load a JSON file the search wrote; a corrupt one stops the command
 	with its name rather than a traceback. A missing one raises OSError for
@@ -862,8 +878,28 @@ def lease_flag(config):
 		words else []
 
 
-def without_repeat_prefix(command):
-	return re.sub(r'^(?:export AUTOOPT_INNER_REPEATS=\d+ && )+', '', command)
+def repeat_targets(config):
+	"""Command slots that receive `AUTOOPT_INNER_REPEATS` in a linked search."""
+
+	for block, key in ((config, 'command'), (config.get('checks') or {}, 'time')):
+		if block.get(key):
+			yield block, key
+
+
+def strip_repeat_prefix(config):
+	"""Remove injected `AUTOOPT_INNER_REPEATS` prefixes from a config in place."""
+
+	for block, key in repeat_targets(config):
+		block[key] = re.sub(r'^(?:export AUTOOPT_INNER_REPEATS=\d+ && )+', '', block[key])
+
+
+def apply_repeat_prefix(config):
+	"""Inject `AUTOOPT_INNER_REPEATS` into benchmark and timing commands."""
+
+	prefix = 'export AUTOOPT_INNER_REPEATS={} && '.format(config['inner_repeats'])
+	strip_repeat_prefix(config)
+	for block, key in repeat_targets(config):
+		block[key] = prefix + block[key]
 
 
 def load_config(root):
@@ -874,10 +910,7 @@ def load_config(root):
 			fail('inner_repeats must match the count in linked.json')
 		if 'inner_repeats' in config:
 			# Include probes registered or replaced after the linked search began.
-			prefix = 'export AUTOOPT_INNER_REPEATS={} && '.format(config['inner_repeats'])
-			for block, key in ((config, 'command'), (config.get('checks') or {}, 'time')):
-				if block.get(key):
-					block[key] = prefix + without_repeat_prefix(block[key])
+			apply_repeat_prefix(config)
 	BUILD_ENV.clear()
 	BUILD_ENV.update(config.get('build_env') or {})
 
@@ -1061,6 +1094,20 @@ def is_time_objective(config):
 		return True
 	name = (objective.get('name') or '').replace('_', ' ')
 	return bool(TIME_NAME_WORDS.search(name))
+
+
+def time_seconds(config, value):
+	"""Convert an objective value to seconds, or None without an explicit unit."""
+
+	objective = config['objective']
+	unit = (objective.get('unit') or '').strip().lower()
+	if not unit and objective['name'].lower() in ('seconds', 'secs'):
+		unit = 's'
+	if unit not in TIME_UNITS:
+		return None
+	scale = (60 if unit.startswith('min') else 1e-6 if unit.startswith(('micro', 'u'))
+		else 1e-3 if unit.startswith('m') else 1e-9 if unit.startswith('n') else 1)
+	return value * scale
 
 
 def keep_confirm_mode(config):
@@ -4193,7 +4240,7 @@ def ensure_reference(root, config):
 		return manifest
 
 
-def check_compare(root, config, identifier, commit, fresh=False, publish=True):
+def check_compare(root, config, identifier, commit, fresh=False, pending=None):
 	"""The compare on one iteration's code against A0's cached outputs,
 	written to `iterations/<id>/check.json` and reused for the same commit
 	and the same cached outputs unless `fresh`."""
@@ -4219,8 +4266,7 @@ def check_compare(root, config, identifier, commit, fresh=False, publish=True):
 
 	record = {'commit': commit, 'reference': manifest['fingerprint'],
 		'compare': compare, 'created': now()}
-	if publish:
-		write_json(path, record)
+	publish_json(path, record, pending)
 	return record
 
 
@@ -4353,7 +4399,7 @@ def run_cold(config, src, folder, reps=2):
 		'runs': data['runs']}
 
 
-def measure_cold(root, config, identifier, commit, parent=None, fresh=False, publish=True):
+def measure_cold(root, config, identifier, commit, parent=None, fresh=False, pending=None):
 	"""The cold first call of one iteration's code, before its timed runs,
 	beside its parent's recorded value: the parent is never re-measured.
 	A measured value is kept in `iterations/<id>/cold.json` for the same
@@ -4375,8 +4421,7 @@ def measure_cold(root, config, identifier, commit, parent=None, fresh=False, pub
 		tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
 		record = dict(run_cold(config, tree, folder), commit=commit,
 			command=command, harness_fingerprint=harness)
-		if publish:
-			write_json(path, record)
+		publish_json(path, record, pending)
 
 	recorded = (((load_result(root, parent) or {}).get('check') or {}).get(
 		'cold') or {}) if parent is not None else {}
@@ -4467,14 +4512,15 @@ def check(args):
 			'run_iteration.py first'.format(label(root, args.id)))
 
 	pinned = verify_linked_inputs(root)
+	pending = {}
 	record = check_compare(root, config, args.id, result['commit'],
-		fresh=True, publish=False)
+		fresh=True, pending=pending)
 	meta = load_meta(root, args.id) or {}
 
 	if (config.get('checks') or {}).get('first_call') and not meta.get(
 			'control'):
-		record['cold'] = measure_cold(root, config, args.id, result['commit'],
-			meta.get('parent'), fresh=True, publish=False)
+		record = dict(record, cold=measure_cold(root, config, args.id,
+			result['commit'], meta.get('parent'), fresh=True, pending=pending))
 
 	verify_linked_inputs(root, pinned)
 	# Recorded where the runner records it, since promote and status read
@@ -4483,12 +4529,7 @@ def check(args):
 		result = load_result(root, args.id)
 		if result.get('commit') != record['commit']:
 			fail('iteration changed during comparison. Run the check again.')
-		directory = iteration_dir(root, args.id)
-		if 'cold' in record:
-			write_json(os.path.join(directory, 'cold.json'),
-				{k: v for k, v in record['cold'].items() if k != 'parent_seconds'})
-		write_json(os.path.join(directory, 'check.json'),
-			{k: v for k, v in record.items() if k != 'cold'})
+		flush_pending(pending)
 		failed = apply_check(result, record, config['runs_per_iteration'])
 		write_json(os.path.join(iteration_dir(root, args.id), 'result.json'),
 			result)

@@ -164,9 +164,7 @@ def prepare(parent, config, work, winner, result, repeats=None):
 	root = work / 'autooptimize'
 	config = copy.deepcopy(config)
 	if config.get('inner_repeats'):
-		for block, key in ((config, 'command'), (config.get('checks') or {}, 'time')):
-			if block.get(key):
-				block[key] = autoopt.without_repeat_prefix(block[key])
+		autoopt.strip_repeat_prefix(config)
 	# Python environments contain absolute shebangs and activation paths.
 	# Treat them as external dependencies, never recursively copy them.
 	inputs = parent.parent / 'inputs'
@@ -276,15 +274,7 @@ def measure(root, config, index):
 	return result, None
 
 
-def seconds(config, value):
-	unit = (config['objective'].get('unit') or '').strip().lower()
-	if not unit and config['objective']['name'].lower() in ('seconds', 'secs'):
-		unit = 's'
-	if unit not in autoopt.TIME_UNITS:
-		return None
-	scale = (60 if unit.startswith('min') else 1e-6 if unit.startswith(('micro', 'u'))
-		else 1e-3 if unit.startswith('m') else 1e-9 if unit.startswith('n') else 1)
-	return value * scale
+seconds = autoopt.time_seconds
 
 
 def emit(args, data, lines):

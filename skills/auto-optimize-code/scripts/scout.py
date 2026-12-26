@@ -29,7 +29,8 @@ def project_environment(source, work):
 
 	env = autoopt.clean_env()
 	paths = []
-	for item in env['PYTHONPATH'].split(os.pathsep) if 'PYTHONPATH' in env else ():
+	value = env.get('PYTHONPATH')
+	for item in value.split(os.pathsep) if value else ():
 		# The benchmark runs with cwd=work. Resolve relative paths as if the
 		# original command had been run from the project, not the caller.
 		path = os.path.realpath(os.path.join(source, item))

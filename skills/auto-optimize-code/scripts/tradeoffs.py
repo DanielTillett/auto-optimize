@@ -96,8 +96,8 @@ class CurrentEvidence:
 			branch = result.get('branch') or autoopt.branch_of(self.root, result['id'])
 			if not result.get('commit') or self.heads.get(branch) != result['commit']:
 				reasons.append('measured commit no longer matches branch')
-		if self.fingerprint and autoopt.compare_problem(self.root, self.config,
-				result, self.fingerprint) and 'fresh compare required' not in reasons:
+		if (self.fingerprint and 'fresh compare required' not in reasons
+				and autoopt.compare_problem(self.root, self.config, result, self.fingerprint)):
 			reasons.append('fresh compare required')
 		return entry
 
@@ -137,7 +137,7 @@ def tradeoffs(args):
 		entry = current.assess(result)
 		if entry is None:
 			continue
-		reasons = entry['retest']
+		reasons = list(entry['retest'])
 		excluded = []
 		median = float(entry['median'])
 		if direction * (Fraction(entry['median']) - value) > allowance:

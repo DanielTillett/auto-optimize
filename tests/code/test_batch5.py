@@ -17,7 +17,9 @@ sys.path.insert(0, str(SCRIPTS / 'dashboard'))
 
 import autoopt
 import experiments
+import run_iteration
 import scan
+import scout
 import tradeoffs
 
 
@@ -693,6 +695,61 @@ elapsed = time.perf_counter() - start
 		self.assertTrue(experiments.within_margin(pair, 2, 5))
 		self.assertFalse(experiments.within_margin(dict(pair, stopped_by='deadline'), 2, 5))
 		self.assertFalse(experiments.within_margin(dict(pair, b_times=[1.]), 2, 5))
+
+	def test_scout_pythonpath_empty_entries(self):
+		(self.work / 'src' / 'pkg').mkdir(parents=True)
+		(self.work / 'src' / 'pkg' / '__init__.py').write_text('X = 1\n')
+		(self.work / 'tools').mkdir()
+		(self.work / 'tools' / '__init__.py').write_text('Y = 2\n')
+		(self.work / 'bench').mkdir()
+		(self.work / 'bench' / 'run.py').write_text(
+			'import pkg, tools\nprint(pkg.X + tools.Y)\n')
+		source = str(self.work.resolve())
+		work = str((self.base / 'copy').resolve())
+		(self.base / 'copy' / 'src').mkdir(parents=True)
+		with patch.dict(os.environ, PYTHONPATH=''):
+			self.assertEqual(scout.project_environment(source, work)['PYTHONPATH'],
+				os.path.join(work, 'src'))
+		for value in ('src' + os.pathsep, os.pathsep + 'src',
+				'src' + os.pathsep + os.pathsep + 'tools'):
+			res = subprocess.run(
+				[sys.executable, SCRIPTS / 'autoopt.py', 'scout', '--repo',
+					str(self.work), '--runs', '2', '--json', '--', 'bench/run.py'],
+				env=dict(os.environ, PYTHONPATH=value), capture_output=True,
+				text=True, timeout=30)
+			self.assertEqual(res.returncode, 0, res.stderr)
+			self.assertEqual(json.loads(res.stdout)['stdout'], 'stable')
+
+	def test_linked_subset_to_full_seconds_total(self):
+		self.fixture(repo=True)
+		directory = self.root / 'iterations' / '1'
+		checkout = directory / 'src'
+		commit = autoopt.load_result(self.root, 1)['commit']
+		parent_commit = autoopt.load_result(self.root, 0)['commit']
+		(directory / 'unit-tests' / 'result.json').unlink()
+		config = autoopt.load_config(self.root)
+		config['tests'] = {'command': 'true {selected}', 'path': 'tests'}
+		pending = {}
+		with patch.object(run_iteration, 'select_tests',
+				return_value=(['tests/test_one.py'], 'changed')), \
+				patch.object(autoopt, 'run_shell', return_value=(0, False)), \
+				patch.object(run_iteration.time, 'time', side_effect=[10.0, 10.3, 20.0, 20.4]):
+			subset = run_iteration.run_tests(config, str(directory), str(checkout),
+				commit, rerun=True, parent_commit=parent_commit, full=False,
+				pending=pending)
+			full = run_iteration.run_tests(config, str(directory), str(checkout),
+				commit, rerun=True, parent_commit=parent_commit, full=True,
+				pending=pending)
+		record_path = str(directory / 'unit-tests' / 'result.json')
+		self.assertFalse(os.path.exists(record_path))
+		self.assertEqual(subset['scope'], 'subset')
+		self.assertAlmostEqual(subset['seconds_total'], 0.3, places=6)
+		self.assertEqual(full['scope'], 'full')
+		self.assertAlmostEqual(full['seconds_total'], 0.7, places=6)
+		self.assertIs(pending[record_path], full)
+		autoopt.flush_pending(pending)
+		self.assertEqual(json.loads(Path(record_path).read_text())['seconds_total'],
+			full['seconds_total'])
 
 
 if __name__ == '__main__':
