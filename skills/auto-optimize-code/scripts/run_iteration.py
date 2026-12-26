@@ -896,6 +896,9 @@ def main(argv=None):
 		fail('{} has no meta.json; make the iteration with `autoopt.py new` '
 			'rather than by hand'.format(iteration))
 
+	if args.runs is not None and args.runs < 1:
+		fail('--runs must be at least 1; got {}'.format(args.runs))
+
 	full = config['runs_per_iteration']
 	runs = args.runs or full
 
@@ -967,19 +970,26 @@ def main(argv=None):
 	# spread is far wider than the noise at the new scale.
 	baseline_spread = autoopt.band_spread(root, state)
 
-	# The contiguous prefix of saved runs.
+	# The contiguous prefix of saved runs. `--runs` may ask for more than the
+	# configured count, and a run past it is a run like the others.
 	already = 0
 
 	if not args.rerun:
-		while already < full and reusable(os.path.join(iteration, 'runs',
-				'seed-{}'.format(config['seed_base'] + already)), config,
-				meta['commit'], harness) is not None:
+		while already < max(runs, full) and reusable(os.path.join(iteration,
+				'runs', 'seed-{}'.format(config['seed_base'] + already)),
+				config, meta['commit'], harness) is not None:
 			already += 1
+
+	to_run = already < runs
+	cold_check = bool((config.get('checks') or {}).get('first_call')
+		and not meta.get('control'))
+	cold_to_run = cold_check and (args.rerun or autoopt.stored_cold(root,
+		config, meta['id'], meta['commit']) is None)
 
 	# Only when a run could actually happen. Re-aggregating an iteration
 	# whose seeds are all on disk needs no GPU, and demanding a lease for it
 	# means queueing behind other GPU jobs to re-read a directory.
-	if already < full:
+	if to_run or cold_to_run:
 		check_lease(config)
 
 	# The baseline sets the frontier and the noise band: measured beside
@@ -988,7 +998,7 @@ def main(argv=None):
 	# load is the user's call, asked before this runs (`autoopt.py busy`);
 	# what was busy is recorded.
 	busy_at_start = []
-	if (meta['id'] == 0 and already < full and not config.get('gpu', True)
+	if (meta['id'] == 0 and to_run and not config.get('gpu', True)
 			and not os.environ.get('AUTOOPT_SKIP_QUIET_CHECK')):
 		busy_at_start = [{'pid': pid, 'user': user, 'percent': round(percent),
 			'command': command} for pid, user, percent, command in
@@ -1152,8 +1162,7 @@ def main(argv=None):
 	# never re-measured. A crash stops the iteration here.
 	cold = None
 
-	if (config.get('checks') or {}).get('first_call') and not meta.get(
-			'control'):
+	if cold_check:
 		cold = autoopt.measure_cold(root, config, meta['id'], meta['commit'],
 			meta.get('parent'), fresh=args.rerun)
 		print('  ' + autoopt.check_line({'cold': cold}), flush=True)

@@ -94,8 +94,11 @@ OPS = {
 def finite_number(value):
 	"""An int or float that is neither a bool nor NaN/Infinity."""
 
-	return (not isinstance(value, bool) and isinstance(value, (int, float))
-		and math.isfinite(value))
+	try:
+		return (not isinstance(value, bool) and isinstance(value, (int, float))
+			and math.isfinite(value))
+	except OverflowError:       # an int past what a float holds
+		return False
 
 
 def cache_dir(iteration, commit):
@@ -891,8 +894,8 @@ def check_keep(block):
 				' and '.join(sorted(KEEP_DEFAULTS))))
 		if value is None:
 			continue
-		if isinstance(value, bool) or not isinstance(value, (int, float)) \
-				or value < 0 or (key == 'band_k' and value == 0):
+		if not finite_number(value) or value < 0 or (key == 'band_k'
+				and value == 0):
 			fail('config.json "keep.{}" is {!r}; {}'.format(key, value,
 				'a number above 0' if key == 'band_k' else 'a number, 0 or '
 				'more'))
@@ -4153,6 +4156,21 @@ def run_cold(config, src, folder, reps=2):
 		'runs': data['runs']}
 
 
+def stored_cold(root, config, identifier, commit):
+	"""`cold.json`, when it still answers for this commit and probe command,
+	else None."""
+
+	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
+	earlier = read_json(path) if os.path.exists(path) else None
+
+	if (earlier and earlier.get('verdict') != 'error'
+			and earlier.get('commit') == commit
+			and earlier.get('command') == config['checks']['first_call']):
+		return earlier
+
+	return None
+
+
 def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
 	"""The cold first call of one iteration's code, before its timed runs,
 	beside its parent's recorded value: the parent is never re-measured.
@@ -4162,13 +4180,9 @@ def measure_cold(root, config, identifier, commit, parent=None, fresh=False):
 	command = config['checks']['first_call']
 	folder = os.path.join(iteration_dir(root, identifier), 'check')
 	path = os.path.join(iteration_dir(root, identifier), 'cold.json')
-	earlier = None if fresh or not os.path.exists(path) else read_json(path)
+	record = None if fresh else stored_cold(root, config, identifier, commit)
 
-	if (earlier and earlier.get('verdict') != 'error'
-			and earlier.get('commit') == commit
-			and earlier.get('command') == command):
-		record = earlier
-	else:
+	if record is None:
 		tree = export_tree(root, commit, os.path.join(folder, commit[:12]))
 		record = dict(run_cold(config, tree, folder), commit=commit,
 			command=command)
@@ -6588,6 +6602,8 @@ def parse_value(kind, text):
 		return None
 	if kind is float:
 		value = float(text)
+		if not math.isfinite(value):
+			raise ValueError(text)
 		return int(value) if value.is_integer() and 'e' not in text.lower() \
 			and '.' not in text else value
 	return kind(text)

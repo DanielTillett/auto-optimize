@@ -55,6 +55,9 @@ runs again (`check --id`) against newly cached A0 outputs.
   spawn its own, and `subagent_model` takes `inherit`, the session's own model.
   Nothing changes in Claude Code (#14, #46). Thanks @wfondrie and
   @DanielTillett!
+- `auto-optimize install` and `uninstall` need `--force` for a folder whose
+  `.install.json` the installer did not write for that skill. Any file of that
+  name let them replace or remove the folder (#56). Thanks @DanielTillett!
 
 ### Promotion and shipping
 
@@ -122,6 +125,10 @@ runs again (`check --id`) against newly cached A0 outputs.
   measured again. A search in progress carries over, unless it accepted a
   harness change under an earlier version: then A0 and the root are measured
   again first (#26, #50). Thanks @rpinho and @Paradoxicaly!
+- A run that `--runs` adds past `runs_per_iteration` takes the GPU lease. With
+  the configured runs already saved, it ran without one, as did a first-call
+  check added since. `--runs` below 1 is refused (#56). Thanks
+  @DanielTillett!
 
 ### Proofs and setup
 
@@ -134,6 +141,9 @@ runs again (`check --id`) against newly cached A0 outputs.
 - A setting changed with `config --set` is recorded in `spec.md` without naming
   who changed it. Every change was put down to the orchestrator, including the
   setup subagent's and the main session's.
+- `config --set` and the `keep` block refuse `nan` and `inf`. A
+  `keep.min_gain_pct` of `nan` was taken and set no minimum, and a
+  `keep.band_k` of `nan` kept nothing (#56). Thanks @DanielTillett!
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!
