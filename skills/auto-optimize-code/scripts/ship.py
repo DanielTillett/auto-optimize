@@ -1033,29 +1033,31 @@ def inputs_digest(work, documents, after, names=None):
 	winner_commit = winner.get('commit')
 	live_commit = live_median = live_finished = live_mid = live_branch_tip = None
 	path_commits = []
-	if winner_id is not None:
+	bare = os.path.join(root, 'repo.git')
+
+	def branch_tip(identifier):
+		"""None when the branch cannot be read, which hides no other step."""
+		if not os.path.isdir(bare):
+			return None
 		try:
-			live = autoopt.load_result(root, winner_id) or {}
-			live_commit = live.get('commit')
-			live_median = (live.get('objective') or {}).get('median')
-			live_finished = live.get('finished')
-			live_mid = live.get('measurement_id')
-			if not winner_commit:
-				winner_commit = live_commit
-			bare = os.path.join(root, 'repo.git')
-			has_bare = os.path.isdir(bare)
-			if has_bare:
-				live_branch_tip = autoopt.git('-C', bare, 'rev-parse',
-					autoopt.branch_of(root, winner_id)).strip()
-			for step_id in autoopt.known_lineage(root, winner_id):
-				step_res = autoopt.load_result(root, step_id) or {}
-				step_tip = (autoopt.git('-C', bare, 'rev-parse',
-					autoopt.branch_of(root, step_id)).strip()
-					if has_bare else None)
-				path_commits.append([step_id, step_res.get('commit'),
-					step_res.get('measurement_id'), step_tip])
-		except Exception:
-			pass
+			return autoopt.git('-C', bare, 'rev-parse',
+				autoopt.branch_of(root, identifier)).strip()
+		except (OSError, RuntimeError, TypeError, ValueError):
+			return None
+
+	if winner_id is not None:
+		live = autoopt.load_result(root, winner_id) or {}
+		live_commit = live.get('commit')
+		live_median = (live.get('objective') or {}).get('median')
+		live_finished = live.get('finished')
+		live_mid = live.get('measurement_id')
+		if not winner_commit:
+			winner_commit = live_commit
+		live_branch_tip = branch_tip(winner_id)
+		for step_id in autoopt.known_lineage(root, winner_id):
+			step_res = autoopt.load_result(root, step_id) or {}
+			path_commits.append([step_id, step_res.get('commit'),
+				step_res.get('measurement_id'), branch_tip(step_id)])
 	slug = None
 	try:
 		config = autoopt.load_config(root)

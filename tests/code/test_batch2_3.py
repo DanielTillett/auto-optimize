@@ -384,6 +384,32 @@ def main():
 		suite.check('ship inputs_digest changes when GitHub repo slug changes',
 			ds1 != ds2, '{} vs {}'.format(ds1, ds2))
 
+		# A step whose branch cannot be read hides no later step's change.
+		tips = {0: 'a', 1: None, 2: 'c', 3: 'd'}
+
+		def branch_tip(*args):
+			tip = tips[int(args[-1].rsplit('/', 1)[-1])]
+			if tip is None:
+				raise RuntimeError('unknown revision')
+			if tip == 'unusable':
+				raise TypeError('meta.json has no usable branch')
+			return tip + '\n'
+
+		autoopt.write_json(os.path.join(root, 'ended.json'), {
+			'winner': {'id': 3, 'commit': 'd'}})
+		with mock.patch.object(autoopt, 'known_lineage',
+				return_value=[0, 1, 2, 3]), mock.patch.object(autoopt, 'git',
+				branch_tip):
+			before = ship.inputs_digest(work, ['optimization'], {})
+			suite.equal('ship inputs_digest is stable with a missing branch',
+				ship.inputs_digest(work, ['optimization'], {}), before)
+			tips[2] = 'moved'
+			suite.check('ship inputs_digest sees a step moved after a missing one',
+				ship.inputs_digest(work, ['optimization'], {}) != before)
+			tips[1] = 'unusable'
+			suite.check('nor does a branch name git cannot take stop it',
+				ship.inputs_digest(work, ['optimization'], {}))
+
 		# 2. `end` safeguard on `B worse` for time objectives
 		os.remove(os.path.join(root, 'ended.json'))
 		# Clear unsettled iterations 3,4,5,6 so `end` can run

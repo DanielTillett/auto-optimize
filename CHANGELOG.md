@@ -58,6 +58,8 @@ runs again (`check --id`) against newly cached A0 outputs.
 - `promote` checks the gates before the tests and the compare, so one plain
   re-run answers all three after a gate changes, and promoting the current root
   again changes nothing whatever the settings (#44).
+- `ship.py post` sees a step of the winner's path that moved after the
+  rehearsal also when an earlier step's branch cannot be read.
 
 ### Running iterations
 
