@@ -4262,6 +4262,7 @@ def check(args):
 		fail('{} needs a result.json with a commit: run it with '
 			'run_iteration.py first'.format(label(root, args.id)))
 
+	hold_lease(config)
 	record = check_compare(root, config, args.id, result['commit'],
 		fresh=True)
 	meta = load_meta(root, args.id) or {}

@@ -109,6 +109,8 @@ runs again (`check --id`) against newly cached A0 outputs.
   Thanks @rpinho!
 - A first-call check that failed is measured again on the next run, so raising
   `timeout_seconds` takes effect (#44).
+- `check --id` takes the GPU lease: it runs the iteration's code, and ran it
+  without one.
 - A compare that writes under `checks/` is refused with the reason. Each write
   made every stored compare out of date (#44).
 - `status --resume` lists an iteration that was briefed but never started, with

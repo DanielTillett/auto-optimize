@@ -137,6 +137,43 @@ def main():
 			suite.check('setup does not close on a GPU repository search with '
 				'no gpu_command', len(owed()) == 1, owed())
 
+			# `check --id` runs the iteration's code, in the compare and in the
+			# first call.
+			work = os.path.join(base, 'checked')
+			subprocess.run([sys.executable, os.path.join(SCRIPTS, 'autoopt.py'),
+				'init', work, '--task', 't', '--command', 'python3 bench.py '
+				'--seed {seed} --out {out}', '--objective', 'score',
+				'--direction', 'max', '--runs', '1', '--gpu-command',
+				allocator + ' --'], check=True, capture_output=True)
+			root = os.path.join(work, 'autooptimize')
+			with open(os.path.join(root, 'iterations', '0', 'bench.py'), 'w') \
+					as out:
+				out.write(SEEDLESS)
+			subprocess.run([sys.executable, os.path.join(SCRIPTS,
+				'run_iteration.py'), os.path.join(root, 'iterations', '0')],
+				check=True, capture_output=True, timeout=300)
+			path = os.path.join(root, 'config.json')
+			with open(path) as infile:
+				config = json.load(infile)
+			config['checks'] = {'compare': 'touch {reference}/saved && echo '
+				'devices $CUDA_VISIBLE_DEVICES', 'first_call': 'echo 0.01'}
+			with open(path, 'w') as out:
+				json.dump(config, out)
+
+			def check(identifier):
+				done = subprocess.run([sys.executable, os.path.join(SCRIPTS,
+					'autoopt.py'), 'check', work, '--id', identifier],
+					capture_output=True, text=True, timeout=300)
+				return done.returncode, done.stdout + done.stderr
+
+			code, out = check('0')
+			suite.check('check --id runs both checks under a lease', code == 0
+				and 'cold first call' in out and 'pass (devices 7)' in out, out)
+			code, out = check('9')
+			suite.check('an iteration with no result is refused before a lease',
+				code != 0 and 'needs a result.json' in out and
+				'no GPU lease held' not in out, out)
+
 			# check_seeding.py started again under gpu_command: the run under
 			# the lease gives the verdict and writes setup/seeding.log.
 			work = os.path.join(base, 'seeding')
