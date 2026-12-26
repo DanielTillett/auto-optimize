@@ -20,6 +20,16 @@ runs again (`check --id`) against newly cached A0 outputs.
   A search made with two counts runs the deeper one, `confirm_runs`, which its
   baseline ran. Thanks @rpinho for the fix to resuming an interrupted
   confirmation (#27)! The screening depth from #44 goes with them.
+- `brief --gpus`. A brief names the recorded `gpu_command`, without which
+  setup already refused to finish a GPU search, and `brief` refuses a GPU
+  search that has none. On a machine with no allocator, record `env
+  CUDA_VISIBLE_DEVICES=<index>`.
+
+### Changed
+
+- Briefs and the miner's prompt leave out changes to `checks.*`, `after.*` and
+  `loop_handback`, which only the scripts read. They filled the rules section
+  of every brief.
 
 ### Promotion and shipping
 

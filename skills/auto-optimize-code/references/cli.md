@@ -30,7 +30,7 @@ python3 $AO/autoopt.py harness <work> [--accept --reason '…']
 python3 $AO/autoopt.py mine <work> [--done] [--force] [--without-profile] [--prompt-only]
 python3 $AO/autoopt.py drop <work> --idea-line N|TEXT --reason '…'
 python3 $AO/autoopt.py loop <work> [--force | --done | --stop] [--prompt-only]   # --stop: the open phase's next `brief --next` briefs nothing and tells the main session to close the phase
-python3 $AO/autoopt.py brief <work> --new-id A3 --title '…' --category CACHING --idea '…'|@file --tried none|'…'|@file --gpus '…'
+python3 $AO/autoopt.py brief <work> --new-id A3 --title '…' --category CACHING --idea '…'|@file --tried none|'…'|@file
                               [--idea-line N|TEXT] [--parent A0] [--topic T] [--predict D --predict-basis '…'] [--sections tags]
                               [--checks '…'] [--note '…' …] [--validate] [--control] [--after-end] [--replace] [--prompt-only]
 python3 $AO/autoopt.py brief <work> --next [--count N] [--prompt-only]   # status --brief, new summaries, then a brief when the one slot is free
@@ -69,7 +69,7 @@ python3 $AO/autoopt.py restore <work> --id A7 [--branch NAME]
 python3 $AO/autoopt.py reset <work> [--keep 0,7] [--new-root 7] [--force] [--apply]
 ```
 
-`<work>` may be the search's directory or its `autooptimize/` subdirectory. `--help` of each subcommand explains every flag. `new` takes a lock around id allocation, so concurrent calls cannot take the same id. `prune` and `reset` only report without `--apply`, which is given after the user agrees. `brief --gpus` is required unless `gpu` is false or `gpu_command` is set.
+`<work>` may be the search's directory or its `autooptimize/` subdirectory. `--help` of each subcommand explains every flag. `new` takes a lock around id allocation, so concurrent calls cannot take the same id. `prune` and `reset` only report without `--apply`, which is given after the user agrees.
 
 ## Optional experiments
 

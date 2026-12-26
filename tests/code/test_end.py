@@ -289,8 +289,8 @@ def main():
 
 		# After the ending: best is the recorded winner, the gates close.
 		tr.call([AUTOOPT, 'brief', search, '--id', '9', '--title', 't',
-			'--category', 'MISC', '--tried', 'none', '--idea', 'x', '--gpus',
-			'0'], expect=(1,))
+			'--category', 'MISC', '--tried', 'none', '--idea', 'x'],
+			expect=(1,))
 		refused = tr.call([AUTOOPT, 'new', search, '--id', '9', '--title',
 			't', '--category', 'MISC'], expect=(1,))
 		suite.check('new needs --after-end once the search has ended',

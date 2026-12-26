@@ -32,8 +32,7 @@ iteration starts from it.
    tests required by `promote --id <it>`, complete any configured review,
    then promote and run approved validation for the closed round before
    creating the next brief.
-3. Run `brief --next` and show the round summaries it prints. Give it the
-   assigned GPU indices if this search allocates GPUs by index. Dispatch the
+3. Run `brief --next` and show the round summaries it prints. Dispatch the
    generated brief using `references/hosts.md`. If fewer than two untried
    ideas remain, use `mine` to replenish them within the stage budget (with
    optional read-only cross-family scouts merged by a single writer — see
@@ -79,15 +78,6 @@ A stalled subagent's runner may still be running and holding its GPUs:
 `status --resume` names a live runner by its pid
 (`references/resume.md`). Leave a live one to finish, since resuming it runs
 the same seeds twice. A round's summary waits for every README.
-
-## GPUs for each iteration
-
-**Two iterations MUST NOT hold the same GPU** (`references/step2-baseline.md`,
-*GPU leases*, has both rules). With `gpu_command` recorded, `brief` puts it in
-the brief by itself and the runner leases through it. With none, you are the
-allocator: read `nvidia-smi` once, give each brief its own indices (`brief
---gpus 2`), and reuse an index only after that iteration settles; a subagent
-never picks one, since two launches seconds apart take the same free card.
 
 ## The machine during the search
 
