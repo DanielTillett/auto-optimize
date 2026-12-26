@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ sys.path.insert(0, str(SCRIPTS / 'dashboard'))
 
 import autoopt
 import experiments
+import monitor_writer
 import run_iteration
 import scan
 import scout
@@ -461,6 +463,27 @@ sys.exit(0 if answer == (ref / 'original').read_text() else 1)
 		check('measured commit no longer matches branch')
 		(self.root / 'linked.json').write_text('{}')
 		self.assertIn('no valid original baseline', call('tradeoffs', self.work, ok=False))
+
+	def test_writer_sources(self):
+		folder = Path(scan.__file__).parent
+		sources = {(folder / name).resolve() for name in monitor_writer.SOURCES}
+		used = {Path(module.__file__).resolve() for module in vars(scan).values()
+			if isinstance(module, types.ModuleType)
+			and getattr(module, '__file__', None)}
+		scripts = folder.parent.resolve()
+		self.assertEqual({str(path) for path in used
+			if scripts in path.parents} - {str(path) for path in sources}, set())
+		copies = self.base / 'copies'
+		copies.mkdir()
+		for at, name in enumerate(('old.py', 'new.py')):
+			(copies / name).write_text('x')
+			os.utime(copies / name, (100 + at, 100 + at))
+		with patch.object(monitor_writer, 'HERE', str(copies)), \
+				patch.object(monitor_writer, 'SOURCES', ('old.py', 'new.py')):
+			before = monitor_writer.code_version()
+			self.assertEqual(monitor_writer.code_version(), before)
+			os.utime(copies / 'old.py', (100.5, 100.5))
+			self.assertNotEqual(monitor_writer.code_version(), before)
 
 	def test_excluded_outputs(self):
 		self.fixture(repo=True)

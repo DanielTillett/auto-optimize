@@ -161,5 +161,6 @@ without it. Jupyter servers are read from
 `jupyter_core.paths.jupyter_runtime_dir()`, `~/.local/share/jupyter/runtime`
 and `$JUPYTER_RUNTIME_DIR`.
 
-`SOURCES` in `monitor_writer.py` includes `../autoopt.py`, so a change to the
-runner's scoring replaces a running writer.
+`SOURCES` in `monitor_writer.py` includes `../autoopt.py` and the other scripts
+`scan.py` imports, so a change to the runner's scoring replaces a running
+writer.

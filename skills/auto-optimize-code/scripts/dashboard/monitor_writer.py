@@ -45,7 +45,8 @@ PAYLOADS = ('state.json', 'resources.json')
 # publishes that shape for as long as it lives; the mount compares this stamp
 # and replaces a writer whose stamp differs.
 SOURCES = ('scan.py', 'gpu_scan.py', 'monitor_writer.py',
-	os.path.join('..', 'autoopt.py'),
+	os.path.join('..', 'autoopt.py'), os.path.join('..', 'stages.py'),
+	os.path.join('..', 'tradeoffs.py'),
 	os.path.join('..', 'darwin_processes.py'))
 
 logger = logging.getLogger('autoopt-monitor')
@@ -80,9 +81,19 @@ def _stamp(names, directory):
 
 
 def code_version():
-	"""A stamp for the scanner's code, so a stale writer can be spotted."""
+	"""A stamp for the scanner's code, so a stale writer can be spotted. Of
+	every file, not the newest: an update may carry an older date."""
 
-	return _stamp(SOURCES, HERE)
+	stamps = []
+
+	for name in SOURCES:
+		try:
+			info = os.stat(os.path.join(HERE, name))
+			stamps.append([name, info.st_mtime_ns, info.st_size])
+		except OSError:
+			continue
+
+	return hashlib.sha256(json.dumps(stamps).encode()).hexdigest()[:16]
 
 
 def assets_version():
