@@ -1,4 +1,4 @@
-"""Install, list, locate and check the auto-optimize Claude Code skills.
+"""Install, list, locate and check the auto-optimize agent skills.
 
 	auto-optimize install [SKILL ...] [--project [DIR] | -d DIR] [--symlink]
 	                      [-f]
@@ -7,12 +7,16 @@
 	auto-optimize path [SKILL] [--bundled]
 	auto-optimize doctor
 
+Every command takes --agents, which acts on .agents/skills/ (Codex, Antigravity,
+Gemini CLI) instead of Claude Code's folders.
+
 A skill is named in full (auto-optimize-code) or by the part after
 `auto-optimize-` (code). With no SKILL, install and uninstall act on every
 skill this package ships.
 
 Claude Code reads user skills from ~/.claude/skills/ ($CLAUDE_CONFIG_DIR/skills
-when that is set) and project skills from <project>/.claude/skills/. Nothing is
+when that is set) and project skills from <project>/.claude/skills/. The
+other agents read ~/.agents/skills/ and <project>/.agents/skills/. Nothing is
 installed on `pip install`; only `auto-optimize install` writes there.
 
 Standard library only, Python 3.9 or later.
@@ -141,8 +145,18 @@ def config_dir():
 		os.path.expanduser('~'), '.claude')
 
 
-def user_skills_dir():
-	return os.path.join(config_dir(), 'skills')
+def user_skills_dir(agents=False):
+	"""The user's skills folder: Claude Code's, or with `agents` the one Codex,
+	Antigravity and Gemini CLI share."""
+
+	return os.path.join(os.path.expanduser('~'), '.agents', 'skills') \
+		if agents else os.path.join(config_dir(), 'skills')
+
+
+def command(words, agents):
+	"""The `auto-optimize` command to suggest, for the same agents."""
+
+	return '`auto-optimize {}{}`'.format(words, ' --agents' if agents else '')
 
 
 def target_dir(args):
@@ -153,9 +167,9 @@ def target_dir(args):
 
 	if args.project is not None:
 		return os.path.join(os.path.abspath(os.path.expanduser(args.project)),
-			'.claude', 'skills')
+			'.agents' if args.agents else '.claude', 'skills')
 
-	return user_skills_dir()
+	return user_skills_dir(args.agents)
 
 
 def ownership(dest, name):
@@ -281,9 +295,9 @@ def install(args):
 			skills[name]) or '', dest, ' -> ' + os.path.realpath(dest)
 			if args.symlink else ''))
 
-	if duplicates(installations()):
-		print('note: a skill is installed more than once; `auto-optimize list` '
-			'shows where', file=sys.stderr)
+	if duplicates(installations(agents=args.agents)):
+		print('note: a skill is installed more than once; {} shows where'.format(
+			command('list', args.agents)), file=sys.stderr)
 
 	return 0
 
@@ -300,12 +314,13 @@ def uninstall(args):
 
 
 ###
-# Finding every copy Claude Code would load
+# Finding every copy an agent would load
 ###
 
-def project_dirs(start=None):
-	"""`.claude/skills` in `start` and each parent up to the git repository's
-	top, the folders Claude Code reads project skills from."""
+def project_dirs(start=None, agents=False):
+	"""`.claude/skills` (`.agents/skills` with `agents`) in `start` and each
+	parent up to the git repository's top, the folders project skills are read
+	from."""
 
 	start = os.path.abspath(start or os.getcwd())
 	top = subprocess.run(['git', '-C', start, 'rev-parse', '--show-toplevel'],
@@ -316,7 +331,8 @@ def project_dirs(start=None):
 	out, here = [], start
 
 	while True:
-		out.append(os.path.join(here, '.claude', 'skills'))
+		out.append(os.path.join(here, '.agents' if agents else '.claude',
+			'skills'))
 		parent = os.path.dirname(here)
 		if here == top or parent == here or not here.startswith(top):
 			break
@@ -349,15 +365,16 @@ def plugin_installs():
 		and entry.get('installPath')]
 
 
-def installations(start=None):
-	"""Every auto-optimize-* skill Claude Code would load from here: dicts
-	of name, version, scope, mode and path."""
+def installations(start=None, agents=False):
+	"""Every auto-optimize-* skill Claude Code would load from here, or with
+	`agents` every one in the `.agents/skills` folders: dicts of name, version,
+	scope, mode and path."""
 
 	found, seen = [], set()
 	shipped = set(bundled_skills())
-	user = user_skills_dir()
-	places = [('user', user)] + [('project', d) for d in project_dirs(start)
-		if os.path.abspath(d) != os.path.abspath(user)]
+	user = user_skills_dir(agents)
+	places = [('user', user)] + [('project', d) for d in project_dirs(start,
+		agents) if os.path.abspath(d) != os.path.abspath(user)]
 
 	for scope, folder in places:
 		if not os.path.isdir(folder):
@@ -395,7 +412,7 @@ def installations(start=None):
 				'mode': {'copy': 'copy', 'link': 'symlink'}.get(kind,
 					'not installed by auto-optimize'), 'path': path})
 
-	for scope, root in plugin_installs():
+	for scope, root in [] if agents else plugin_installs():
 		folder = os.path.join(root, 'skills')
 
 		for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
@@ -413,7 +430,7 @@ def legacy_notes(found):
 	"""A note for each earlier copy of the skill found."""
 
 	return ['\nnote: {} holds the auto-optimize skill from before 1.0.0, '
-		'named {}. Claude Code loads it beside auto-optimize-code, and the two '
+		'named {}. It loads beside auto-optimize-code, and the two '
 		'answer the same requests; remove that folder.'.format(item['path'],
 			LEGACY) for item in found if item.get('legacy')]
 
@@ -427,7 +444,7 @@ def duplicates(found):
 
 
 def list_command(args):
-	found = installations()
+	found = installations(agents=args.agents)
 
 	if not found:
 		print('no auto-optimize skill is installed for {}'.format(os.getcwd()))
@@ -446,10 +463,10 @@ def list_command(args):
 		print(note)
 
 	for name in duplicates(found):
-		print('\nnote: {} is installed more than once. Claude Code loads every '
-			'copy and their descriptions compete for the same requests; keep '
-			'one (`auto-optimize uninstall`, or `claude plugin uninstall {}`)'
-			.format(name, PLUGIN_ID))
+		print('\nnote: {} is installed more than once. The copies compete for '
+			'the same requests; keep one ({}{})'.format(name, command(
+				'uninstall', args.agents), '' if args.agents else
+				', or `claude plugin uninstall {}`'.format(PLUGIN_ID)))
 
 	return 0
 
@@ -469,13 +486,13 @@ def path_command(args):
 		print(skills[name])
 		return 0
 
-	for item in installations():
+	for item in installations(agents=args.agents):
 		if item['name'] == name:
 			print(item['path'])
 			return 0
 
-	print('{} is not installed; `auto-optimize install {}`'.format(name,
-		name[len(PREFIX):]), file=sys.stderr)
+	print('{} is not installed; {}'.format(name, command('install '
+		+ name[len(PREFIX):], args.agents)), file=sys.stderr)
 
 	return 1
 
@@ -555,15 +572,17 @@ def doctor(args):
 			if code != 0:
 				missing.append(package)
 
-	claude = shutil.which('claude')
-	report(bool(claude), 'Claude Code (`claude`): {}'.format(claude or
-		'not on PATH'), required=False)
+	for tool, agent in (('codex', 'Codex'), ('agy', 'Antigravity'), ('gemini',
+			'Gemini CLI')) if args.agents else (('claude', 'Claude Code'),):
+		where = shutil.which(tool)
+		report(bool(where), '{} (`{}`): {}'.format(agent, tool, where or
+			'not on PATH'), required=False)
 
-	found = installations()
+	found = installations(agents=args.agents)
 	current = [item for item in found if not item.get('legacy')]
 	report(bool(current), 'installed skills: {}'.format(', '.join(
 		'{} ({}, {})'.format(item['name'], item['scope'], item['mode'])
-		for item in current) or 'none; `auto-optimize install`'))
+		for item in current) or 'none; ' + command('install', args.agents)))
 
 	print('\n'.join(lines))
 
@@ -575,8 +594,8 @@ def doctor(args):
 		print(note)
 
 	for name in duplicates(current):
-		print('\nnote: {} is installed more than once; `auto-optimize list` '
-			'shows where'.format(name))
+		print('\nnote: {} is installed more than once; {} shows where'.format(
+			name, command('list', args.agents)))
 
 	return 1 if problems else 0
 
@@ -596,10 +615,11 @@ def parser():
 	def where(sub, verb):
 		group = sub.add_mutually_exclusive_group()
 		group.add_argument('--project', nargs='?', const='.', metavar='DIR',
-			help='{} the project skills folder, DIR/.claude/skills (DIR '
-			'defaults to the current directory)'.format(verb))
+			help='{} the project skills folder, DIR/.claude/skills or, '
+			'with --agents, DIR/.agents/skills (DIR defaults to the current '
+			'directory)'.format(verb))
 		group.add_argument('-d', '--directory', metavar='DIR',
-			help='{} DIR/<skill> instead of ~/.claude/skills/<skill>'.format(
+			help='{} DIR/<skill> instead of the user folder'.format(
 				verb))
 		sub.add_argument('-f', '--force', action='store_true',
 			help='replace or remove a folder this installer did not create')
@@ -619,8 +639,8 @@ def parser():
 	where(two, 'remove from')
 	two.set_defaults(func=uninstall)
 
-	three = commands.add_parser('list', help='every installed copy Claude '
-		'Code would load from here: user, project and plugin')
+	three = commands.add_parser('list', help='every installed copy that '
+		'would load from here: user, project and Claude Code plugin')
 	three.set_defaults(func=list_command)
 
 	four = commands.add_parser('path', help='the folder of an installed '
@@ -633,6 +653,11 @@ def parser():
 	five = commands.add_parser('doctor', help='check python3, git, tar, the '
 		'dashboard\'s optional modules and the installed copies')
 	five.set_defaults(func=doctor)
+
+	for sub in (one, two, three, four, five):
+		sub.add_argument('--agents', action='store_true', help='act on '
+			'.agents/skills, which Codex, Antigravity and Gemini CLI read, '
+			'instead of Claude Code\'s folders')
 
 	return top
 

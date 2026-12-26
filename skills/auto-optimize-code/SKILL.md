@@ -9,16 +9,12 @@ description: >-
   outputs match to 1e-5"); to check on a running search or read what one
   found ("how is the search going", "what is on the frontier", "what did A7
   try"); to end, resume or finish one; or to ship the winner ("ship it",
-  "open a PR with the result", "apply the change to my script"): written
-  into the original files, as a branch, or as an optimization PR, a
-  unit-test PR and a bug report on GitHub, reviewed before posting. Covers
-  the objective/gate/observer interview, a git worktree per iteration,
-  optimizing a copy of a GitHub repository, new unit tests as a gate, a setup
-  subagent for the benchmark and baseline, median-of-N-seeds against a noise
-  band, a tree search that promotes each kept change, generated briefs and
-  READMEs, the paired timing of the winner, shipping, the final report, and
-  the dashboard. Router skill: read the step's reference file under `references/`
-  before doing that step's work.
+  "open a PR with the result", "apply the change to my script"). Covers the
+  interview, a git worktree per iteration, optimizing a copy of a GitHub
+  repository, new unit tests as a gate, the benchmark and baseline,
+  median-of-N-seeds against a noise band, the paired timing of the winner,
+  shipping, the final report, and the dashboard. Router skill: read the
+  step's file under `references/` before doing that step's work.
 ---
 
 # auto-optimize-code
@@ -69,7 +65,7 @@ A round ends when an iteration is promoted.
 | For | Needs |
 |---|---|
 | everything | Linux, Python 3.9 or later, git. The core scripts use only the standard library |
-| the orchestration | Claude Code's Agent (subagents) and AskUserQuestion tools; SendMessage and Monitor where available |
+| the orchestration | Claude Code's Agent (subagents) and AskUserQuestion tools; SendMessage and Monitor where available. **In any other agent (Codex, Antigravity, Gemini CLI), read `references/hosts.md` before step 0**: it names the tools that take their place |
 | a GPU search | `CUDA_VISIBLE_DEVICES`, set by the machine's GPU allocator, or by `env CUDA_VISIBLE_DEVICES=<index>` on a machine with none; either is recorded as `gpu_command` |
 | the dashboard in a notebook | JupyterLab, IPython and plotly; psutil for the host and process panels |
 | a static dashboard (`--export`) | plotly |
@@ -109,6 +105,7 @@ advance.
 | You are the orchestrator subagent | your prompt, then `references/step3-rounds.md` |
 | You are a subagent running one iteration | `references/subagent.md` |
 | You are the idea miner | `references/idea-miner.md` |
+| You are not Claude Code | `references/hosts.md`, then the row or step that applies |
 | The dashboard: start it, read it, fix it | `references/dashboard.md` |
 | A search a previous session started | `references/resume.md` |
 | A question about a search, not continuing it | `references/reading-a-search.md` |
