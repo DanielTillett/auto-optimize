@@ -27,6 +27,8 @@ runs again (`check --id`) against newly cached A0 outputs.
 
 ### Changed
 
+- The interview asks only what has no safe default, and shows every other
+  setting as one list to accept or change. It asked them all, in six groups.
 - Briefs and the miner's prompt leave out changes to `checks.*`, `after.*` and
   `loop_handback`, which only the scripts read. They filled the rules section
   of every brief.

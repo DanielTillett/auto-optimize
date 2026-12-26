@@ -194,7 +194,7 @@ if os.environ.get('AUTOOPT_TMPDIR'):
 		pass
 
 # What the user decides once, at step 0, about what follows the search
-# (`references/step0-interview.md`, call 5). `ask` means the process halts
+# (`references/step0-interview.md`, *The questions*). `ask` means the process halts
 # at that point and asks; `auto`, `keep` and `prune` are answers given in
 # advance. These are this script's own answers. A script that imports this
 # one adds the answers
@@ -13583,7 +13583,7 @@ def build_parser():
 		'orchestrator, for a keep rule the user wrote (default: %(default)s)')
 	one.add_argument('--after', metavar='JSON', help='the step 0 answers '
 		'about everything after the search (references/step0-interview.md, '
-		'call 5): any of {}; the rest default to asking'.format(
+		'*The questions*): any of {}; the rest default to asking'.format(
 		', '.join(AFTER_DEFAULTS)))
 	one.add_argument('--build-env', action='append', metavar='VAR=VALUE',
 		help='a compiler or flag variable every build sees (CC, CFLAGS, ...); '
