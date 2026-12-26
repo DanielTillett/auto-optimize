@@ -2,6 +2,7 @@
 """Check the decisions the runner makes, on a benchmark that runs instantly.
 
 	python3 test_runner.py
+	python3 test_runner.py restore_guard   # only these sections; --list names them
 
 `dashboard/test_frontend.py` covers the page and `dashboard/test_notebook.py`
 the notebook mount; this covers the arithmetic underneath both — which seeds run, what counts as
@@ -25,6 +26,7 @@ import argparse
 import contextlib
 import statistics
 import tempfile
+import traceback
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2088,6 +2090,9 @@ json.dump({'objective': 0.5 + a.seed / 100}, open(os.path.join(a.out,
 
 def device_queue(suite, base):
 	"""Each leased GPU runs one seed at a time, whichever finishes first."""
+
+	if not sys.platform.startswith('linux'):
+		return
 
 	root = os.path.join(base, 'devices')
 	os.makedirs(root)
@@ -4747,634 +4752,618 @@ def racy_index(suite, base):
 		'the index was written', blob in listed, (blob, listed))
 
 
+def run_basics(suite, base):
+	"""Seeds, depth, gates and resuming, on one search."""
+
+	print('\nseeds')
+	search = make_search(os.path.join(base, 'seeds'), runs=3)
+	baseline = autoopt.load_result(search, 0)
+
+	better = add(search, 1, 0.60)
+	worse = add(search, 2, 0.30)
+
+	for name, result in (('the baseline', baseline), ('a better '
+			'iteration', better), ('a worse one', worse)):
+		suite.equal(name + ' runs the same seeds', seeds_of(result),
+			[0, 1, 2])
+
+	# Same seed, same benchmark, same number: the property the whole
+	# comparison rests on.
+	repeat = add(search, 3, 0.50)
+	suite.check('the same seed gives the same value in another iteration',
+		[round(v, 12) for v in repeat['objective']['values'][:3]]
+		== [round(v, 12) for v in baseline['objective']['values'][:3]],
+		'{} vs {}'.format(repeat['objective']['values'][:3],
+			baseline['objective']['values'][:3]))
+
+	print('\ndepth and median')
+	suite.equal('an iteration at the full count is confirmed',
+		(better['stage'], worse['stage']), ('confirmed', 'confirmed'))
+	suite.check('the objective is the median, not the best',
+		abs(better['objective']['median']
+			- statistics.median(better['objective']['values'])) < 1e-12
+		and better['objective']['median']
+			< max(better['objective']['values']))
+
+	print('\ngates and status')
+	broken = add(search, 4, 0.90, gate=2.0)
+	suite.equal('a broken gate fails the iteration however good',
+		broken['status'], 'gate-failed')
+	suite.equal('and it stops at the run that broke', broken['n_runs'], 1)
+	suite.equal('which is short of the full count', broken['stage'],
+		'screen')
+	suite.check('a gate-failed iteration is off the frontier',
+		autoopt.frontier(autoopt.all_results(search), 'max')[1]
+		!= broken['id'])
+
+	crashed = add(search, 5, 0.70, fail_on=1)
+	suite.equal('a crashed run makes the iteration an error',
+		crashed['status'], 'error')
+	suite.equal('and the seed is named', [f['seed']
+		for f in crashed['failures']], [1])
+
+	partial = add(search, 6, 0.99, runs=1)
+	suite.equal('an under-depth iteration is partial',
+		partial['status'], 'partial')
+	suite.check('and cannot hold the frontier despite the best score',
+		autoopt.frontier(autoopt.all_results(search), 'max')[1] != 6)
+
+	print('\nresuming')
+	directory = autoopt.iteration_dir(search, 1)
+	out = call([RUNNER, directory])
+	suite.check('finished seeds are not run again',
+		out.count('already done') == 3, out.count('already done'))
+	suite.equal('and a re-run keeps every run',
+		autoopt.load_result(search, 1)['n_runs'], 3)
+	suite.check('a re-run of the iteration holding the frontier does not '
+		'announce a new one', 'NEW FRONTIER' not in out
+		and 'still holds the frontier' in out, out[-300:])
+	directory = autoopt.iteration_dir(search, 7)
+	call([AUTOOPT, 'new', search, '--id', '7', '--title', 'iteration 7',
+		'--category', 'MISC'])
+	bench(directory, 0.80)
+	out = call([RUNNER, directory])
+	suite.check('a genuinely better iteration announces the new frontier '
+		'against the one it beat', 'NEW FRONTIER: 0.8' in out
+		and 'beats 0.6' in out, out[-300:])
+	out = call([RUNNER, directory, '--full-tests'])
+	suite.check('and its re-run does not announce it again',
+		'NEW FRONTIER' not in out, out[-300:])
+
+	print('\nresuming after a benchmark failed after writing metrics')
+	directory = autoopt.iteration_dir(search, 8)
+	call([AUTOOPT, 'new', search, '--id', '8', '--title', 'iteration 8',
+		'--category', 'MISC'])
+	bench(directory, 0.95)
+	with open(os.path.join(directory, 'bench.py'), 'a') as handle:
+		handle.write('\nif args.seed == 1:\n\traise SystemExit(7)\n')
+	call([RUNNER, directory], expect=(2,))
+	out = call([RUNNER, directory])
+	result = autoopt.load_result(search, 8)
+	suite.equal('retry records the failure again', result['status'], 'error')
+	suite.equal('retry reports the failing seed and exit code',
+		[(failure['seed'], failure['error']) for failure in result['failures']],
+		[(1, 'exit code 7')])
+	suite.check('retry reuses the successful seed only',
+		'seed 0: already done' in out and 'seed 1: already done' not in out,
+		out)
+
+	# Leave the files interrupted serial and parallel runners would
+	# have saved. Both candidates are now below the frontier.
+	add(search, 9, 0.70)
+	for identifier, missing in ((1, (1, 2)), (9, (1,))):
+		directory = autoopt.iteration_dir(search, identifier)
+		saved = os.path.join(base, 'saved-{}'.format(identifier))
+		os.mkdir(saved)
+		os.rename(os.path.join(directory, 'result.json'),
+			os.path.join(saved, 'result.json'))
+		for seed in missing:
+			name = 'seed-{}'.format(seed)
+			os.rename(os.path.join(directory, 'runs', name),
+				os.path.join(saved, name))
+
+		out = call([RUNNER, directory])
+		resumed = autoopt.load_result(search, identifier)
+		suite.check('a resumed iteration measures only missing seeds',
+			out.count('already done') == 3 - len(missing) and all(
+				'seed {}: score'.format(seed) in out for seed in missing),
+			out)
+		suite.equal('and retains all three',
+			(resumed['status'], resumed['stage'], seeds_of(resumed)),
+			('ok', 'confirmed', [0, 1, 2]))
+
+
+def parallel_runs(suite, base):
+	"""Runs on several devices at once."""
+
+	print('\nparallel runs')
+	# Six runs that sleep a second each. Serially that is >= 6s; four at
+	# a time it should be about half that, and the record must come back
+	# in seed order however the pool finished.
+	import time as clock
+	wide = os.path.join(base, 'wide')
+	os.makedirs(wide, exist_ok=True)
+	call([AUTOOPT, 'init', wide, '--task', 'test',
+		'--command', 'python3 bench.py --seed {seed} --out {out}',
+		'--objective', 'score', '--direction', 'max', '--no-gpu',
+		'--runs', '6', '--gpus-per-agent', '4'])
+
+	search_wide = os.path.join(wide, 'autooptimize')
+	bench(autoopt.iteration_dir(search_wide, 0), 0.50, sleep=1)
+
+	started = clock.time()
+	call([RUNNER, autoopt.iteration_dir(search_wide, 0)])
+	elapsed = clock.time() - started
+
+	result = autoopt.load_result(search_wide, 0)
+	suite.equal('every seed ran', result['n_runs'], 6)
+	suite.equal('the record is in seed order',
+		[run['seed'] for run in result['runs']], [0, 1, 2, 3, 4, 5])
+	suite.check('four at a time beat six serially',
+		elapsed < 5.0, '{:.1f}s for 6 one-second runs'.format(elapsed))
+	suite.check('the median is unaffected by completion order',
+		abs(result['objective']['median']
+			- statistics.median(result['objective']['values'])) < 1e-12)
+
+
+def minimising(suite, base):
+	"""A search whose objective is minimized."""
+
+	print('\nminimising')
+	low = make_search(os.path.join(base, 'min'), runs=3,
+		direction='min')
+	call([AUTOOPT, 'new', low, '--id', '1', '--title', 'lower',
+		'--category', 'MISC'])
+	bench(autoopt.iteration_dir(low, 1), 0.20)
+	call([RUNNER, autoopt.iteration_dir(low, 1)])
+	suite.equal('lower wins when direction is min',
+		autoopt.frontier(autoopt.all_results(low), 'min')[1], 1)
+
+
+def one_search(suite, base):
+	"""Labels, prune, status and reset, on one search with four iterations."""
+
+	print('\nlabels')
+	multi = make_search(os.path.join(base, 'multi'))
+	add(multi, 1, 0.60)
+	add(multi, 2, 0.70)
+	call([AUTOOPT, 'promote', multi, '--id', '2'])
+	add(multi, 3, 0.65)
+	add(multi, 4, 0.66)
+	results = autoopt.all_results(multi)
+	suite.equal('the frontier is seeded by the baseline',
+		autoopt.search_frontier(multi, results, 'max')[1], 2)
+
+	named = make_search(os.path.join(base, 'labels'))
+	add(named, 1, 0.60)
+	add(named, 2, 0.70)
+	call([AUTOOPT, 'promote', named, '--id', 'A2'])
+	add(named, 3, 0.75)
+	out = call([AUTOOPT, 'status', named])
+	suite.check('the status table names an iteration with its label',
+		any(line.startswith('A3') for line in out.splitlines()), out)
+	suite.check('and the root line too', 'root=A2' in out,
+		out.splitlines()[0])
+	out = call([AUTOOPT, 'promote', named, '--id', 'A3'], expect=(0,))
+	suite.check('promote takes A3', 'iteration A3' in out, out)
+	out = call([AUTOOPT, 'promote', named, '--id', 'B3'], expect=(1,))
+	suite.check('and refuses B3: every label carries A',
+		'every label is A3' in out, out)
+	out = call([AUTOOPT, 'new', named, '--id', 'B9', '--title', 'x',
+		'--category', 'MISC'], expect=(1,))
+	suite.check('new --id B9 is refused', 'labels are A9' in out
+		and not os.path.exists(autoopt.iteration_dir(named, 9)), out)
+	out = call([AUTOOPT, 'new', named, '--id', 'A9', '--parent', 'A3',
+		'--title', 'x', '--category', 'MISC'])
+	suite.equal('new takes labels for --id and --parent',
+		autoopt.load_meta(named, 9)['parent'], 3)
+	out = call([AUTOOPT, 'path', named, '--id', 'A3'])
+	suite.check('path prints labels', 'A0 -> A2 -> A3' in out,
+		out.splitlines()[0])
+
+	print('\nprune: regenerable outputs')
+	pr_search = make_search(os.path.join(base, 'prune-outputs'))
+	call([AUTOOPT, 'new', pr_search, '--id', '1', '--title', 'frontier',
+		'--category', 'MISC'])
+	kept_dir = autoopt.iteration_dir(pr_search, 1)            # protected: the frontier
+	with open(os.path.join(kept_dir, 'data.npy'), 'w') as out:
+		out.write('tracked')                                   # committed by the runner: code
+	bench(kept_dir, 0.60)
+	call([RUNNER, kept_dir])
+	def touch(*parts):
+		path = os.path.join(*parts)
+		os.makedirs(os.path.dirname(path), exist_ok=True)
+		with open(path, 'w') as out:
+			out.write('x' * 1000)
+		return path
+	probe_out = touch(kept_dir, 'probe', 'variant_out.npz')
+	prediction = touch(kept_dir, 'runs', 'seed-0', 'predictions.npy')
+	other = touch(pr_search, 'elsewhere', 'r1', 'reference', 'seed-0.npz')
+	call([AUTOOPT, 'new', pr_search, '--id', '5', '--title', 'running',
+		'--category', 'MISC'])
+	running_out = touch(autoopt.iteration_dir(pr_search, 5), 'probe', 'out.npz')
+	report = call([AUTOOPT, 'prune', pr_search])
+	suite.check('prune reports the regenerable outputs without deleting',
+		'saved output array' in report and os.path.exists(probe_out), report)
+	call([AUTOOPT, 'prune', pr_search, '--apply'])
+	suite.check('it deletes outputs from a protected iteration',
+		not os.path.exists(probe_out) and not os.path.exists(prediction), '')
+	suite.check('and keeps tracked code, a folder that is not an '
+		'iteration\'s and a running iteration', os.path.exists(os.path.join(
+		kept_dir, 'data.npy')) and os.path.exists(other) and
+		os.path.exists(running_out), '')
+	probe_out = touch(kept_dir, 'probe', 'variant_out.npz')
+	autoopt.OUTPUT_FINDERS.append(lambda root, extensions: [other])
+	plan = autoopt.prune_plan(pr_search, autoopt.load_config(pr_search),
+		set(), set())
+	autoopt.OUTPUT_FINDERS.pop()
+	suite.check('a registered finder adds its outputs to the plan',
+		other in plan['outputs'] and probe_out in plan['outputs'], plan[
+		'outputs'])
+	keep = touch(kept_dir, 'probe', 'again.npz')
+	call([AUTOOPT, 'prune', pr_search, '--apply', '--keep-outputs'])
+	suite.check('--keep-outputs leaves them', os.path.exists(keep), '')
+
+	print('\nworking subagents and overdue summaries')
+	ws = make_search(os.path.join(base, 'working'))
+	add(ws, 1, 0.60)
+	call([AUTOOPT, 'promote', ws, '--id', '1'])        # round 1 closes, all settled
+	out = call([AUTOOPT, 'status', ws])
+	suite.check('status reminds when a closed, settled round has no summary',
+		'summary overdue for round(s) 1' in out, out)
+	call([AUTOOPT, 'summary', ws, '--round', '1'])
+	out = call([AUTOOPT, 'status', ws])
+	suite.check('and stops once the summary exists', 'summary overdue' not in out, out)
+	add(ws, 2, 0.40)                     # measured; no README yet
+	call([AUTOOPT, 'new', ws, '--id', '3', '--title', 'in flight',
+		'--category', 'MISC'])                       # running: no result yet
+	out = call([AUTOOPT, 'status', ws])
+	suite.check('status lists subagents still working, running and finishing',
+		'A3 running' in out and 'A2 finishing' in out, out)
+	old = time.time() - 3000
+	for d in (autoopt.iteration_dir(ws, 3),):
+		for base_, _, names in os.walk(d):
+			for name in names:
+				os.utime(os.path.join(base_, name), (old, old))
+	out = call([AUTOOPT, 'status', ws])
+	suite.check('and flags one silent for over 15 minutes as STALLED',
+		'A3 running' in out and ', STALLED)' in out, out)
+
+	print('\nreset')
+	# A round summary, and an iteration whose round is not 1,
+	# so the reset has something of every kind to clean.
+	call([AUTOOPT, 'summary', multi, '--round', '1'])
+
+	out = call([AUTOOPT, 'reset', multi, '--keep', '0,3',
+		'--new-root', '3'])
+	suite.check('reset reports without --apply',
+		'Nothing removed' in out, out)
+	suite.equal('and removes nothing',
+		len(autoopt.iteration_ids(multi)), 5)
+
+	call([AUTOOPT, 'reset', multi, '--keep', '0,3', '--new-root', '3',
+		'--apply'])
+
+	suite.equal('reset keeps exactly what was asked for',
+		autoopt.iteration_ids(multi), [0, 3])
+	suite.equal('the kept measurement survives',
+		autoopt.load_result(multi, 0)['objective']['median'] is not None,
+		True)
+	suite.equal('every kept iteration returns to round 1, and A0 keeps '
+		'round 0 in result.json and meta.json', [autoopt.load_result(multi,
+			i)['round'] for i in (0, 3)] + [autoopt.load_meta(multi, 0)[
+			'round']], [0, 1, 0])
+
+	state = autoopt.load_state(multi)
+	suite.equal('the state is rebuilt on the new root, on round 1',
+		(state['root'], state['round']), (3, 1))
+
+	branches = autoopt.git('-C', os.path.join(multi, 'repo.git'),
+		'branch', '--format=%(refname:short)').split()
+	suite.equal('only the kept branches remain', sorted(branches),
+		['autoopt/0', 'autoopt/3'])
+
+	loose = autoopt.git('-C', os.path.join(multi, 'repo.git'),
+		'count-objects', '-v')
+	suite.check('unreachable objects are pruned',
+		'count: 0' in loose, loose.strip())
+
+	suite.equal('the round summaries are gone',
+		os.listdir(os.path.join(multi, 'rounds')), [])
+
+	# The point of all of it: the search still runs.
+	add(multi, 4, 0.55)
+	results = autoopt.all_results(multi)
+	state = autoopt.load_state(multi)
+	suite.equal('the search still runs after a reset',
+		autoopt.load_result(multi, 4)['status'], 'ok')
+	suite.equal('and is still judged against the kept frontier',
+		autoopt.search_frontier(multi, results, 'max')[1], 3)
+
+	out = call([AUTOOPT, 'reset', multi, '--keep', '99'], expect=(1,))
+	suite.check('reset refuses an id that does not exist',
+		'does not exist' in out, out)
+
+
+def external_validation(suite, base):
+	"""The validation run once a round."""
+
+	# --- external validation ------------------------------------
+	# Optional, run once a round against the root, recorded and never
+	# gated on. The property that matters most is the sign-off: it can
+	# be slow and it is the user's compute.
+	print('\nexternal validation')
+
+	check = os.path.join(base, 'validation.py')
+
+	with open(check, 'w') as handle:
+		handle.write(
+			'import json, os, sys, argparse\n'
+			'p = argparse.ArgumentParser()\n'
+			"p.add_argument('--out', required=True)\n"
+			"p.add_argument('--iteration', default='')\n"
+			"p.add_argument('--verdict', default='good')\n"
+			'a = p.parse_args()\n'
+			'os.makedirs(a.out, exist_ok=True)\n'
+			"json.dump({'measures': {'n_datasets': 12,\n"
+			"	'n_mismatches_all': 0 if a.verdict == 'good' else 7},\n"
+			"	'ok': a.verdict == 'good', 'note': 'synthetic'},\n"
+			"	open(os.path.join(a.out, 'validation.json'), 'w'))\n")
+
+	# init refuses a command that cannot be substituted.
+	bad = os.path.join(base, 'badval')
+	os.makedirs(bad, exist_ok=True)
+	out = call([AUTOOPT, 'init', bad, '--task', 't',
+		'--command', 'python3 bench.py --seed {seed} --out {out}',
+		'--objective', 'score', '--direction', 'max', '--no-gpu',
+		'--validation-command', 'python3 validation.py',
+		'--validation-measures', 'n_datasets'], expect=(1,))
+	suite.check('init refuses a validation command without {iteration}',
+		'{iteration}' in out, out)
+
+	nomeasure = os.path.join(base, 'nomeasure')
+	os.makedirs(nomeasure, exist_ok=True)
+	out = call([AUTOOPT, 'init', nomeasure, '--task', 't',
+		'--command', 'python3 bench.py --seed {seed} --out {out}',
+		'--objective', 'score', '--direction', 'max', '--no-gpu',
+		'--validation-command',
+		'python3 v.py --iteration {iteration} --out {out}'], expect=(1,))
+	suite.check('and one that measures nothing',
+		'measures' in out, out)
+
+	ext = make_search(os.path.join(base, 'ext'),
+		validation_command='python3 {} --out {{out}} --iteration '
+			'{{iteration}}'.format(check),
+		validation_measures='n_datasets,n_mismatches_all',
+		validation_note='12 synthetic databases')
+
+	config = autoopt.load_config(ext)
+	suite.check('init records the validation unapproved',
+		config['external_validation']['approved'] is False,
+		json.dumps(config['external_validation']))
+
+	out = call([AUTOOPT, 'validate', ext], expect=(1,))
+	suite.check('validate refuses without sign-off',
+		'not been approved' in out, out)
+	suite.check('and says whose decision it is',
+		"user's compute" in out, out)
+	suite.check('and nothing was written',
+		not os.path.exists(os.path.join(ext, 'validations')),
+		str(os.listdir(ext)))
+
+	out = call([AUTOOPT, 'validate', ext, '--approve'])
+	suite.check('--approve records the sign-off',
+		autoopt.load_config(ext)['external_validation']['approved'],
+		out)
+	suite.check('and runs nothing',
+		not os.path.exists(os.path.join(ext, 'validations')), out)
+
+	out = call([AUTOOPT, 'validate', ext, '--approve', '--round', '1'],
+		expect=(1,))
+	suite.check('--approve with a flag for the run refuses',
+		'runs nothing' in out, out)
+
+	add(ext, 1, 0.60)
+	call([AUTOOPT, 'promote', ext, '--id', '1'])
+
+	out = call([AUTOOPT, 'validate', ext, '--round', '1', '--id', '1'])
+	record = autoopt.load_validation(ext, 1)
+
+	suite.check('validate writes the round record', record is not None,
+		out)
+	suite.equal('against the iteration it was given',
+		record['iteration'], 1)
+	suite.equal('and carries the measures the script emitted',
+		record['measures']['n_datasets'], 12)
+	suite.check('the block says it is not a gate',
+		'not a gate' in out, out)
+
+	before = autoopt.load_result(ext, 1)
+
+	# A failing validation is a finding, not a verdict.
+	call([AUTOOPT, 'validate', ext, '--round', '2', '--id', '1'])
+	worse = os.path.join(ext, 'validations', 'round-2')
+	os.makedirs(worse, exist_ok=True)
+	subprocess.run([sys.executable, check, '--out', worse,
+		'--verdict', 'bad'], check=True)
+	call([AUTOOPT, 'validate', ext, '--round', '2', '--id', '1'])
+
+	after = autoopt.load_result(ext, 1)
+	suite.equal('a failing validation leaves the status alone',
+		after['status'], before['status'])
+	suite.equal('and the objective alone',
+		after['objective']['median'], before['objective']['median'])
+
+	best, best_id = autoopt.frontier(autoopt.all_results(ext), 'max')
+	suite.equal('and the frontier alone', best_id, 1)
+
+	out = call([AUTOOPT, 'summary', ext, '--round', '1'])
+	suite.check('the round summary carries the validation',
+		'External validation' in out, out[:400])
+	suite.check('and says it gated nothing',
+		'never gated on' in out, out[:400])
+
+	# A subagent validating its own iteration by number: files where it
+	# says, and no round record to confuse with the round's own.
+	add(ext, 2, 0.55)
+	mine = os.path.join(autoopt.iteration_dir(ext, 2), 'validation')
+	rounds_before = sorted(os.listdir(os.path.join(ext, 'validations')))
+	out = call([AUTOOPT, 'validate', ext, '--id', '2', '--out', mine])
+	suite.check('validate --id --out writes into the given directory',
+		os.path.exists(os.path.join(mine, 'record.json'))
+		and os.path.exists(os.path.join(mine, 'validation.json')),
+		out)
+	suite.equal('against the iteration named by number',
+		json.load(open(os.path.join(mine, 'record.json')))['iteration'], 2)
+	suite.equal('and records no round',
+		sorted(os.listdir(os.path.join(ext, 'validations'))),
+		rounds_before)
+	out = call([AUTOOPT, 'validate', ext, '--out', mine], expect=(1,))
+	suite.check('--out without --id refuses', '--id' in out, out)
+
+	# Retrying a validation must report this run's output, even if the
+	# validator fails before writing anything to the same directory.
+	with open(check, 'w') as handle:
+		handle.write('import sys\nsys.exit(7)\n')
+
+	call([AUTOOPT, 'validate', ext, '--round', '1', '--id', '0'],
+		expect=(0,))
+	retry = autoopt.load_validation(ext, 1)
+	suite.equal('the retry records the new iteration and exit code',
+		(retry['iteration'], retry['exit_code']), (0, 7))
+	suite.equal('the failed retry does not reuse the old verdict or data',
+		(retry['ok'], retry['measures'], retry['note']), (False, {}, ''))
+
+	call([AUTOOPT, 'validate', ext, '--id', '2', '--out', mine],
+		expect=(0,))
+	with open(os.path.join(mine, 'record.json')) as handle:
+		retry = json.load(handle)
+	suite.equal('a failed retry with --out also uses only new results',
+		(retry['exit_code'], retry['ok'], retry['measures']), (7, False, {}))
+
+
+def predictions(suite, base):
+	"""Predicted changes beside measured ones."""
+
+	print('\npredictions')
+	pred = make_search(os.path.join(base, 'predict'))
+	call([AUTOOPT, 'new', pred, '--id', '1', '--title', 'guess',
+		'--category', 'MISC', '--predict', '0.05', '--predict-basis',
+		'a sibling measured +0.05'])
+	directory = autoopt.iteration_dir(pred, 1)
+	bench(directory, 0.60)
+	call([RUNNER, directory])
+	got = autoopt.load_result(pred, 1)
+	suite.equal('the prediction reaches result.json', got.get('prediction'),
+		{'delta': 0.05, 'basis': 'a sibling measured +0.05'})
+	plain = add(pred, 2, 0.40)
+	suite.equal('an iteration made without --predict records none',
+		plain.get('prediction'), None)
+	out = call([AUTOOPT, 'summary', pred, '--round', '1'])
+	line = [l for l in out.splitlines() if 'iteration A1,' in l]
+	suite.check('the summary sets the prediction against the measurement',
+		bool(line) and 'predicted 0.05, measured 0.1' in line[0]
+		and 'a sibling measured +0.05' in line[0], line)
+	other = [l for l in out.splitlines() if 'iteration A2,' in l]
+	suite.check('and says nothing for an iteration without one',
+		bool(other) and 'predicted' not in other[0], other)
+
+
+# The sections in the order they run: a heading, and the functions under it. The
+# first few print their own headings.
+SECTIONS = (
+	(None, (run_basics, parallel_runs, minimising, one_search,
+		external_validation, predictions)),
+	('repository mode', (repo_mode,)),
+	('unit-test subsets', (test_subset, test_changed_test_settings)),
+	('idea miner', (idea_miner,)),
+	('task checks', (task_checks, compare_baseline_revision, harness_change,
+		cold_command_change)),
+	('automatic promotion', (auto_promotion, overlapping_validation)),
+	('bookkeeping: struck ideas and ledger corrections', (bookkeeping,)),
+	('setup: step 2 for a subagent', (setup_step,)),
+	('single count of runs', (single_count,)),
+	('measuring scripts', (measuring_scripts,)),
+	('shared compiler cache', (numba_cache,)),
+	('step 0 gate', (spec_gate,)),
+	('restore', (restore_guard,)),
+	('init --force', (init_force,)),
+	('no git identity', (no_identity,)),
+	('git without worktree add --orphan', (old_git,)),
+	('plain-mode excludes', (plain_excludes,)),
+	('GPU assignment', (device_queue,)),
+	('timeouts and interrupts', (process_groups,)),
+	('paths with a space', (spaces,)),
+	('JSON records', (json_files,)),
+	('small interface checks', (small_fixes, one_publisher, unlisted_publisher)),
+	('abandoned iterations', (abandoned_ids,)),
+	('controls', (leftover_controls,)),
+	('promoting off the root', (off_root_promote, changed_branch_promote)),
+	('settings changed after a measurement', (changed_settings,)),
+	('the unit-test suite is one commit', (suite_squashed,)),
+	('briefs, READMEs, bodies, summaries, config', (script_settings, reporting)),
+	('tree rules', (tree_rules,)),
+	('phase noise band', (phase_band,)),
+	('wait', (waiting,)),
+	('one run first', (one_run_first, resuming, watching, variants, profiling,
+		inventories, quiet_check, orchestrator_phases, tree_reference, token_audit,
+		perf_hooks, every_help, racy_index)),
+	('finish', (finishing,)),
+	('brief --next', (next_briefs,)),
+	('step 2 tools', (setup_tools,)),
+)
+
+
+def run_section(suite, base, section):
+	"""One section. A crash is a failed check that names it, and the sections
+	after it still run, on the environment and directory it started with."""
+
+	environment, directory = dict(os.environ), os.getcwd()
+
+	try:
+		section(suite, base)
+	except (Exception, SystemExit) as error:
+		traceback.print_exc()
+		suite.check('{} runs to its end'.format(section.__name__), False,
+			'{}: {}'.format(type(error).__name__, error))
+		os.environ.clear()
+		os.environ.update(environment)
+		os.chdir(directory)
+
+
 def main(argv=None):
-	# No options: the parser is there so --help prints this instead of
-	# running the suite.
-	argparse.ArgumentParser(description=__doc__,
-		formatter_class=argparse.RawDescriptionHelpFormatter).parse_args(argv)
+	parser = argparse.ArgumentParser(description=__doc__,
+		formatter_class=argparse.RawDescriptionHelpFormatter)
+	parser.add_argument('sections', nargs='*', metavar='SECTION',
+		help='only these, by function name (--list prints them)')
+	parser.add_argument('--list', action='store_true',
+		help='print the section names and stop')
+	args = parser.parse_args(argv)
+	known = [section.__name__ for _, group in SECTIONS for section in group]
+
+	if args.list:
+		print('\n'.join(known))
+		return 0
+
+	unknown = [name for name in args.sections if name not in known]
+
+	if unknown:
+		parser.error('no section {}: --list prints them'.format(
+			', '.join(unknown)))
 
 	suite = Suite()
 	base = os.path.realpath(tempfile.mkdtemp(prefix='autoopt-test-'))
 
 	try:
-		print('\nseeds')
-		search = make_search(os.path.join(base, 'seeds'), runs=3)
-		baseline = autoopt.load_result(search, 0)
-
-		better = add(search, 1, 0.60)
-		worse = add(search, 2, 0.30)
-
-		for name, result in (('the baseline', baseline), ('a better '
-				'iteration', better), ('a worse one', worse)):
-			suite.equal(name + ' runs the same seeds', seeds_of(result),
-				[0, 1, 2])
-
-		# Same seed, same benchmark, same number: the property the whole
-		# comparison rests on.
-		repeat = add(search, 3, 0.50)
-		suite.check('the same seed gives the same value in another iteration',
-			[round(v, 12) for v in repeat['objective']['values'][:3]]
-			== [round(v, 12) for v in baseline['objective']['values'][:3]],
-			'{} vs {}'.format(repeat['objective']['values'][:3],
-				baseline['objective']['values'][:3]))
-
-		print('\ndepth and median')
-		suite.equal('an iteration at the full count is confirmed',
-			(better['stage'], worse['stage']), ('confirmed', 'confirmed'))
-		suite.check('the objective is the median, not the best',
-			abs(better['objective']['median']
-				- statistics.median(better['objective']['values'])) < 1e-12
-			and better['objective']['median']
-				< max(better['objective']['values']))
-
-		print('\ngates and status')
-		broken = add(search, 4, 0.90, gate=2.0)
-		suite.equal('a broken gate fails the iteration however good',
-			broken['status'], 'gate-failed')
-		suite.equal('and it stops at the run that broke', broken['n_runs'], 1)
-		suite.equal('which is short of the full count', broken['stage'],
-			'screen')
-		suite.check('a gate-failed iteration is off the frontier',
-			autoopt.frontier(autoopt.all_results(search), 'max')[1]
-			!= broken['id'])
-
-		crashed = add(search, 5, 0.70, fail_on=1)
-		suite.equal('a crashed run makes the iteration an error',
-			crashed['status'], 'error')
-		suite.equal('and the seed is named', [f['seed']
-			for f in crashed['failures']], [1])
-
-		partial = add(search, 6, 0.99, runs=1)
-		suite.equal('an under-depth iteration is partial',
-			partial['status'], 'partial')
-		suite.check('and cannot hold the frontier despite the best score',
-			autoopt.frontier(autoopt.all_results(search), 'max')[1] != 6)
-
-		print('\nresuming')
-		directory = autoopt.iteration_dir(search, 1)
-		out = call([RUNNER, directory])
-		suite.check('finished seeds are not run again',
-			out.count('already done') == 3, out.count('already done'))
-		suite.equal('and a re-run keeps every run',
-			autoopt.load_result(search, 1)['n_runs'], 3)
-		suite.check('a re-run of the iteration holding the frontier does not '
-			'announce a new one', 'NEW FRONTIER' not in out
-			and 'still holds the frontier' in out, out[-300:])
-		directory = autoopt.iteration_dir(search, 7)
-		call([AUTOOPT, 'new', search, '--id', '7', '--title', 'iteration 7',
-			'--category', 'MISC'])
-		bench(directory, 0.80)
-		out = call([RUNNER, directory])
-		suite.check('a genuinely better iteration announces the new frontier '
-			'against the one it beat', 'NEW FRONTIER: 0.8' in out
-			and 'beats 0.6' in out, out[-300:])
-		out = call([RUNNER, directory, '--full-tests'])
-		suite.check('and its re-run does not announce it again',
-			'NEW FRONTIER' not in out, out[-300:])
-
-		print('\nresuming after a benchmark failed after writing metrics')
-		directory = autoopt.iteration_dir(search, 8)
-		call([AUTOOPT, 'new', search, '--id', '8', '--title', 'iteration 8',
-			'--category', 'MISC'])
-		bench(directory, 0.95)
-		with open(os.path.join(directory, 'bench.py'), 'a') as handle:
-			handle.write('\nif args.seed == 1:\n\traise SystemExit(7)\n')
-		call([RUNNER, directory], expect=(2,))
-		out = call([RUNNER, directory])
-		result = autoopt.load_result(search, 8)
-		suite.equal('retry records the failure again', result['status'], 'error')
-		suite.equal('retry reports the failing seed and exit code',
-			[(failure['seed'], failure['error']) for failure in result['failures']],
-			[(1, 'exit code 7')])
-		suite.check('retry reuses the successful seed only',
-			'seed 0: already done' in out and 'seed 1: already done' not in out,
-			out)
-
-		# Leave the files interrupted serial and parallel runners would
-		# have saved. Both candidates are now below the frontier.
-		add(search, 9, 0.70)
-		for identifier, missing in ((1, (1, 2)), (9, (1,))):
-			directory = autoopt.iteration_dir(search, identifier)
-			saved = os.path.join(base, 'saved-{}'.format(identifier))
-			os.mkdir(saved)
-			os.rename(os.path.join(directory, 'result.json'),
-				os.path.join(saved, 'result.json'))
-			for seed in missing:
-				name = 'seed-{}'.format(seed)
-				os.rename(os.path.join(directory, 'runs', name),
-					os.path.join(saved, name))
-
-			out = call([RUNNER, directory])
-			resumed = autoopt.load_result(search, identifier)
-			suite.check('a resumed iteration measures only missing seeds',
-				out.count('already done') == 3 - len(missing) and all(
-					'seed {}: score'.format(seed) in out for seed in missing),
-				out)
-			suite.equal('and retains all three',
-				(resumed['status'], resumed['stage'], seeds_of(resumed)),
-				('ok', 'confirmed', [0, 1, 2]))
-
-		print('\nparallel runs')
-		# Six runs that sleep a second each. Serially that is >= 6s; four at
-		# a time it should be about half that, and the record must come back
-		# in seed order however the pool finished.
-		import time as clock
-		wide = os.path.join(base, 'wide')
-		os.makedirs(wide, exist_ok=True)
-		call([AUTOOPT, 'init', wide, '--task', 'test',
-			'--command', 'python3 bench.py --seed {seed} --out {out}',
-			'--objective', 'score', '--direction', 'max', '--no-gpu',
-			'--runs', '6', '--gpus-per-agent', '4'])
-
-		search_wide = os.path.join(wide, 'autooptimize')
-		bench(autoopt.iteration_dir(search_wide, 0), 0.50, sleep=1)
-
-		started = clock.time()
-		call([RUNNER, autoopt.iteration_dir(search_wide, 0)])
-		elapsed = clock.time() - started
-
-		result = autoopt.load_result(search_wide, 0)
-		suite.equal('every seed ran', result['n_runs'], 6)
-		suite.equal('the record is in seed order',
-			[run['seed'] for run in result['runs']], [0, 1, 2, 3, 4, 5])
-		suite.check('four at a time beat six serially',
-			elapsed < 5.0, '{:.1f}s for 6 one-second runs'.format(elapsed))
-		suite.check('the median is unaffected by completion order',
-			abs(result['objective']['median']
-				- statistics.median(result['objective']['values'])) < 1e-12)
-
-		print('\nminimising')
-		low = make_search(os.path.join(base, 'min'), runs=3,
-			direction='min')
-		call([AUTOOPT, 'new', low, '--id', '1', '--title', 'lower',
-			'--category', 'MISC'])
-		bench(autoopt.iteration_dir(low, 1), 0.20)
-		call([RUNNER, autoopt.iteration_dir(low, 1)])
-		suite.equal('lower wins when direction is min',
-			autoopt.frontier(autoopt.all_results(low), 'min')[1], 1)
-
-		print('\nlabels')
-		multi = make_search(os.path.join(base, 'multi'))
-		add(multi, 1, 0.60)
-		add(multi, 2, 0.70)
-		call([AUTOOPT, 'promote', multi, '--id', '2'])
-		add(multi, 3, 0.65)
-		add(multi, 4, 0.66)
-		results = autoopt.all_results(multi)
-		suite.equal('the frontier is seeded by the baseline',
-			autoopt.search_frontier(multi, results, 'max')[1], 2)
-
-		named = make_search(os.path.join(base, 'labels'))
-		add(named, 1, 0.60)
-		add(named, 2, 0.70)
-		call([AUTOOPT, 'promote', named, '--id', 'A2'])
-		add(named, 3, 0.75)
-		out = call([AUTOOPT, 'status', named])
-		suite.check('the status table names an iteration with its label',
-			any(line.startswith('A3') for line in out.splitlines()), out)
-		suite.check('and the root line too', 'root=A2' in out,
-			out.splitlines()[0])
-		out = call([AUTOOPT, 'promote', named, '--id', 'A3'], expect=(0,))
-		suite.check('promote takes A3', 'iteration A3' in out, out)
-		out = call([AUTOOPT, 'promote', named, '--id', 'B3'], expect=(1,))
-		suite.check('and refuses B3: every label carries A',
-			'every label is A3' in out, out)
-		out = call([AUTOOPT, 'new', named, '--id', 'B9', '--title', 'x',
-			'--category', 'MISC'], expect=(1,))
-		suite.check('new --id B9 is refused', 'labels are A9' in out
-			and not os.path.exists(autoopt.iteration_dir(named, 9)), out)
-		out = call([AUTOOPT, 'new', named, '--id', 'A9', '--parent', 'A3',
-			'--title', 'x', '--category', 'MISC'])
-		suite.equal('new takes labels for --id and --parent',
-			autoopt.load_meta(named, 9)['parent'], 3)
-		out = call([AUTOOPT, 'path', named, '--id', 'A3'])
-		suite.check('path prints labels', 'A0 -> A2 -> A3' in out,
-			out.splitlines()[0])
-
-		print('\nprune: regenerable outputs')
-		pr_search = make_search(os.path.join(base, 'prune-outputs'))
-		call([AUTOOPT, 'new', pr_search, '--id', '1', '--title', 'frontier',
-			'--category', 'MISC'])
-		kept_dir = autoopt.iteration_dir(pr_search, 1)            # protected: the frontier
-		with open(os.path.join(kept_dir, 'data.npy'), 'w') as out:
-			out.write('tracked')                                   # committed by the runner: code
-		bench(kept_dir, 0.60)
-		call([RUNNER, kept_dir])
-		def touch(*parts):
-			path = os.path.join(*parts)
-			os.makedirs(os.path.dirname(path), exist_ok=True)
-			with open(path, 'w') as out:
-				out.write('x' * 1000)
-			return path
-		probe_out = touch(kept_dir, 'probe', 'variant_out.npz')
-		prediction = touch(kept_dir, 'runs', 'seed-0', 'predictions.npy')
-		other = touch(pr_search, 'elsewhere', 'r1', 'reference', 'seed-0.npz')
-		call([AUTOOPT, 'new', pr_search, '--id', '5', '--title', 'running',
-			'--category', 'MISC'])
-		running_out = touch(autoopt.iteration_dir(pr_search, 5), 'probe', 'out.npz')
-		report = call([AUTOOPT, 'prune', pr_search])
-		suite.check('prune reports the regenerable outputs without deleting',
-			'saved output array' in report and os.path.exists(probe_out), report)
-		call([AUTOOPT, 'prune', pr_search, '--apply'])
-		suite.check('it deletes outputs from a protected iteration',
-			not os.path.exists(probe_out) and not os.path.exists(prediction), '')
-		suite.check('and keeps tracked code, a folder that is not an '
-			'iteration\'s and a running iteration', os.path.exists(os.path.join(
-			kept_dir, 'data.npy')) and os.path.exists(other) and
-			os.path.exists(running_out), '')
-		probe_out = touch(kept_dir, 'probe', 'variant_out.npz')
-		autoopt.OUTPUT_FINDERS.append(lambda root, extensions: [other])
-		plan = autoopt.prune_plan(pr_search, autoopt.load_config(pr_search),
-			set(), set())
-		autoopt.OUTPUT_FINDERS.pop()
-		suite.check('a registered finder adds its outputs to the plan',
-			other in plan['outputs'] and probe_out in plan['outputs'], plan[
-			'outputs'])
-		keep = touch(kept_dir, 'probe', 'again.npz')
-		call([AUTOOPT, 'prune', pr_search, '--apply', '--keep-outputs'])
-		suite.check('--keep-outputs leaves them', os.path.exists(keep), '')
-
-		print('\nworking subagents and overdue summaries')
-		ws = make_search(os.path.join(base, 'working'))
-		add(ws, 1, 0.60)
-		call([AUTOOPT, 'promote', ws, '--id', '1'])        # round 1 closes, all settled
-		out = call([AUTOOPT, 'status', ws])
-		suite.check('status reminds when a closed, settled round has no summary',
-			'summary overdue for round(s) 1' in out, out)
-		call([AUTOOPT, 'summary', ws, '--round', '1'])
-		out = call([AUTOOPT, 'status', ws])
-		suite.check('and stops once the summary exists', 'summary overdue' not in out, out)
-		add(ws, 2, 0.40)                     # measured; no README yet
-		call([AUTOOPT, 'new', ws, '--id', '3', '--title', 'in flight',
-			'--category', 'MISC'])                       # running: no result yet
-		out = call([AUTOOPT, 'status', ws])
-		suite.check('status lists subagents still working, running and finishing',
-			'A3 running' in out and 'A2 finishing' in out, out)
-		old = time.time() - 3000
-		for d in (autoopt.iteration_dir(ws, 3),):
-			for base_, _, names in os.walk(d):
-				for name in names:
-					os.utime(os.path.join(base_, name), (old, old))
-		out = call([AUTOOPT, 'status', ws])
-		suite.check('and flags one silent for over 15 minutes as STALLED',
-			'A3 running' in out and ', STALLED)' in out, out)
-
-		print('\nreset')
-		# A round summary, and an iteration whose round is not 1,
-		# so the reset has something of every kind to clean.
-		call([AUTOOPT, 'summary', multi, '--round', '1'])
-		before = autoopt.load_result(multi, 2)['objective']['median']
-
-		out = call([AUTOOPT, 'reset', multi, '--keep', '0,3',
-			'--new-root', '3'])
-		suite.check('reset reports without --apply',
-			'Nothing removed' in out, out)
-		suite.equal('and removes nothing',
-			len(autoopt.iteration_ids(multi)), 5)
-
-		call([AUTOOPT, 'reset', multi, '--keep', '0,3', '--new-root', '3',
-			'--apply'])
-
-		suite.equal('reset keeps exactly what was asked for',
-			autoopt.iteration_ids(multi), [0, 3])
-		suite.equal('the kept measurement survives',
-			autoopt.load_result(multi, 0)['objective']['median'] is not None,
-			True)
-		suite.equal('every kept iteration returns to round 1, and A0 keeps '
-			'round 0 in result.json and meta.json', [autoopt.load_result(multi,
-				i)['round'] for i in (0, 3)] + [autoopt.load_meta(multi, 0)[
-				'round']], [0, 1, 0])
-
-		state = autoopt.load_state(multi)
-		suite.equal('the state is rebuilt on the new root, on round 1',
-			(state['root'], state['round']), (3, 1))
-
-		branches = autoopt.git('-C', os.path.join(multi, 'repo.git'),
-			'branch', '--format=%(refname:short)').split()
-		suite.equal('only the kept branches remain', sorted(branches),
-			['autoopt/0', 'autoopt/3'])
-
-		loose = autoopt.git('-C', os.path.join(multi, 'repo.git'),
-			'count-objects', '-v')
-		suite.check('unreachable objects are pruned',
-			'count: 0' in loose, loose.strip())
-
-		suite.equal('the round summaries are gone',
-			os.listdir(os.path.join(multi, 'rounds')), [])
-
-		# The point of all of it: the search still runs.
-		add(multi, 4, 0.55)
-		results = autoopt.all_results(multi)
-		state = autoopt.load_state(multi)
-		suite.equal('the search still runs after a reset',
-			autoopt.load_result(multi, 4)['status'], 'ok')
-		suite.equal('and is still judged against the kept frontier',
-			autoopt.search_frontier(multi, results, 'max')[1], 3)
-
-		out = call([AUTOOPT, 'reset', multi, '--keep', '99'], expect=(1,))
-		suite.check('reset refuses an id that does not exist',
-			'does not exist' in out, out)
-
-		# --- external validation ------------------------------------
-		# Optional, run once a round against the root, recorded and never
-		# gated on. The property that matters most is the sign-off: it can
-		# be slow and it is the user's compute.
-		print('\nexternal validation')
-
-		check = os.path.join(base, 'validation.py')
-
-		with open(check, 'w') as handle:
-			handle.write(
-				'import json, os, sys, argparse\n'
-				'p = argparse.ArgumentParser()\n'
-				"p.add_argument('--out', required=True)\n"
-				"p.add_argument('--iteration', default='')\n"
-				"p.add_argument('--verdict', default='good')\n"
-				'a = p.parse_args()\n'
-				'os.makedirs(a.out, exist_ok=True)\n'
-				"json.dump({'measures': {'n_datasets': 12,\n"
-				"	'n_mismatches_all': 0 if a.verdict == 'good' else 7},\n"
-				"	'ok': a.verdict == 'good', 'note': 'synthetic'},\n"
-				"	open(os.path.join(a.out, 'validation.json'), 'w'))\n")
-
-		# init refuses a command that cannot be substituted.
-		bad = os.path.join(base, 'badval')
-		os.makedirs(bad, exist_ok=True)
-		out = call([AUTOOPT, 'init', bad, '--task', 't',
-			'--command', 'python3 bench.py --seed {seed} --out {out}',
-			'--objective', 'score', '--direction', 'max', '--no-gpu',
-			'--validation-command', 'python3 validation.py',
-			'--validation-measures', 'n_datasets'], expect=(1,))
-		suite.check('init refuses a validation command without {iteration}',
-			'{iteration}' in out, out)
-
-		nomeasure = os.path.join(base, 'nomeasure')
-		os.makedirs(nomeasure, exist_ok=True)
-		out = call([AUTOOPT, 'init', nomeasure, '--task', 't',
-			'--command', 'python3 bench.py --seed {seed} --out {out}',
-			'--objective', 'score', '--direction', 'max', '--no-gpu',
-			'--validation-command',
-			'python3 v.py --iteration {iteration} --out {out}'], expect=(1,))
-		suite.check('and one that measures nothing',
-			'measures' in out, out)
-
-		ext = make_search(os.path.join(base, 'ext'),
-			validation_command='python3 {} --out {{out}} --iteration '
-				'{{iteration}}'.format(check),
-			validation_measures='n_datasets,n_mismatches_all',
-			validation_note='12 synthetic databases')
-
-		config = autoopt.load_config(ext)
-		suite.check('init records the validation unapproved',
-			config['external_validation']['approved'] is False,
-			json.dumps(config['external_validation']))
-
-		out = call([AUTOOPT, 'validate', ext], expect=(1,))
-		suite.check('validate refuses without sign-off',
-			'not been approved' in out, out)
-		suite.check('and says whose decision it is',
-			"user's compute" in out, out)
-		suite.check('and nothing was written',
-			not os.path.exists(os.path.join(ext, 'validations')),
-			str(os.listdir(ext)))
-
-		out = call([AUTOOPT, 'validate', ext, '--approve'])
-		suite.check('--approve records the sign-off',
-			autoopt.load_config(ext)['external_validation']['approved'],
-			out)
-		suite.check('and runs nothing',
-			not os.path.exists(os.path.join(ext, 'validations')), out)
-
-		out = call([AUTOOPT, 'validate', ext, '--approve', '--round', '1'],
-			expect=(1,))
-		suite.check('--approve with a flag for the run refuses',
-			'runs nothing' in out, out)
-
-		add(ext, 1, 0.60)
-		call([AUTOOPT, 'promote', ext, '--id', '1'])
-
-		out = call([AUTOOPT, 'validate', ext, '--round', '1', '--id', '1'])
-		record = autoopt.load_validation(ext, 1)
-
-		suite.check('validate writes the round record', record is not None,
-			out)
-		suite.equal('against the iteration it was given',
-			record['iteration'], 1)
-		suite.equal('and carries the measures the script emitted',
-			record['measures']['n_datasets'], 12)
-		suite.check('the block says it is not a gate',
-			'not a gate' in out, out)
-
-		before = autoopt.load_result(ext, 1)
-
-		# A failing validation is a finding, not a verdict.
-		call([AUTOOPT, 'validate', ext, '--round', '2', '--id', '1'])
-		worse = os.path.join(ext, 'validations', 'round-2')
-		os.makedirs(worse, exist_ok=True)
-		subprocess.run([sys.executable, check, '--out', worse,
-			'--verdict', 'bad'], check=True)
-		call([AUTOOPT, 'validate', ext, '--round', '2', '--id', '1'])
-
-		after = autoopt.load_result(ext, 1)
-		suite.equal('a failing validation leaves the status alone',
-			after['status'], before['status'])
-		suite.equal('and the objective alone',
-			after['objective']['median'], before['objective']['median'])
-
-		best, best_id = autoopt.frontier(autoopt.all_results(ext), 'max')
-		suite.equal('and the frontier alone', best_id, 1)
-
-		out = call([AUTOOPT, 'summary', ext, '--round', '1'])
-		suite.check('the round summary carries the validation',
-			'External validation' in out, out[:400])
-		suite.check('and says it gated nothing',
-			'never gated on' in out, out[:400])
-
-		# A subagent validating its own iteration by number: files where it
-		# says, and no round record to confuse with the round's own.
-		add(ext, 2, 0.55)
-		mine = os.path.join(autoopt.iteration_dir(ext, 2), 'validation')
-		rounds_before = sorted(os.listdir(os.path.join(ext, 'validations')))
-		out = call([AUTOOPT, 'validate', ext, '--id', '2', '--out', mine])
-		suite.check('validate --id --out writes into the given directory',
-			os.path.exists(os.path.join(mine, 'record.json'))
-			and os.path.exists(os.path.join(mine, 'validation.json')),
-			out)
-		suite.equal('against the iteration named by number',
-			json.load(open(os.path.join(mine, 'record.json')))['iteration'], 2)
-		suite.equal('and records no round',
-			sorted(os.listdir(os.path.join(ext, 'validations'))),
-			rounds_before)
-		out = call([AUTOOPT, 'validate', ext, '--out', mine], expect=(1,))
-		suite.check('--out without --id refuses', '--id' in out, out)
-
-		# Retrying a validation must report this run's output, even if the
-		# validator fails before writing anything to the same directory.
-		with open(check, 'w') as handle:
-			handle.write('import sys\nsys.exit(7)\n')
-
-		call([AUTOOPT, 'validate', ext, '--round', '1', '--id', '0'],
-			expect=(0,))
-		retry = autoopt.load_validation(ext, 1)
-		suite.equal('the retry records the new iteration and exit code',
-			(retry['iteration'], retry['exit_code']), (0, 7))
-		suite.equal('the failed retry does not reuse the old verdict or data',
-			(retry['ok'], retry['measures'], retry['note']), (False, {}, ''))
-
-		call([AUTOOPT, 'validate', ext, '--id', '2', '--out', mine],
-			expect=(0,))
-		with open(os.path.join(mine, 'record.json')) as handle:
-			retry = json.load(handle)
-		suite.equal('a failed retry with --out also uses only new results',
-			(retry['exit_code'], retry['ok'], retry['measures']), (7, False, {}))
-
-		print('\npredictions')
-		pred = make_search(os.path.join(base, 'predict'))
-		call([AUTOOPT, 'new', pred, '--id', '1', '--title', 'guess',
-			'--category', 'MISC', '--predict', '0.05', '--predict-basis',
-			'a sibling measured +0.05'])
-		directory = autoopt.iteration_dir(pred, 1)
-		bench(directory, 0.60)
-		call([RUNNER, directory])
-		got = autoopt.load_result(pred, 1)
-		suite.equal('the prediction reaches result.json', got.get('prediction'),
-			{'delta': 0.05, 'basis': 'a sibling measured +0.05'})
-		plain = add(pred, 2, 0.40)
-		suite.equal('an iteration made without --predict records none',
-			plain.get('prediction'), None)
-		out = call([AUTOOPT, 'summary', pred, '--round', '1'])
-		line = [l for l in out.splitlines() if 'iteration A1,' in l]
-		suite.check('the summary sets the prediction against the measurement',
-			bool(line) and 'predicted 0.05, measured 0.1' in line[0]
-			and 'a sibling measured +0.05' in line[0], line)
-		other = [l for l in out.splitlines() if 'iteration A2,' in l]
-		suite.check('and says nothing for an iteration without one',
-			bool(other) and 'predicted' not in other[0], other)
-
-		print('\nrepository mode')
-		repo_mode(suite, base)
-
-		print('\nunit-test subsets')
-		test_subset(suite, base)
-		test_changed_test_settings(suite, base)
-
-		print('\nidea miner')
-		idea_miner(suite, base)
-
-		print('\ntask checks')
-		task_checks(suite, base)
-		compare_baseline_revision(suite, base)
-		harness_change(suite, base)
-		cold_command_change(suite, base)
-
-		print('\nautomatic promotion')
-		auto_promotion(suite, base)
-		overlapping_validation(suite, base)
-
-		print('\nbookkeeping: struck ideas and ledger corrections')
-		bookkeeping(suite, base)
-
-		print('\nsetup: step 2 for a subagent')
-		setup_step(suite, base)
-
-		print('\nsingle count of runs')
-		single_count(suite, base)
-
-		print('\nmeasuring scripts')
-		measuring_scripts(suite, base)
-
-		print('\nshared compiler cache')
-		numba_cache(suite, base)
-
-
-		print('\nstep 0 gate')
-		spec_gate(suite, base)
-
-		print('\nrestore')
-		restore_guard(suite, base)
-
-		print('\ninit --force')
-		init_force(suite, base)
-
-		print('\nno git identity')
-		no_identity(suite, base)
-
-		print('\ngit without worktree add --orphan')
-		old_git(suite, base)
-
-		print('\nplain-mode excludes')
-		plain_excludes(suite, base)
-
-		print('\nGPU assignment')
-		if sys.platform.startswith('linux'):
-			device_queue(suite, base)
-
-		print('\ntimeouts and interrupts')
-		process_groups(suite, base)
-
-		print('\npaths with a space')
-		spaces(suite, base)
-
-		print('\nJSON records')
-		json_files(suite, base)
-
-		print('\nsmall interface checks')
-		small_fixes(suite, base)
-		one_publisher(suite, base)
-		unlisted_publisher(suite, base)
-
-		print('\nabandoned iterations')
-		abandoned_ids(suite, base)
-
-		print('\ncontrols')
-		leftover_controls(suite, base)
-
-		print('\npromoting off the root')
-		off_root_promote(suite, base)
-		changed_branch_promote(suite, base)
-
-		print('\nsettings changed after a measurement')
-		changed_settings(suite, base)
-
-		print('\nthe unit-test suite is one commit')
-		suite_squashed(suite, base)
-
-		print('\nbriefs, READMEs, bodies, summaries, config')
-		script_settings(suite, base)
-		reporting(suite, base)
-
-		print('\ntree rules')
-		tree_rules(suite, base)
-
-		print('\nphase noise band')
-		phase_band(suite, base)
-
-		print('\nwait')
-		waiting(suite, base)
-
-		print('\none run first')
-		one_run_first(suite, base)
-		resuming(suite, base)
-		watching(suite, base)
-		variants(suite, base)
-		profiling(suite, base)
-		inventories(suite, base)
-		quiet_check(suite, base)
-		orchestrator_phases(suite, base)
-		tree_reference(suite, base)
-		token_audit(suite, base)
-		perf_hooks(suite, base)
-		every_help(suite, base)
-		racy_index(suite, base)
-
-		print('\nfinish')
-		finishing(suite, base)
-
-		print('\nbrief --next')
-		next_briefs(suite, base)
-
-		print('\nstep 2 tools')
-		setup_tools(suite, base)
+		for heading, group in SECTIONS:
+			chosen = [section for section in group if not args.sections
+				or section.__name__ in args.sections]
+
+			if chosen and heading:
+				print('\n' + heading)
+
+			for section in chosen:
+				run_section(suite, base, section)
 
 	finally:
 		shutil.rmtree(base, ignore_errors=True)
