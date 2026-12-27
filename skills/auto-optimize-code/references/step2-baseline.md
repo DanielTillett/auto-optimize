@@ -390,7 +390,6 @@ user's*) rather than choosing silently. The gap is often orders of magnitude.
 - **Pair a numeric gate with an observer for the decision it feeds**, such as
   how many elements cross the significance threshold anybody applies. A
   change that moves that observer while passing the gate goes to the user.
-
 - **The threshold holds for the data it was computed on.** Check it on the
   edge cases of `references/step2-checks.md` (*Write the checks*) too: an
   absolute one that fits values in [0, 1] can be out of reach at 1e7.

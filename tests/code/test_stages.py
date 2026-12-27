@@ -127,6 +127,17 @@ def handoffs(suite):
 	name, kind, text = step(dict(done, root=4), auto)
 	suite.check('so does its parent\'s, when the winner has none', kind ==
 		'stop' and 'of A2, round 3' in text, text)
+	name, kind, text = step(kept, {'stop': 'auto'})
+	suite.check('with no criterion reached, the next phase carries it, for an '
+		'ending the session decides on', kind == 'agent' and ' loop ' in text
+		and 'of A2, round 3' in text and 'ask before ending' in text, text)
+	put(os.path.join(root, 'iterations', '2', 'result.json'), {'id': 2,
+		'status': 'ok', 'objective': {'median': 0.5}})
+	config['floor'] = 1.0
+	name, kind, text = step(kept, {'stop': 'auto'})
+	suite.check('and so does the question at the floor', kind == 'stop' and
+		'--reason floor' in text and 'of A2, round 3' in text, text)
+	del config['floor']
 	shutil.rmtree(os.path.join(root, 'validations'))
 	shutil.rmtree(os.path.join(root, 'iterations'))
 

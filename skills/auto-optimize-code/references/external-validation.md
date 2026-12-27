@@ -21,10 +21,10 @@ one, or one of size 1.
 - **A bad result goes to the user, and nothing else changes.** Tell them
   with the round's summary, which carries the record. `ended.md` carries the
   winner's (its nearest validated ancestor's when it has none), and when that
-  one failed, `stages.py next` asks before ending the
-  search, even under `after.stop=auto`. Do not revert the root, do not turn the check into a gate
-  mid-search, and do not carry on as if it passed. Bit-exact on the
-  benchmark and wrong on a wider set is the finding.
+  one failed, `stages.py next` says so and the user is asked before the search
+  ends, even under `after.stop=auto`. Do not revert the root, do not turn the
+  check into a gate mid-search, and do not carry on as if it passed. Bit-exact
+  on the benchmark and wrong on a wider set is the finding.
 - **Name the round and the iteration it ran against.**
 
 ## Choosing one
