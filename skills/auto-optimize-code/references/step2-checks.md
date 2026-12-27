@@ -18,6 +18,20 @@ writes checks only for paths they cannot reach:
 | `checks.build` | `{src}` | compiled code only: a command (not a file under `checks/`) that builds that exported tree in place exactly as the harness builds a worktree, the same compiler, flags and toolchain; what `variant` builds a subagent's copies with | 0 |
 | `profile_call.py` (never `profile.py`, which shadows the standard library's `profile` that `cProfile` imports, since a script's own directory comes first on the import path) | `{src}`, `{out}` (a scratch directory) | prints where one benchmark call spends its time on that tree: one line per function or stage, `<share of the call>  <file>:<function>`, largest first, at most 60 lines. Python: cProfile's cumulative time over the call's total; compiled code: a sampling profiler (`perf`, or one that needs no privileges where `perf` is blocked); numba: wrap a dispatcher to time it only after the warm-up call, since a jitted caller compiled later sees the wrapper, a Python object, and fails to type, which breaks the profile on every new jitted helper. What `promote` runs on each new root, so the miner's *Gain* and each brief's premise come from the root being changed, not from A0 | 0 |
 
+**Edge cases a fast rewrite gets wrong**, for `compare.py` to include where the
+input can hold them:
+
+- **Floating-point values:** NaN, inf and `-0.0`; values shifted by a large
+  constant; one value far larger than the rest; an input longer than the
+  benchmark's. A prefix sum spreads one NaN to every later position. Count a
+  NaN in only one of the two outputs as a difference: `nanmax` hides it.
+- **Text formats:** `\r\n` line endings, no newline at the end, blank lines, and
+  a separator inside a field, such as `>` inside a FASTA header.
+
+When A0 and the change you accept in the gate's proof differ on one of these,
+ask the user whether that input matters (`setup --ask`). If it does not,
+leave it out and say so on *Gate proof*.
+
 The public functions are the second group because the benchmark calls one
 entry point: a change to a shared helper can keep its output identical and
 break every other caller (`references/subagent.md`, *Off-benchmark callers of the code you are

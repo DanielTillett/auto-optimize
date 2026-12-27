@@ -15,8 +15,10 @@ one that does the same. Where this file and another differ, this one holds.
   cannot, the main session runs each phase itself: run `autoopt.py loop
   $WORK`, spawn nothing, and follow the `briefs/loop-<n>.md` it wrote. Until
   `loop --done` closes the phase, go by that file rather than
-  `stages.py next`, which waits for an orchestrator's report. What the file
-  hands back to the main session goes straight to the user.
+  `stages.py next`, which waits for an orchestrator's report. An iteration's
+  report reaching you is then expected: carry on with the loop, and do not run
+  `loop --force`. What the file hands back to the main session goes straight to
+  the user.
 - **In Antigravity, spawn with `TypeName: "self"`**, a copy of the calling
   agent with the same tools. A `research` subagent cannot edit files or spawn
   its own.

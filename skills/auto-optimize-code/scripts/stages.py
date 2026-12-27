@@ -504,10 +504,23 @@ def search_action(work, root, state, config, after, rows):
 			state['loop'] or {}).get('phase', '?'), ao, work))
 
 	word = stop_word(root, config, state, after)
+	validated = autoopt.last_validation(root, state.get('root'))
+	invalid = validated and not validated.get('ok')
+	# Ends the two moves below that do not ask about it themselves.
+	warning = '. {}: show the user the record, and ask before ending the ' \
+		'search for any reason'.format(autoopt.validation_line(root,
+		validated)) if invalid else ''
 
 	if word is None:
 		return 'agent', ('python3 {} loop {}; spawn the orchestrator from '
-			'its prompt'.format(ao, work))
+			'its prompt'.format(ao, work)) + warning
+
+	if invalid and word != 'floor':
+		return 'stop', ('the search reached `{}`, and an external validation '
+			'failed. {}. Show the user the record and ask whether to end '
+			'anyway (python3 {} end {} --reason {} --background) or go on'
+			.format(word, autoopt.validation_line(root, validated), ao, work,
+			word))
 
 	if after['stop'] == 'auto' and word != 'floor':
 		return 'run', 'python3 {} end {} --reason {} --background'.format(
@@ -520,7 +533,8 @@ def search_action(work, root, state, config, after, rows):
 			'on a larger input seeded from this root (references/changes.md), '
 			'or go on here with a lower floor or none (python3 {1} config {2} '
 			'--set floor=<lower, or 0> --reason "<their words>", then '
-			'`stages.py next` again)'.format(config.get('floor'), ao, work))
+			'`stages.py next` again)'.format(config.get('floor'), ao, work)
+			) + warning
 
 	return 'stop', ('the search reached `{}`: ask the user whether to end '
 		'it (after.stop is ask), then python3 {} end {} --reason {} '
