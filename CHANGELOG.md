@@ -107,6 +107,11 @@ runs again (`check --id`) against newly cached A0 outputs.
   when another iteration is promoted meanwhile, and a validator that crashes
   is no longer recorded with an earlier run's result (#21, #28). Thanks
   @rpinho!
+- `ended.md` carries the winner's external validation, and `stages.py next`
+  asks before ending on one that failed, even under `after.stop=auto`. A search
+  could end without mentioning it. The compare's edge cases now name NaN,
+  shifted values, line endings and separators inside fields (#11). Thanks
+  @rpinho!
 - The worst value reported for a `<` or `>` gate is the one closest to failing.
   It was the one furthest from it; whether the gate passed was right (#15).
   Thanks @rpinho!

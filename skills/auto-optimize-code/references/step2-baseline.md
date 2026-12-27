@@ -390,6 +390,9 @@ user's*) rather than choosing silently. The gap is often orders of magnitude.
 - **Pair a numeric gate with an observer for the decision it feeds**, such as
   how many elements cross the significance threshold anybody applies. A
   change that moves that observer while passing the gate goes to the user.
+- **The threshold holds for the data it was computed on.** Check it on the
+  edge cases of `references/step2-checks.md` (*Write the checks*) too: an
+  absolute one that fits values in [0, 1] can be out of reach at 1e7.
 
 **A tolerance is a budget that iterations spend.** Each iteration's README
 says how much of it the iteration used. An idea that spends most of it in one

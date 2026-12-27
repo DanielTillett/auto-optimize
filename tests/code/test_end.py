@@ -186,6 +186,11 @@ def main():
 			and not os.path.exists(os.path.join(search, 'ended.json')), out)
 
 		# The ending.
+		for number, iteration, ok in ((1, 1, True), (2, 2, False)):
+			path = autoopt.validation_path(search, number)
+			os.makedirs(os.path.dirname(path), exist_ok=True)
+			autoopt.write_json(path, {'round': number, 'iteration': iteration,
+				'seconds': 1.0, 'ok': ok, 'measures': {'mismatches': 7}})
 		code, out = run_end(search, reason='noise')
 		ended = autoopt.read_json(os.path.join(search, 'ended.json'))
 		results = {i: autoopt.load_result(search, i) for i in (0, 1, 2, 3)}
@@ -213,6 +218,18 @@ def main():
 			ended['round_summary'])
 
 		summary = read(os.path.join(search, 'ended.md'))
+		suite.check('and carries the winner\'s failed validation, which did '
+			'not stop the end', '- External validation of A2, round 2: NEEDS '
+			'ATTENTION (mismatches 7).' in summary, summary)
+		config = autoopt.read_json(os.path.join(search, 'config.json'))
+		autoopt.write_json(os.path.join(search, 'config.json'), dict(config,
+			external_validation={'command': 'true {iteration} {out}',
+			'measures': ['mismatches'], 'approved': True}))
+		tr.call([AUTOOPT, 'validate', search, '--round', '3', '--id', '2'])
+		suite.check('a validation after the end is in ended.md too',
+			'- External validation of A2, round 3: ok.' in read(os.path.join(
+			search, 'ended.md')), read(os.path.join(search, 'ended.md')))
+		autoopt.write_json(os.path.join(search, 'config.json'), config)
 		suite.check('ended.md grades the gain, the gates and the categories',
 			'from {} in A0 to {} in A2'.format(autoopt.fmt(results[0][
 			'objective']['median']), autoopt.fmt(results[2]['objective'][

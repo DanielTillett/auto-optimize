@@ -105,6 +105,42 @@ def handoffs(suite):
 		kind == 'run' and ' end ' in text and '--reason budget' in text
 		and '--background' in text, text)
 
+	def validated(number, iteration, ok):
+		put(autoopt.validation_path(root, number), {'round': number,
+			'iteration': iteration, 'seconds': 1.0, 'ok': ok, 'measures':
+			{'mismatches': 0 if ok else 7}})
+
+	auto = {'budget_hours': 0.001, 'stop': 'auto'}
+	kept = dict(done, root=2)
+	for one, parent in ((1, 0), (2, 1), (4, 2)):
+		put(os.path.join(root, 'iterations', str(one), 'meta.json'), {'id': one,
+			'parent': parent})
+	validated(1, 1, False)
+	validated(2, 2, True)
+	suite.equal('a failed validation of an earlier root does not hold it',
+		step(kept, auto)[1], 'run')
+	validated(3, 2, False)
+	name, kind, text = step(kept, auto)
+	suite.check('the winner\'s failed validation asks, even under auto',
+		kind == 'stop' and 'round 3' in text and 'mismatches 7' in text
+		and ' end ' in text, text)
+	name, kind, text = step(dict(done, root=4), auto)
+	suite.check('so does its parent\'s, when the winner has none', kind ==
+		'stop' and 'of A2, round 3' in text, text)
+	name, kind, text = step(kept, {'stop': 'auto'})
+	suite.check('with no criterion reached, the next phase carries it, for an '
+		'ending the session decides on', kind == 'agent' and ' loop ' in text
+		and 'of A2, round 3' in text and 'ask before ending' in text, text)
+	put(os.path.join(root, 'iterations', '2', 'result.json'), {'id': 2,
+		'status': 'ok', 'objective': {'median': 0.5}})
+	config['floor'] = 1.0
+	name, kind, text = step(kept, {'stop': 'auto'})
+	suite.check('and so does the question at the floor', kind == 'stop' and
+		'--reason floor' in text and 'of A2, round 3' in text, text)
+	del config['floor']
+	shutil.rmtree(os.path.join(root, 'validations'))
+	shutil.rmtree(os.path.join(root, 'iterations'))
+
 	put(os.path.join(root, 'end.log'), 'working\n')
 	suite.check('an end still running is waited on, not started again',
 		stages.next_action(work, stages.collect(work))[1] == 'agent'
