@@ -64,4 +64,6 @@ Without `--all`, the frontier path, every root, anything running and the 20 most
 
 Stop the dashboard publisher last, naming the search: `python3 $AO/dashboard/autoopt_monitor.py $WORK/autooptimize --stop`. `$WORK/scratch/` holds anything disposable: remove it, with the user's yes, once the winner is copied out.
 
+`autoopt.py recheck $WORK` later says whether the shipped gain still holds in the code of that day (`references/experiments.md`, *Recheck a shipped winner*). It needs `repo.git/`, `checks/`, `harness/`, `reference/` and the records, so tell the user to keep the search directory if they want it.
+
 `repo.git/` plus the records reproduce any iteration (`restore --id N`, then `run_iteration.py`); the saved outputs and checkouts that are gone regenerate from them.

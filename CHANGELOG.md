@@ -25,6 +25,17 @@ runs again (`check --id`) against newly cached A0 outputs.
   search that has none. On a machine with no allocator, record `env
   CUDA_VISIBLE_DEVICES=<index>`.
 
+### Added
+
+- `autoopt.py recheck WORK` says whether a shipped winner's gain still holds.
+  It runs the search's compare and paired timing on the original and on the
+  code as it is now, and changes neither the search's records nor the code.
+
+### Fixed
+
+- Killing a command that waits for its GPU lease stops the run it started. That
+  run was killed before it could stop its own benchmark.
+
 ### Changed
 
 - The interview asks only what has no safe default, and shows every other

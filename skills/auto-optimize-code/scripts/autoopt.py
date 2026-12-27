@@ -774,7 +774,57 @@ def acknowledge_lease():
 	mark = os.environ.get('AUTOOPT_LEASE_MARK')
 
 	if mark:
-		open(mark, 'w').close()
+		write_lease_mark(mark)
+
+
+def write_lease_mark(mark):
+	"""The mark names this process, for the parent to stop."""
+
+	with open(mark, 'w') as out:
+		out.write(str(os.getpid()))
+
+
+def stop_leased(child, mark):
+	"""End `child`, the allocator, and the run it started, which is another
+	process unless the allocator became it (`exec`). The run goes first and
+	gets time to clean up."""
+
+	def parent(pid):
+		try:
+			if os.path.isdir('/proc/self'):
+				with open('/proc/{}/stat'.format(pid)) as handle:
+					return int(handle.read().rpartition(')')[2].split()[1])
+			return int(subprocess.run(['ps', '-o', 'ppid=', '-p', str(pid)],
+				capture_output=True, text=True).stdout)
+		except (OSError, ValueError):
+			return 0
+
+	try:
+		with open(mark) as handle:
+			run = int(handle.read())
+	except (OSError, ValueError):
+		run = child.pid
+
+	# Only one of ours: in a container the number may be another's.
+	above = run
+
+	while above > 1 and above != child.pid:
+		above = parent(above)
+
+	pids = [run, child.pid] if above == child.pid else [child.pid]
+
+	for number, wait in ((signal.SIGTERM, 15), (signal.SIGKILL, 5)):
+		for pid in dict.fromkeys(pids[:1] if number == signal.SIGTERM else
+				pids):
+			try:
+				os.kill(pid, number)
+			except OSError:
+				pass
+		try:
+			child.wait(timeout=wait)
+			return
+		except subprocess.TimeoutExpired:
+			pass
 
 
 def hold_lease(config, argv=None):
@@ -797,7 +847,7 @@ def hold_lease(config, argv=None):
 	mark = os.environ.pop('AUTOOPT_LEASE_MARK', None)
 
 	if mark:
-		open(mark, 'w').close()
+		write_lease_mark(mark)
 
 	if devices:
 		return devices
@@ -838,8 +888,22 @@ def hold_lease(config, argv=None):
 			sys.stderr.write('no GPU lease held: starting under `{}`\n'.format(
 				config['gpu_command']))
 			sys.stderr.flush()
-			code = subprocess.run(command + argv, env=dict(os.environ,
-				AUTOOPT_LEASE_MARK=mark)).returncode
+			child = subprocess.Popen(command + argv, env=dict(os.environ,
+				AUTOOPT_LEASE_MARK=mark))
+
+			try:
+				code = child.wait()
+			except BaseException as error:
+				# Ctrl-C has reached the run too, and is cleaning up. A signal
+				# to this process alone has not.
+				if type(error) is KeyboardInterrupt and not error.args:
+					try:
+						child.wait(timeout=15)
+					except subprocess.TimeoutExpired:
+						pass
+				if child.poll() is None:
+					stop_leased(child, mark)
+				raise
 
 			if os.path.exists(mark):
 				raise LeaseExit(code)
@@ -14262,6 +14326,22 @@ def build_parser():
 	explorer.add_argument('--json', action='store_true')
 	explorer.set_defaults(func=tradeoffs.tradeoffs)
 
+	import recheck
+	again = subparsers.add_parser('recheck', help='whether a shipped winner '
+		'still gives the original\'s output, faster, in today\'s code')
+	again.add_argument('root')
+	again.add_argument('--repo', help='the repository holding today\'s code '
+		'(default: the one the search began from)')
+	again.add_argument('--ref', help='its branch, tag or commit (default: the '
+		'branch the search began from)')
+	again.add_argument('--accept', action='append', default=[], metavar='NAME',
+		help='an output that is meant to differ, by the name the compare '
+		'prints; repeatable')
+	again.add_argument('--time', metavar='COMMAND', help='time with this in '
+		'place of checks.time, such as one that checks no output')
+	again.add_argument('--json', action='store_true')
+	again.set_defaults(func=recheck.recheck)
+
 	for add in EXTRA_PARSERS:
 		add(subparsers)
 
@@ -14306,7 +14386,7 @@ def main(argv=None):
 		setattr(args, flag, to_id(resolve(args.root), value,
 			'--' + flag.replace('_', '-')))
 
-	if args.subcommand in ('scout', 'ablate', 'recalibrate'):
+	if args.subcommand in ('scout', 'ablate', 'recalibrate', 'recheck'):
 		def terminate(signum, frame):
 			raise KeyboardInterrupt('terminated by signal {}'.format(signum))
 

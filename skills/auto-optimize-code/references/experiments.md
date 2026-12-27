@@ -1,6 +1,6 @@
 # Exploring and retesting alternatives
 
-These four commands leave the source search and its winner in place. All accept
+These commands leave the source search and its winner in place. All accept
 `--json`. Use the same Python environment as the benchmark. The examples assume
 `AO` points to the skill's scripts and `WORK` is a search directory.
 
@@ -147,3 +147,50 @@ non-empty binary Git diff is exported as `reduced.patch`, relative to this
 search's A0. Review it before applying it anywhere. Nothing is applied,
 promoted, pushed or posted. The procedure is greedy and can miss combinations
 that work only when several changes are removed together.
+
+## Recheck a shipped winner
+
+```bash
+python3 "$AO/autoopt.py" recheck "$WORK"
+python3 "$AO/autoopt.py" recheck "$WORK" --ref v2.1
+```
+
+Later edits can remove a gain or change the output. This runs the search's own
+compare and paired timing on the original (A0) and on today's code, on this
+machine, now. It never sets new seconds against recorded ones. It needs an
+ended search with a kept winner, a time objective, `checks.compare` and
+`checks.time`. Linked searches are refused.
+
+Today's code is the last commit of the branch the search began from. `--repo`
+and `--ref` name another. Nothing is fetched, and uncommitted changes are not
+tested. A search of copied files reads them where they came from, or where
+`ship.py apply --to` wrote them, as they are now. Code with submodules, or with
+a link that leads outside it, is refused.
+
+A winner sent as a pull request is on a branch of its own until it is merged.
+Until then, name that branch with `--ref`.
+
+| Verdict | Meaning | Exit |
+|---|---|---|
+| `holds` | the output is the original's, or each difference was accepted, and the paired timing finds today's code faster than the original | 0 |
+| `slower than original` | the same, but slower | 1 |
+| `output differs` | the compare found a difference that was not accepted; the speed is still measured | 1 |
+| `matches original` | today's code is the original, file for file | 1 |
+| `unknown` | anything else: no clear difference in time, a cap, a crash or a refusal | 2 |
+
+`holds` says faster than the original, not as fast as the day it shipped. The
+timing against the winner is there for that, as information only.
+
+A difference may be meant, such as a version number in the output. Read what
+changed first, then run it again with `--accept NAME` for each such output, by
+the name `compare.py` prints. A name is accepted only when the compare lists
+every output, one a line, passing ones included, as `compare.py` should. Its last line may be a count, such as
+`2 of 46 inputs differ`. Nothing is remembered: give
+the names each time. If `time_one.py` refuses changed output, `--time COMMAND`
+times with another command. It takes `{src}`, as `checks.time` does.
+
+The result is in `autooptimize/rechecks/<time>/`. The commands run on a copy of
+the checks, the harness, the references and the tools. The search's records and
+the user's code stay as they are. As in the search itself, that rests on the
+task's scripts: one that writes to a fixed path elsewhere, or through a link in
+those folders that leads out of the search, still does.

@@ -11,6 +11,7 @@ No GPU is used: the allocator is a script that sets CUDA_VISIBLE_DEVICES.
 import os
 import sys
 import json
+import time
 import tempfile
 import subprocess
 
@@ -31,6 +32,25 @@ if sys.platform == 'darwin':
     autoopt.macos_gpu_guard = lambda config: None
 autoopt.LEASE_RETRY_SECONDS = 0.2
 print('devices', autoopt.hold_lease(json.loads(sys.argv[1])))
+'''
+
+# A run stopped by a signal to the waiting parent alone: it needs a moment to
+# clean up.
+STOPPED = '''import sys, os, time, signal
+sys.path.insert(0, {here!r})
+import autoopt
+autoopt.macos_gpu_guard = lambda config: None
+def stop(number, frame):
+    raise KeyboardInterrupt('stopped')
+signal.signal(signal.SIGTERM, stop)
+try:
+    autoopt.hold_lease({{'gpu_command': sys.argv[1]}})
+    open(sys.argv[2], 'w').close()
+    time.sleep(60)
+except KeyboardInterrupt:
+    if os.environ.get('CUDA_VISIBLE_DEVICES'):
+        time.sleep(0.5)
+        open(sys.argv[2] + '.clean', 'w').close()
 '''
 
 # A benchmark whose seed reaches nothing: check_seeding.py's FAIL.
@@ -122,6 +142,35 @@ def main():
 		suite.check('an allocator with no GPU free is tried again until it '
 			'leases, and the script then runs once', code == 0 and
 			out.count('devices 5') == 1 and 'no GPU free; again' in out, out)
+
+		# The allocator either becomes the run or stays and waits for it.
+		stopped = os.path.join(base, 'stopped.py')
+		with open(stopped, 'w') as out:
+			out.write(STOPPED.format(here=SCRIPTS))
+		cases = [('becomes', 'exec "$@"', {}), ('waits for', '"$@"; exit 1',
+			{})]
+		if sys.platform != 'darwin':
+			cases.append(('waits, with no ps, for', '"$@"; exit 1', {'PATH':
+				os.path.join(base, 'none')}))
+		for name, line, extra in cases:
+			waiting = os.path.join(base, 'waiting')
+			with open(waiting, 'w') as out:
+				out.write('#!/bin/bash\nexport CUDA_VISIBLE_DEVICES=7\n' + line
+					+ '\n')
+			os.chmod(waiting, 0o755)
+			ready = os.path.join(base, 'ready ' + name)
+			running = subprocess.Popen([sys.executable, stopped, waiting, ready],
+				stderr=subprocess.DEVNULL, env={key: value for key, value in
+				list(os.environ.items()) + list(extra.items()) if key not in (
+				'CUDA_VISIBLE_DEVICES', 'AUTOOPT_LEASE_MARK')})
+			limit = time.time() + 30
+			while not os.path.exists(ready) and time.time() < limit:
+				time.sleep(0.05)
+			running.terminate()
+			running.wait(30)
+			suite.check('killing the waiting parent lets a run clean up under '
+				'an allocator that {} it'.format(name), os.path.exists(ready +
+				'.clean'))
 
 		kept = os.environ.pop('CUDA_VISIBLE_DEVICES', None)
 

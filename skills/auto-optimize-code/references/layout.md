@@ -65,6 +65,7 @@ autooptimize/
   ended.json, ended.md   the search ended on the record (`autoopt.py end`, `references/step4-final.md`); ended-<n>.json after a reopen; end.log from `end --background`
   reopen-lock.json       `{"holds": [{"by", "reason", "at"}]}`: what shipped the winner, one hold each; `end --reopen` refuses while it holds one
   preflight.json         `{winner, problems}`, written by `preflight.py --path`
+  rechecks/<time>/       `autoopt.py recheck`'s record of the shipped winner in today's code: recheck.json, the compare and timing logs
   touched.json           the files each iteration's change touched, keyed `<parent commit>..<commit>`: a cache `brief` fills, regenerable
   tmp/                   scratch of a script that needs it beside the search; emptied by that script
   background.jsonl       the main session's background commands (`autoopt.py bg`, `end`, `final`)

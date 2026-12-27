@@ -78,6 +78,7 @@ python3 $AO/autoopt.py scout [--repo DIR] [--runs 3] [--timeout 60] [--json] -- 
 python3 $AO/autoopt.py tradeoffs <work> [--id best] [--within-pct 2] [--max NAME=VALUE ...] [--min NAME=VALUE ...] [--json]
 python3 $AO/autoopt.py recalibrate <work> [--id best] [--target-ms 100] [--dest NEW_DIR] [--json]
 python3 $AO/autoopt.py ablate <work> [--id best] [--max-steps 5] [--max-loss-pct 0] [--out NEW_DIR] [--json]
+python3 $AO/autoopt.py recheck <work> [--repo PATH] [--ref REF] [--accept NAME ...] [--time COMMAND] [--json]
 ```
 
 See [experiments.md](experiments.md) for the repeat contract, evidence rules
