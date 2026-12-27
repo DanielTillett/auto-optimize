@@ -136,6 +136,17 @@ def cache_dir(iteration, commit):
 LIVE = set()
 
 
+class STOP:
+	"""Whether this command is being stopped. Plain values: a signal handler
+	that took a lock could wait for the code it interrupted."""
+
+	asked = False		# It starts no other process.
+	holding = False		# The main thread is starting one (`stop_held`).
+	held = None			# The exception of a signal that came meanwhile.
+	handled = False		# `clean_stop` has the signals.
+	owners = set()		# The `clean_stop` blocks open now.
+
+
 def stop_group(process):
 	"""True after signalling, False if gone, None on an unresolved error."""
 
@@ -171,6 +182,53 @@ def kill_group(process):
 def kill_live():
 	for process in list(LIVE):
 		kill_group(process)
+		LIVE.discard(process)
+
+
+def check_stopping():
+	if STOP.asked:
+		raise KeyboardInterrupt('this command is being stopped')
+
+
+@contextlib.contextmanager
+def stop_held():
+	"""Around the start of a process or thread: a SIGTERM or Ctrl-C
+	(`clean_stop`) that comes meanwhile raises at the end of the block. Raised
+	in it, after the start and before anything named what started, it would
+	leave that running. Once this command is being stopped, the block does not
+	run."""
+
+	main = threading.current_thread() is threading.main_thread()
+	check_stopping()
+
+	if main:
+		STOP.holding = True
+	try:
+		yield
+	finally:
+		if main:
+			STOP.holding = False
+			error, STOP.held = STOP.held, None
+			if error is not None:
+				raise error
+		check_stopping()
+
+
+def start_session(line, **options):
+	"""Start a shell command in a session of its own, in `LIVE` until the
+	caller discards it. A thread may start one as the main thread stops them
+	all: then this one ends here."""
+
+	try:
+		with stop_held():
+			process = subprocess.Popen(line, shell=True,
+				start_new_session=True, **options)
+			LIVE.add(process)
+	except KeyboardInterrupt:
+		kill_live()
+		raise
+
+	return process
 
 
 # The variables a build reads its compiler and flags from. A run never
@@ -439,11 +497,9 @@ def run_shell(line, cwd, stdout=None, env=None, timeout=None, sample=None):
 			need_proc('counting the threads a run has running (config.json '
 				'"workers")', WORKERS_ESCAPE)
 
-	process = subprocess.Popen(line, shell=True, cwd=cwd, stdout=stdout,
+	process = start_session(line, cwd=cwd, stdout=stdout,
 		stderr=subprocess.STDOUT if stdout is not None else None,
-		env=clean_env(env),
-		start_new_session=True)
-	LIVE.add(process)
+		env=clean_env(env))
 	stop = threading.Event()
 
 	sampler = None
@@ -961,13 +1017,17 @@ def hold_lease(config, argv=None):
 			sys.stderr.write('no GPU lease held: starting under `{}`\n'.format(
 				config['gpu_command']))
 			sys.stderr.flush()
-			child = subprocess.Popen(command + [sys.executable] + argv,
-				env=dict(os.environ, AUTOOPT_LEASE_MARK=mark,
-				AUTOOPT_LEASE_FOR=lease_command(argv)))
+			child = None
 
 			try:
+				with stop_held():
+					child = subprocess.Popen(command + [sys.executable] + argv,
+						env=dict(os.environ, AUTOOPT_LEASE_MARK=mark,
+						AUTOOPT_LEASE_FOR=lease_command(argv)))
 				code = child.wait()
 			except BaseException as error:
+				if child is None:
+					raise
 				# Ctrl-C has reached the run too, and is cleaning up. A signal
 				# to this process alone has not.
 				if type(error) is KeyboardInterrupt and not error.args:
@@ -3862,10 +3922,9 @@ def start_run(config, cwd, src, iteration, out, seed, reference):
 	log = open(os.path.join(out, 'log.txt'), 'w')
 	log.write('$ {}\n\n'.format(line))
 	log.flush()
-	process = subprocess.Popen(line, shell=True, cwd=cwd, stdout=log,
-		stderr=subprocess.STDOUT, env=env, start_new_session=True)
+	process = start_session(line, cwd=cwd, stdout=log,
+		stderr=subprocess.STDOUT, env=env)
 	process.log = log
-	LIVE.add(process)
 	return process
 
 
@@ -4539,18 +4598,23 @@ def compare_problem(root, config, result, fingerprint=None):
 
 
 def _run_child_forward_termination(command):
-	"""Run a helper script (paired.py / cold.py) capturing output, forwarding
+	"""Run another of these scripts capturing output, forwarding
 	SIGTERM on interruption so the helper kills its own probe process group."""
 
-	process = subprocess.Popen(command, stdout=subprocess.PIPE,
-		stderr=subprocess.PIPE, text=True)
+	process = None
 	try:
+		with stop_held():
+			process = subprocess.Popen(command, stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE, text=True)
 		stdout, stderr = process.communicate()
 		return process.returncode, stdout, stderr
 	except BaseException:
+		if process is None:
+			raise
 		try:
 			process.terminate()
-			process.wait(timeout=5)
+			# One that runs a helper itself waits for that first.
+			process.communicate(timeout=15)
 		except (OSError, subprocess.TimeoutExpired):
 			try:
 				process.kill()
@@ -6932,10 +6996,8 @@ def profile_root(root, config, identifier):
 
 	line = fill(command, src=tree, out=folder)
 	start = time.time()
-	process = subprocess.Popen(line, shell=True, cwd=iteration_dir(root,
-		identifier), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-		text=True, start_new_session=True)
-	LIVE.add(process)
+	process = start_session(line, cwd=iteration_dir(root, identifier),
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 	try:
 		out, err = process.communicate(timeout=config.get('timeout_seconds')
@@ -14452,22 +14514,62 @@ STOPPABLE = ('scout', 'ablate', 'recalibrate', 'recheck', 'check', 'end',
 @contextlib.contextmanager
 def clean_stop():
 	"""Turn SIGTERM into Ctrl-C's exception, so a kill of this process alone
-	also ends the benchmark, which is in a session of its own. A second one
-	does not cut that short: a parent may pass on what the group got too."""
+	also ends the benchmark, which is in a session of its own. A second signal
+	does not cut that short: a parent may pass on what the group got too.
+	Inside another such block, the outer one keeps the signals, and this
+	command is being stopped until that ends. Nothing started in the outer one
+	outlives it, however it ends."""
 
-	def terminate(signum, frame):
-		signal.signal(signal.SIGTERM, signal.SIG_IGN)
-		raise KeyboardInterrupt('terminated by signal {}'.format(signum))
+	owner = object()
+	previous = {}
 
-	previous = signal.signal(signal.SIGTERM, terminate)
+	def interrupt(signum, frame):
+		if STOP.asked:
+			return
+
+		STOP.asked = True
+		error = KeyboardInterrupt()
+
+		if signum == signal.SIGTERM:
+			error = KeyboardInterrupt('terminated by signal {}'.format(signum))
+
+		if STOP.holding:
+			STOP.held = error
+		else:
+			raise error
+
+	STOP.owners.add(owner)
+
 	try:
+		# Python allows signal handlers in the main thread only.
+		if not STOP.handled and (threading.current_thread()
+				is threading.main_thread()):
+			STOP.handled = True
+			previous[signal.SIGTERM] = signal.signal(signal.SIGTERM, interrupt)
+			# Unless Ctrl-C is ignored, as in a shell's background job.
+			if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+				previous[signal.SIGINT] = signal.signal(signal.SIGINT,
+					interrupt)
 		yield
 	except KeyboardInterrupt:
-		# Those started together, of which only one was waited for.
-		kill_live()
+		STOP.asked = True
 		raise
 	finally:
-		signal.signal(signal.SIGTERM, previous)
+		try:
+			if STOP.owners == {owner}:
+				# A signal does not cut this short either.
+				STOP.asked = True
+			if STOP.asked:
+				# Those started together, of which only one was waited for.
+				kill_live()
+		finally:
+			STOP.owners.discard(owner)
+			if not STOP.owners:
+				STOP.asked = False
+			for number, handler in previous.items():
+				signal.signal(number, handler)
+			if previous:
+				STOP.handled = False
 
 
 def main(argv=None):

@@ -55,17 +55,20 @@ def measure(folder, argv, timeout, env, profile=None):
 			"\timport profiling.tracing as cProfile\ncProfile.main()", '-o', profile])
 	with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
 		start = time.monotonic()
-		process = subprocess.Popen(command + argv, cwd=folder, stdout=out,
-			stderr=err, stdin=subprocess.DEVNULL, env=env,
-			start_new_session=True)
-		# Popen.wait(timeout=...) polls with a growing sleep on older
-		# Python versions. That rounds short measurements up to the next poll.
-		waiter = threading.Thread(target=process.wait, daemon=True)
+		process = None
 		try:
+			with autoopt.stop_held():
+				process = subprocess.Popen(command + argv, cwd=folder,
+					stdout=out, stderr=err, stdin=subprocess.DEVNULL, env=env,
+					start_new_session=True)
+			# Popen.wait(timeout=...) polls with a growing sleep on older
+			# Python versions. That rounds short measurements up to the next poll.
+			waiter = threading.Thread(target=process.wait, daemon=True)
 			waiter.start()
 			waiter.join(timeout)
 		except BaseException:
-			autoopt.kill_group(process)
+			if process is not None:
+				autoopt.kill_group(process)
 			raise
 		elapsed = time.monotonic() - start
 		if waiter.is_alive():

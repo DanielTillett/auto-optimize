@@ -42,7 +42,7 @@ def main():
 	# An unresolved error must not skip reaping or abandon the next group.
 	one, two = mock.Mock(pid=101), mock.Mock(pid=102)
 	one.wait.side_effect = subprocess.TimeoutExpired('worker', 5)
-	with mock.patch.object(autoopt, 'LIVE', [one, two]), \
+	with mock.patch.object(autoopt, 'LIVE', {one, two}), \
 			mock.patch.object(os, 'killpg', side_effect=PermissionError()) as kill, \
 			mock.patch('sys.stderr.write') as warning:
 		autoopt.kill_live()

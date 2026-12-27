@@ -980,12 +980,10 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 				record = existing
 				exit_code = existing.get('exit_code', 0)
 			else:
-				ran = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
-					'validate', root, '--round', str(round_closed),
-					'--id', str(meta['id'])],
-					capture_output=True, text=True)
+				exit_code, _, _ = autoopt._run_child_forward_termination([sys.executable,
+					os.path.join(HERE, 'autoopt.py'), 'validate', root,
+					'--round', str(round_closed), '--id', str(meta['id'])])
 				record = autoopt.load_validation(root, round_closed) or {}
-				exit_code = ran.returncode
 			if matching_validation(record, round_closed, validation):
 				keep['validation'] = {'round': round_closed,
 					'ok': record['ok'], 'exit': exit_code}
@@ -1116,13 +1114,13 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 		if failed_lines is not None:
 			return failed_lines
 
-	done = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
-		'promote', root, '--id', str(meta['id'])], capture_output=True,
-		text=True)
+	code, stdout, stderr = autoopt._run_child_forward_termination([
+		sys.executable, os.path.join(HERE, 'autoopt.py'), 'promote', root,
+		'--id', str(meta['id'])])
 
-	if done.returncode != 0:
-		message = (done.stderr or done.stdout).strip().splitlines()[-1:]
-		message = message[0] if message else 'exit {}'.format(done.returncode)
+	if code != 0:
+		message = (stderr or stdout).strip().splitlines()[-1:]
+		message = message[0] if message else 'exit {}'.format(code)
 		keep['promoted'] = False
 		autoopt.write_json(os.path.join(autoopt.iteration_dir(root,
 			meta['id']), 'result.json'), result)
@@ -1137,7 +1135,7 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 	lines = ['keep: promoted to the root ({}); round {} '
 		'closed'.format(keep['why'], round_closed)]
 	# promote profiled the new root (checks.profile) and recorded its time.
-	lines += [line for line in done.stdout.splitlines()
+	lines += [line for line in stdout.splitlines()
 		if line.startswith('profile: ')]
 	return complete_post_promote(lines, round_closed)
 
@@ -1537,12 +1535,17 @@ def _run_main_body(argv, stack):
 			', '.join(str(seed) for seed in seeds), len(devices),
 			', '.join(str(device) for device in devices)), flush=True)
 
-		with concurrent.futures.ThreadPoolExecutor(
+		with autoopt.clean_stop(), concurrent.futures.ThreadPoolExecutor(
 			max_workers=len(devices)) as pool:
 
-			futures = {pool.submit(one, seed): seed for seed in seeds}
+			futures = []
 
 			try:
+				# Interrupted as it starts a thread, the pool would not wait
+				# for that one.
+				with autoopt.stop_held():
+					for seed in seeds:
+						futures.append(pool.submit(one, seed))
 				for future in concurrent.futures.as_completed(futures):
 					record, failure, line = future.result()
 					print(line, flush=True)
@@ -1554,7 +1557,8 @@ def _run_main_body(argv, stack):
 			except BaseException:
 				# Ctrl-C lands here, in the main thread. The runs are in
 				# sessions of their own and never saw it, and the pool's
-				# exit waits for them: stop them first.
+				# exit waits for them: stop them first, and those not started.
+				autoopt.STOP.asked = True
 				for future in futures:
 					future.cancel()
 				autoopt.kill_live()

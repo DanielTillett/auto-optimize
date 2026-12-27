@@ -59,6 +59,7 @@ AGAIN = '''import sys, os, time, signal
 sys.path.insert(0, {here!r})
 import autoopt
 autoopt.macos_gpu_guard = lambda config: None
+open(sys.argv[2] + '.runs', 'a').write('x')
 def main():
     with autoopt.clean_stop():
         try:
@@ -263,6 +264,8 @@ def main():
 		running.wait(40)
 		with open(ready) as handle:
 			runs = [int(line) for line in handle]
+		with open(ready + '.runs') as handle:
+			scripts = len(handle.read())
 		left = []
 		for pid in runs:
 			try:
@@ -271,7 +274,8 @@ def main():
 			except OSError:
 				pass
 		suite.check('killing the waiting parent also ends a run its allocator '
-			'starts again', runs and not left, (runs, left))
+			'starts again', scripts == 3 and runs and not left, (scripts, runs,
+			left))
 
 		# An allocator that runs one of these scripts itself, and has no GPU
 		# free the first time.

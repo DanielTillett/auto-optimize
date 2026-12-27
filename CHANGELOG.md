@@ -41,6 +41,9 @@ runs again (`check --id`) against newly cached A0 outputs.
 - Killing the pid that `--background` or `bg` prints stops the command and its
   benchmark, and its log still ends `exit <code>`. Only the shell around the
   command ended.
+- A kill that comes just as a benchmark starts stops it too, as does one before
+  the runner's parallel runs start, or while it promotes or validates.
+- When one of the runs `width` makes together fails, the others are stopped.
 - A command under a GPU lease exits with its own code, whatever its allocator
   exits with. An allocator that exits 0 hid a failed `final`.
 

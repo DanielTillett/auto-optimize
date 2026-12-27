@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +44,59 @@ try:
 except KeyboardInterrupt:
     time.sleep(0.4)
     print('cleaned')
+'''
+
+# Gets the signal as the call that starts a process returns, before its caller has
+# it.
+STARTS = '''import os, signal, subprocess, sys, time
+sys.path.insert(0, {!r})
+import autoopt, probe_run
+autoopt.macos_gpu_guard = lambda config: None
+real = subprocess.Popen
+def popen(*args, **options):
+    process = real(*args, **options)
+    with open(sys.argv[2], 'a') as out:
+        out.write(str(process.pid) + chr(10))
+    os.kill(os.getpid(), int(sys.argv[3]))
+    return process
+subprocess.Popen = popen
+kill = autoopt.kill_group
+def again(process):
+    os.kill(os.getpid(), signal.SIGINT)
+    kill(process)
+if sys.argv[1] == 'twice':
+    autoopt.kill_group = again
+try:
+    with autoopt.clean_stop():
+        if sys.argv[1] in ('run', 'twice'):
+            autoopt.run_shell('exec sleep 60', None)
+        elif sys.argv[1] == 'probe':
+            probe_run.run_probe('exec sleep 60 # {{src}} {{side}}', '.', 'a', '.')
+        elif sys.argv[1] == 'script':
+            autoopt._run_child_forward_termination([sys.executable, '-c',
+                'import time; time.sleep(60)'])
+        else:
+            autoopt.hold_lease({{'gpu_command': 'env CUDA_VISIBLE_DEVICES=7'}})
+            time.sleep(60)
+except KeyboardInterrupt:
+    # Not the one the allocator started.
+    if 'CUDA_VISIBLE_DEVICES' not in os.environ:
+        print('stopped', len(autoopt.LIVE), autoopt.STOP.asked)
+'''
+
+# The runner on two devices, told to stop as its threads sample the CPUs before
+# their runs.
+SAMPLING = '''import signal, sys, threading, time
+sys.path.insert(0, {!r})
+import autoopt, run_iteration
+def sample(self, seconds):
+    if threading.current_thread() is not threading.main_thread():
+        print('sampling', flush=True)
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+        time.sleep(1)
+autoopt.CpuSampler.sample = sample
+run_iteration.leased_devices = lambda config, count: ['0', '1']
+sys.exit(run_iteration.main(sys.argv[1:]))
 '''
 
 
@@ -290,8 +344,119 @@ def leased(suite, base, search, commands, changed):
 		got[0] == 1, got)
 
 
+def starting(suite, base, search, changed):
+	"""A kill that comes as a process starts."""
+
+	script = os.path.join(base, 'starts.py')
+	search_of.write(script, STARTS.format(tr.SCRIPTS))
+	pids = os.path.join(base, 'pids')
+	log = os.path.join(base, 'log')
+
+	for name, what in (('run', 'a benchmark'), ('probe', 'a timing'),
+			('script', 'another script'), ('lease', 'the allocator'),
+			('twice', 'a benchmark, and Ctrl-C as it is stopped,')):
+		for number, sent in ((signal.SIGTERM, 'a kill'), (signal.SIGINT,
+				'Ctrl-C')):
+			# Not a pipe: one left running would hold it open to its end.
+			with open(log, 'w') as out:
+				subprocess.run([sys.executable, script, name, pids,
+					str(int(number))], stdout=out, stderr=subprocess.DEVNULL,
+					env=environment(), timeout=120)
+			left = tr.survivors(pids) if os.path.exists(pids) else None
+			with open(log) as handle:
+				text = handle.read()
+			suite.check('{} as {} starts ends it'.format(sent, what), left ==
+				[] and text == 'stopped 0 False\n', (left, text))
+			if left is not None:
+				os.unlink(pids)
+
+	began = os.path.join(base, 'began')
+	search_of.write(script, SAMPLING.format(tr.SCRIPTS))
+	changed('command', 'echo x >> "{}"; exit 1 # {{seed}} {{out}}'.format(began))
+	done = subprocess.run([sys.executable, script, autoopt.iteration_dir(search,
+		0), '--rerun'], capture_output=True, text=True, env=environment(),
+		timeout=120)
+	suite.check('a kill before parallel runs start starts none', 'sampling' in
+		done.stdout and 'KeyboardInterrupt' in done.stderr and not
+		os.path.exists(began),
+		(done.returncode, (done.stdout + done.stderr)[-1500:]))
+	changed()
+
+	with autoopt.clean_stop():
+		try:
+			with autoopt.clean_stop():
+				os.kill(os.getpid(), signal.SIGTERM)
+				time.sleep(5)
+		except KeyboardInterrupt:
+			pass
+		try:
+			autoopt.run_shell('echo x > "{}"'.format(began), None)
+		except KeyboardInterrupt:
+			pass
+	suite.check('a command being stopped starts nothing after an inner block, '
+		'and the next one may', not os.path.exists(began) and
+		autoopt.run_shell('exit 3', None) == (3, False))
+
+	kill = autoopt.kill_group
+
+	def interrupted(process):
+		kill(process)
+		os.kill(os.getpid(), signal.SIGINT)
+
+	for name, instead in (('', kill), (', nor with Ctrl-C as it stops them',
+			interrupted)):
+		autoopt.kill_group = instead
+		processes = []
+		try:
+			with autoopt.clean_stop():
+				for _ in range(3):
+					processes.append(autoopt.start_session('exec sleep 60'))
+				sys.exit(1)
+		except (SystemExit, KeyboardInterrupt):
+			pass
+		finally:
+			autoopt.kill_group = kill
+		left = [process for process in processes if process.poll() is None]
+		for process in left:
+			kill(process)
+		suite.check('a command that fails leaves none of its benchmarks '
+			'running' + name, len(processes) == 3 and not left and not
+			autoopt.LIVE, len(left))
+
+	got = []
+
+	def threaded():
+		with autoopt.clean_stop():
+			got.append(autoopt.run_shell('exit 3', None))
+
+	thread = threading.Thread(target=threaded)
+	thread.start()
+	thread.join(60)
+	suite.check('a thread may run a command that stops cleanly', got == [(3,
+		False)], got)
+
+
+def promoting(suite, base, search, hang, changed):
+	"""The runner, killed alone while the promote it started profiles."""
+
+	changed()
+	tr.call([AUTOOPT, 'new', search, '--id', '2', '--parent', '1', '--title',
+		'faster still', '--category', 'MICRO'])
+	checkout = autoopt.checkout_dir(search, 2)
+	search_of.set_core(checkout, 0.5)
+	search_of.commit(checkout)
+	changed('profile', hang + ' # {src} {out}', promote='auto')
+	began, left, text = stopped(base, [tr.RUNNER, autoopt.iteration_dir(search,
+		2)])
+	suite.check('killing the runner as it promotes ends the profile', began and
+		not left, 'started {}, left {}\n{}'.format(began, left, text[-1500:]))
+
+
 def main():
 	suite = Suite()
+	# A shell ignores Ctrl-C for its background jobs, and so would all that this
+	# starts.
+	signal.signal(signal.SIGINT, signal.default_int_handler)
 
 	with tempfile.TemporaryDirectory(prefix='stopped ') as base:
 		base = os.path.realpath(base)
@@ -348,9 +513,11 @@ def main():
 		suite.check('killing `check` ends its first-call timing', began and not
 			left, 'started {}, left {}\n{}'.format(began, left, text[-1500:]))
 		background(suite, base, search, hang, changed)
+		starting(suite, base, search, changed)
 
 		if sys.platform != 'darwin':
 			leased(suite, base, search, commands, changed)
+		promoting(suite, base, search, hang, changed)
 
 	print('\n{} passed, {} failed'.format(len(suite.passed), len(suite.failed)))
 
