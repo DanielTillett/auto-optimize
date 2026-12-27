@@ -317,10 +317,7 @@ def logged():
 	def verdict():
 		try:
 			return main()
-		except autoopt.LeaseExit as error:
-			if not error.recorded:
-				# Killed or crashed under the lease: its log has no exit line.
-				return 3
+		except autoopt.LeaseExit:
 			raise
 		except SystemExit as error:
 			return 3 if error.code not in (0, None) else 0
@@ -337,5 +334,4 @@ def logged():
 
 
 if __name__ == '__main__':
-	with autoopt.clean_stop():
-		sys.exit(autoopt.run_script(logged))
+	sys.exit(autoopt.run_script(logged))

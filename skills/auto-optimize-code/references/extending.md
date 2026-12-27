@@ -55,9 +55,8 @@ outputs from `AUTOOPT_REF`, which its command sets
 | `GPU_SCAN_NVML` | the NVML library file the dashboard loads in place of `libnvidia-ml.so.1` |
 | `JUPYTER_RUNTIME_DIR` | one more folder the dashboard looks in for running Jupyter servers |
 
-`AUTOOPT_LEASE_MARK`, `AUTOOPT_LEASE_FOR`, `AUTOOPT_DETACHED` and
-`AUTOOPT_WRITE_REFERENCE` are set by the scripts for their own children; do not
-set them.
+`AUTOOPT_LEASE_MARK`, `AUTOOPT_DETACHED` and `AUTOOPT_WRITE_REFERENCE` are set
+by the scripts for their own children; do not set them.
 
 ## Hooks for a skill built on this one
 

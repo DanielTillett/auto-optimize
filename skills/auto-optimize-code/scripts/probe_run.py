@@ -9,12 +9,7 @@ import re
 import sys
 import math
 import shlex
-import signal
 import subprocess
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-	sys.path.insert(0, HERE)
 
 import autoopt
 
@@ -49,22 +44,12 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 	try:
 		out, err = process.communicate(timeout=timeout or None)
 	except subprocess.TimeoutExpired:
-		# The shell's children too: a hung tool outlives a killed shell.
-		try:
-			os.killpg(process.pid, signal.SIGKILL)
-		except ProcessLookupError:
-			pass
-
-		process.communicate()
 		print('side {} timed out after {:.0f} s and was killed: {}'.format(side,
 			timeout, command), file=sys.stderr)
 		sys.exit(4)
-	except BaseException:
-		# Ctrl-C does not reach a session of its own.
-		autoopt.kill_group(process)
-		raise
 	finally:
-		autoopt.LIVE.discard(process)
+		# The shell's children too: a hung tool outlives a killed shell.
+		autoopt.end_session(process)
 
 	if process.returncode != 0:
 		sys.exit('side {} failed (exit {}): {}\n{}'.format(side,

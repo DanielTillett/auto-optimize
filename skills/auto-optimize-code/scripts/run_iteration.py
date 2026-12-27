@@ -796,8 +796,9 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 	if meta['id'] in autoopt.lineage(root, head):
 		return ['keep: passes; already on the root\'s path']
 
-	done = autoopt.run_helper([sys.executable, os.path.join(HERE, 'autoopt.py'),
-		'promote', root, '--id', str(meta['id'])])
+	done = autoopt.run_helper([sys.executable, os.path.join(HERE,
+		'autoopt.py'), 'promote', root, '--id', str(meta['id'])],
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 	if done.returncode != 0:
 		# The reason on one line, without the section `fail(see=)` adds.
@@ -828,9 +829,10 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 	validation = config.get('external_validation') or {}
 
 	if validation.get('command') and validation.get('approved'):
-		ran = autoopt.run_helper([sys.executable, os.path.join(HERE, 'autoopt.py'),
-			'validate', root, '--round', str(keep['round_closed']),
-			'--id', str(meta['id'])])
+		ran = autoopt.run_helper([sys.executable, os.path.join(HERE,
+			'autoopt.py'), 'validate', root, '--round', str(keep[
+			'round_closed']), '--id', str(meta['id'])],
+			stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 		record = autoopt.load_validation(root, keep['round_closed']) or {}
 		keep['validation'] = {'round': keep['round_closed'],
 			'ok': record.get('ok'), 'exit': ran.returncode}
@@ -1129,17 +1131,12 @@ def main(argv=None):
 			', '.join(str(seed) for seed in seeds), len(devices),
 			', '.join(str(device) for device in devices)), flush=True)
 
-		with autoopt.clean_stop(), concurrent.futures.ThreadPoolExecutor(
+		with concurrent.futures.ThreadPoolExecutor(
 			max_workers=len(devices)) as pool:
 
-			futures = []
+			futures = {pool.submit(one, seed): seed for seed in seeds}
 
 			try:
-				# Interrupted as it starts a thread, the pool would not wait
-				# for that one.
-				with autoopt.stop_held():
-					for seed in seeds:
-						futures.append(pool.submit(one, seed))
 				for future in concurrent.futures.as_completed(futures):
 					record, failure, line = future.result()
 					print(line, flush=True)
@@ -1151,8 +1148,7 @@ def main(argv=None):
 			except BaseException:
 				# Ctrl-C lands here, in the main thread. The runs are in
 				# sessions of their own and never saw it, and the pool's
-				# exit waits for them: stop them first, and those not started.
-				autoopt.STOP.asked = True
+				# exit waits for them: stop them first.
 				for future in futures:
 					future.cancel()
 				autoopt.kill_live()
@@ -1343,5 +1339,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-	with autoopt.clean_stop():
-		sys.exit(autoopt.run_script(main))
+	sys.exit(autoopt.run_script(main))

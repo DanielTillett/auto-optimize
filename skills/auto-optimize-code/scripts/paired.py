@@ -183,5 +183,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-	with autoopt.clean_stop():
-		sys.exit(main())
+	sys.exit(autoopt.run_script(main))

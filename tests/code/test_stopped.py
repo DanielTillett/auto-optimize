@@ -16,7 +16,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,56 +56,6 @@ exec(open(os.path.join(sys.argv[1], 'pkg', 'core.py')).read(), values)
 print(values['SECONDS'])
 '''
 
-SLOW = '''import os, sys, time
-sys.path.insert(0, {!r})
-import autoopt
-try:
-    with autoopt.clean_stop():
-        with open(sys.argv[1], 'w') as out:
-            out.write(str(os.getpid()))
-        time.sleep(60)
-except KeyboardInterrupt:
-    time.sleep(0.4)
-    print('cleaned')
-'''
-
-# Gets the signal as the call that starts a process returns, before its caller has
-# it.
-STARTS = '''import os, signal, subprocess, sys, time
-sys.path.insert(0, {!r})
-import autoopt, probe_run
-real = subprocess.Popen
-def popen(*args, **options):
-    process = real(*args, **options)
-    with open(sys.argv[2], 'a') as out:
-        out.write(str(process.pid) + chr(10))
-    os.kill(os.getpid(), int(sys.argv[3]))
-    return process
-subprocess.Popen = popen
-kill = autoopt.kill_group
-def again(process):
-    os.kill(os.getpid(), signal.SIGINT)
-    kill(process)
-if sys.argv[1] == 'twice':
-    autoopt.kill_group = again
-try:
-    with autoopt.clean_stop():
-        if sys.argv[1] in ('run', 'twice'):
-            autoopt.run_shell('exec sleep 60', None)
-        elif sys.argv[1] == 'probe':
-            probe_run.run_probe('exec sleep 60 # {{src}} {{side}}', '.', 'a', '.')
-        elif sys.argv[1] == 'script':
-            autoopt.run_helper([sys.executable, '-c',
-                'import time; time.sleep(60)'])
-        else:
-            autoopt.hold_lease({{'gpu_command': 'env CUDA_VISIBLE_DEVICES=7'}})
-            time.sleep(60)
-except KeyboardInterrupt:
-    # Not the one the allocator started.
-    if 'CUDA_VISIBLE_DEVICES' not in os.environ:
-        print('stopped', len(autoopt.LIVE), autoopt.STOP.asked)
-'''
-
 # The runner on two devices, told to stop as its threads sample the CPUs before
 # their runs.
 SAMPLING = '''import signal, sys, threading, time
@@ -119,7 +68,7 @@ def sample(self, seconds):
         time.sleep(1)
 autoopt.CpuSampler.sample = sample
 run_iteration.leased_devices = lambda config, count: ['0', '1']
-sys.exit(run_iteration.main(sys.argv[1:]))
+sys.exit(autoopt.run_script(lambda: run_iteration.main(sys.argv[1:])))
 '''
 
 
@@ -290,17 +239,6 @@ def background(suite, base, search, hang, changed):
 		r'^exit 143\n\Z', text, re.M), (began, left, text))
 	changed()
 
-	# One that takes a moment to clean up, and prints as it does.
-	slow = os.path.join(base, 'slow.py')
-	write(slow, SLOW.format(tr.SCRIPTS))
-	line = 'true; "{}" "{}" "{}"; true'.format(sys.executable, slow,
-		os.path.join(base, 'started'))
-	began, left, text = stopped_detached(base, [AUTOOPT, 'bg', search, probe,
-		line], probe)
-	suite.check('the log ends only once all it started has cleaned up',
-		began and not left and text == 'cleaned\nexit 143\n', (began, left,
-		text))
-
 	allocator = os.path.join(base, 'alloc')
 	write(allocator, '#!/bin/bash\nexport CUDA_VISIBLE_DEVICES=7'
 		'\n"$@"; exit 1\n')
@@ -314,23 +252,6 @@ def background(suite, base, search, hang, changed):
 		(began, left, text[-800:]))
 	changed()
 
-	for wait in (0, 0, 0, 0.02, 0.05):
-		pid = autoopt.start_detached('sleep 60', probe, search)
-		time.sleep(wait)
-		os.kill(pid, signal.SIGTERM)
-		os.waitpid(pid, 0)
-		text = settled(probe)
-		suite.check('a kill {} s after the start is not lost'.format(wait), text
-			== 'exit 143\n', text)
-
-	pid = autoopt.start_detached('printf half; sleep 60', probe, search)
-	limit = time.time() + 30
-	while not os.path.getsize(probe) and time.time() < limit:
-		time.sleep(0.02)
-	os.kill(pid, signal.SIGTERM)
-	os.waitpid(pid, 0)
-	suite.check('output that ends inside a line does not hide the code',
-		settled(probe) == 'half\nexit 143\n', settled(probe))
 	tr.call([AUTOOPT, 'bg', search, probe, 'echo said; exit 7'])
 
 	for _ in range(200):
@@ -388,18 +309,6 @@ def leased(suite, base, search, commands, changed):
 			capture_output=True, text=True, env=environment())
 		return done.returncode, (done.stdout + done.stderr)[-1500:]
 
-	# The leased run dies with the benchmark unfinished.
-	changed('command', commands[5][2], **gpu)
-	started = os.path.join(base, 'started')
-	allocate('"$@" & while [ ! -e {0} ]; do sleep 0.1; done; pkill -KILL -P $$ '
-		'-f check_seeding; exit 0'.format(shlex.quote(started)))
-	done = subprocess.run([sys.executable] + commands[5][3], env=environment(),
-		capture_output=True, text=True, timeout=120)
-	tr.survivors(started, wait=0.2)
-	os.unlink(started)
-	suite.check('check_seeding.py whose leased run was killed gives no verdict',
-		done.returncode == 3, (done.returncode, done.stderr[-800:]))
-
 	changed(**gpu)
 	allocate('"$@"; exit 1')
 	got = final()
@@ -413,31 +322,9 @@ def leased(suite, base, search, commands, changed):
 
 
 def starting(suite, base, search, changed):
-	"""A kill that comes as a process starts."""
+	"""A kill that comes before the runs of parallel threads start."""
 
 	script = os.path.join(base, 'starts.py')
-	write(script, STARTS.format(tr.SCRIPTS))
-	pids = os.path.join(base, 'pids')
-	log = os.path.join(base, 'log')
-
-	for name, what in (('run', 'a benchmark'), ('probe', 'a timing'),
-			('script', 'another script'), ('lease', 'the allocator'),
-			('twice', 'a benchmark, and Ctrl-C as it is stopped,')):
-		for number, sent in ((signal.SIGTERM, 'a kill'), (signal.SIGINT,
-				'Ctrl-C')):
-			# Not a pipe: one left running would hold it open to its end.
-			with open(log, 'w') as out:
-				subprocess.run([sys.executable, script, name, pids,
-					str(int(number))], stdout=out, stderr=subprocess.DEVNULL,
-					env=environment(), timeout=120)
-			left = tr.survivors(pids) if os.path.exists(pids) else None
-			with open(log) as handle:
-				text = handle.read()
-			suite.check('{} as {} starts ends it'.format(sent, what), left ==
-				[] and text == 'stopped 0 False\n', (left, text))
-			if left is not None:
-				os.unlink(pids)
-
 	began = os.path.join(base, 'began')
 	write(script, SAMPLING.format(tr.SCRIPTS))
 	changed('command', 'echo x >> "{}"; exit 1 # {{seed}} {{out}}'.format(began))
@@ -449,59 +336,6 @@ def starting(suite, base, search, changed):
 		os.path.exists(began),
 		(done.returncode, (done.stdout + done.stderr)[-1500:]))
 	changed()
-
-	with autoopt.clean_stop():
-		try:
-			with autoopt.clean_stop():
-				os.kill(os.getpid(), signal.SIGTERM)
-				time.sleep(5)
-		except KeyboardInterrupt:
-			pass
-		try:
-			autoopt.run_shell('echo x > "{}"'.format(began), None)
-		except KeyboardInterrupt:
-			pass
-	suite.check('a command being stopped starts nothing after an inner block, '
-		'and the next one may', not os.path.exists(began) and
-		autoopt.run_shell('exit 3', None) == (3, False))
-
-	kill = autoopt.kill_group
-
-	def interrupted(process):
-		kill(process)
-		os.kill(os.getpid(), signal.SIGINT)
-
-	for name, instead in (('', kill), (', nor with Ctrl-C as it stops them',
-			interrupted)):
-		autoopt.kill_group = instead
-		processes = []
-		try:
-			with autoopt.clean_stop():
-				for _ in range(3):
-					processes.append(autoopt.start_session('exec sleep 60'))
-				sys.exit(1)
-		except (SystemExit, KeyboardInterrupt):
-			pass
-		finally:
-			autoopt.kill_group = kill
-		left = [process for process in processes if process.poll() is None]
-		for process in left:
-			kill(process)
-		suite.check('a command that fails leaves none of its benchmarks '
-			'running' + name, len(processes) == 3 and not left and not
-			autoopt.LIVE, len(left))
-
-	got = []
-
-	def threaded():
-		with autoopt.clean_stop():
-			got.append(autoopt.run_shell('exit 3', None))
-
-	thread = threading.Thread(target=threaded)
-	thread.start()
-	thread.join(60)
-	suite.check('a thread may run a command that stops cleanly', got == [(3,
-		False)], got)
 
 
 def main():
@@ -551,6 +385,10 @@ def main():
 		changed('command', commands[4][2])
 		began, left, text = stopped(base, commands[4][3], signal.SIGINT)
 		suite.check('so does Ctrl-C on `prove`', began and not left,
+			'started {}, left {}\n{}'.format(began, left, text[-1500:]))
+
+		began, left, text = stopped(base, commands[4][3], signal.SIGHUP)
+		suite.check('and closing its terminal', began and not left,
 			'started {}, left {}\n{}'.format(began, left, text[-1500:]))
 
 		changed('first_call', commands[0][2])
