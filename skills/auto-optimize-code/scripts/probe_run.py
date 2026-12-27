@@ -12,6 +12,12 @@ import shlex
 import signal
 import subprocess
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+	sys.path.insert(0, HERE)
+
+import autoopt
+
 NUMBER = re.compile(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?')
 
 
@@ -37,8 +43,8 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 
 	command = template.format(src=shlex.quote(directory),
 		side=shlex.quote(side))
-	process = subprocess.Popen(command, shell=True, env=env, text=True,
-		stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+	process = autoopt.start_session(command, env=env, text=True,
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 	try:
 		out, err = process.communicate(timeout=timeout or None)
@@ -53,6 +59,12 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 		print('side {} timed out after {:.0f} s and was killed: {}'.format(side,
 			timeout, command), file=sys.stderr)
 		sys.exit(4)
+	except BaseException:
+		# Ctrl-C does not reach a session of its own.
+		autoopt.kill_group(process)
+		raise
+	finally:
+		autoopt.LIVE.discard(process)
 
 	if process.returncode != 0:
 		sys.exit('side {} failed (exit {}): {}\n{}'.format(side,

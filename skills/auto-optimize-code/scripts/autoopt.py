@@ -46,6 +46,7 @@ import hashlib
 import platform
 import statistics
 import subprocess
+import contextlib
 
 
 # What an idea changes: the idea miner's ten (references/idea-miner.md),
@@ -135,6 +136,17 @@ def cache_dir(iteration, commit):
 LIVE = set()
 
 
+class STOP:
+	"""Whether this command is being stopped. Plain values: a signal handler
+	that took a lock could wait for the code it interrupted."""
+
+	asked = False		# It starts no other process.
+	holding = False		# The main thread is starting one (`stop_held`).
+	held = None			# The exception of a signal that came meanwhile.
+	handled = False		# `clean_stop` has the signals.
+	owners = set()		# The `clean_stop` blocks open now.
+
+
 def kill_group(process):
 	"""SIGKILL a command's whole process group and reap the shell."""
 
@@ -143,12 +155,88 @@ def kill_group(process):
 	except OSError:
 		pass
 
-	process.wait()
+	try:
+		process.wait(timeout=5)
+	except subprocess.TimeoutExpired:
+		# Stuck in the kernel: no signal ends this wait (`clean_stop`).
+		pass
 
 
 def kill_live():
 	for process in list(LIVE):
 		kill_group(process)
+		LIVE.discard(process)
+
+
+def check_stopping():
+	if STOP.asked:
+		raise KeyboardInterrupt('this command is being stopped')
+
+
+@contextlib.contextmanager
+def stop_held():
+	"""Around the start of a process or thread: a SIGTERM or Ctrl-C
+	(`clean_stop`) that comes meanwhile raises at the end of the block. Raised
+	in it, after the start and before anything named what started, it would
+	leave that running. Once this command is being stopped, the block does not
+	run."""
+
+	main = threading.current_thread() is threading.main_thread()
+	check_stopping()
+
+	if main:
+		STOP.holding = True
+	try:
+		yield
+	finally:
+		if main:
+			STOP.holding = False
+			error, STOP.held = STOP.held, None
+			if error is not None:
+				raise error
+		check_stopping()
+
+
+def start_session(line, **options):
+	"""Start a shell command in a session of its own, in `LIVE` until the
+	caller discards it. A thread may start one as the main thread stops them
+	all: then this one ends here."""
+
+	try:
+		with stop_held():
+			process = subprocess.Popen(line, shell=True,
+				start_new_session=True, **options)
+			LIVE.add(process)
+	except KeyboardInterrupt:
+		kill_live()
+		raise
+
+	return process
+
+
+def run_helper(command):
+	"""Run another of these scripts, its output captured. `subprocess.run`
+	kills it on an interruption, which leaves the benchmark it runs, in a
+	session of its own, running: a SIGTERM lets it stop that first."""
+
+	process = None
+
+	try:
+		with stop_held():
+			process = subprocess.Popen(command, stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE, text=True)
+		out, err = process.communicate()
+	except BaseException:
+		if process is not None:
+			process.terminate()
+			try:
+				process.communicate(timeout=15)
+			except subprocess.TimeoutExpired:
+				process.kill()
+				process.communicate()
+		raise
+
+	return subprocess.CompletedProcess(command, process.returncode, out, err)
 
 
 # The variables a build reads its compiler and flags from. A run never
@@ -387,11 +475,9 @@ def run_shell(line, cwd, stdout=None, env=None, timeout=None, sample=None):
 		need_proc('counting the threads a run has running (config.json '
 			'"workers")', WORKERS_ESCAPE)
 
-	process = subprocess.Popen(line, shell=True, cwd=cwd, stdout=stdout,
+	process = start_session(line, cwd=cwd, stdout=stdout,
 		stderr=subprocess.STDOUT if stdout is not None else None,
-		env=clean_env(env),
-		start_new_session=True)
-	LIVE.add(process)
+		env=clean_env(env))
 	stop = threading.Event()
 
 	if sample is not None:
@@ -692,7 +778,138 @@ LEASE_WAIT_HOURS = 24
 
 class LeaseExit(SystemExit):
 	"""hold_lease's exit with the code of the run it started under the lease,
-	which a caller can tell from a refusal."""
+	which a caller can tell from a refusal. `recorded` says that the run left
+	the code itself: it was not killed, and did not crash."""
+
+	recorded = False
+
+
+def exit_number(code):
+	"""What the shell sees for sys.exit(`code`)."""
+
+	return str(0 if code is None else code if isinstance(code, int) else 1)
+
+
+def lease_command(argv):
+	"""What tells the leased run from another script: its arguments. Not its
+	path, which may be a link that the allocator resolves, or that changes
+	while the run queues."""
+
+	return json.dumps(argv[1:])
+
+
+def run_script(main):
+	"""main(), as a script that may take a GPU lease runs it. Under one it
+	tells the waiting parent at once that its allocator started this process,
+	or a refusal (an unknown `--id`, say) would read as no GPU free. It leaves its
+	exit code beside the mark, since an allocator need not pass that on. The
+	mark stays in the environment: `hold_lease` still checks the devices."""
+
+	mark = os.environ.get('AUTOOPT_LEASE_MARK')
+
+	if mark and os.environ.get('AUTOOPT_LEASE_FOR') not in (None,
+			lease_command(sys.argv)):
+		# Another script that inherits it, such as one the allocator runs.
+		del os.environ['AUTOOPT_LEASE_MARK']
+		mark = None
+
+	if not mark:
+		return main()
+
+	# Any other exception leaves the file empty.
+	with open(mark + '.exit', 'w') as left:
+		write_lease_mark(mark)
+		try:
+			code = main()
+		except SystemExit as error:
+			left.write(exit_number(error.code))
+			raise
+		left.write(exit_number(code))
+
+	return code
+
+
+def lease_exit(mark, code):
+	"""The exit for a run that ended under an allocator that exited `code`."""
+
+	try:
+		with open(mark + '.exit') as handle:
+			text = handle.read()
+	except OSError:
+		# Not started by run_script.
+		return LeaseExit(code)
+
+	if not text:
+		return LeaseExit(code or 1)
+
+	error = LeaseExit(int(text))
+	error.recorded = True
+	return error
+
+
+def write_lease_mark(mark):
+	"""The mark names this process, for the parent to stop."""
+
+	with open(mark, 'w') as out:
+		out.write(str(os.getpid()))
+
+
+def stop_leased(child, mark):
+	"""End `child`, the allocator, and the run it started, which is another
+	process unless the allocator became it (`exec`). The run goes first and
+	gets time to clean up, and so does another that the allocator starts in
+	its place."""
+
+	def parent(pid):
+		try:
+			with open('/proc/{}/stat'.format(pid)) as handle:
+				return int(handle.read().rpartition(')')[2].split()[1])
+		except (OSError, ValueError):
+			return 0
+
+	def started():
+		"""The process that the mark names, and whether it is one of ours: in
+		a container the number may be another's."""
+
+		try:
+			with open(mark) as handle:
+				run = above = int(handle.read())
+		except (OSError, ValueError):
+			return None, False
+
+		while above > 1 and above != child.pid:
+			above = parent(above)
+
+		return run, above == child.pid
+
+	def send(pid, number):
+		try:
+			os.kill(pid, number)
+		except OSError:
+			pass
+
+	told = set()
+	end = time.time() + 15
+
+	while child.poll() is None and time.time() < end:
+		run, ours = started()
+		if run not in told:
+			# With no run to tell, the allocator, but not once a run was told:
+			# it is on its way out.
+			if ours or not told:
+				send(run if ours else child.pid, signal.SIGTERM)
+			told.add(run)
+		time.sleep(0.05)
+
+	if child.poll() is None:
+		run, ours = started()
+		send(child.pid, signal.SIGKILL)
+		if ours:
+			send(run, signal.SIGKILL)
+		try:
+			child.wait(timeout=5)
+		except subprocess.TimeoutExpired:
+			pass
 
 
 def hold_lease(config, argv=None):
@@ -714,7 +931,7 @@ def hold_lease(config, argv=None):
 	mark = os.environ.pop('AUTOOPT_LEASE_MARK', None)
 
 	if mark:
-		open(mark, 'w').close()
+		write_lease_mark(mark)
 
 	if devices:
 		return devices
@@ -743,7 +960,7 @@ def hold_lease(config, argv=None):
 			'CUDA_VISIBLE_DEVICES: it must set it for the command after it'
 			.format(config['gpu_command']))
 
-	argv = [sys.executable] + list(sys.argv if argv is None else argv)
+	argv = list(sys.argv if argv is None else argv)
 	# In a directory only this user can enter: at a predictable name in the
 	# shared temporary directory, another user could plant the mark, or a
 	# symlink the child's open() would follow.
@@ -756,11 +973,30 @@ def hold_lease(config, argv=None):
 			sys.stderr.write('no GPU lease held: starting under `{}`\n'.format(
 				config['gpu_command']))
 			sys.stderr.flush()
-			code = subprocess.run(command + argv, env=dict(os.environ,
-				AUTOOPT_LEASE_MARK=mark)).returncode
+			child = None
+
+			try:
+				with stop_held():
+					child = subprocess.Popen(command + [sys.executable] + argv,
+						env=dict(os.environ, AUTOOPT_LEASE_MARK=mark,
+						AUTOOPT_LEASE_FOR=lease_command(argv)))
+				code = child.wait()
+			except BaseException as error:
+				if child is None:
+					raise
+				# Ctrl-C has reached the run too, and is cleaning up. A signal
+				# to this process alone has not.
+				if type(error) is KeyboardInterrupt and not error.args:
+					try:
+						child.wait(timeout=15)
+					except subprocess.TimeoutExpired:
+						pass
+				if child.poll() is None:
+					stop_leased(child, mark)
+				raise
 
 			if os.path.exists(mark):
-				raise LeaseExit(code)
+				raise lease_exit(mark, code)
 
 			if time.time() >= end:
 				fail('`{}` started nothing for {} h (its last exit code was '
@@ -3542,10 +3778,9 @@ def start_run(config, cwd, src, iteration, out, seed, reference):
 	log = open(os.path.join(out, 'log.txt'), 'w')
 	log.write('$ {}\n\n'.format(line))
 	log.flush()
-	process = subprocess.Popen(line, shell=True, cwd=cwd, stdout=log,
-		stderr=subprocess.STDOUT, env=env, start_new_session=True)
+	process = start_session(line, cwd=cwd, stdout=log,
+		stderr=subprocess.STDOUT, env=env)
 	process.log = log
-	LIVE.add(process)
 	return process
 
 
@@ -3557,6 +3792,9 @@ def finish_run(process, config, out):
 	except subprocess.TimeoutExpired:
 		kill_group(process)
 		code = -9
+	except BaseException:
+		kill_group(process)
+		raise
 	finally:
 		LIVE.discard(process)
 		process.log.close()
@@ -4156,7 +4394,7 @@ def run_paired(config, a, b, log, threads=None):
 	for name in THREAD_VARIABLES if threads else ():
 		command += ['--env', '{}={}'.format(name, threads)]
 
-	done = subprocess.run(command, capture_output=True, text=True)
+	done = run_helper(command)
 
 	if done.returncode != 0:
 		return {'verdict': {3: 'over cap', 4: 'timed out'}.get(done.returncode,
@@ -4180,7 +4418,7 @@ def run_cold(config, src, folder, reps=2):
 		'--json']
 	if config.get('timeout_seconds'):
 		command += ['--run-timeout', str(config['timeout_seconds'])]
-	done = subprocess.run(command, capture_output=True, text=True)
+	done = run_helper(command)
 
 	if done.returncode != 0:
 		return {'verdict': 'error',
@@ -6072,10 +6310,8 @@ def profile_root(root, config, identifier):
 
 	line = fill(command, src=tree, out=folder)
 	start = time.time()
-	process = subprocess.Popen(line, shell=True, cwd=iteration_dir(root,
-		identifier), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-		text=True, start_new_session=True)
-	LIVE.add(process)
+	process = start_session(line, cwd=iteration_dir(root, identifier),
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 	try:
 		out, err = process.communicate(timeout=config.get('timeout_seconds')
@@ -6083,6 +6319,9 @@ def profile_root(root, config, identifier):
 	except subprocess.TimeoutExpired:
 		kill_group(process)
 		return None, 'checks.profile timed out'
+	except BaseException:
+		kill_group(process)
+		raise
 	finally:
 		LIVE.discard(process)
 
@@ -11334,7 +11573,7 @@ def start_detached(line, log, root=None):
 	"""Run the shell line `line` detached in a session of its own: its
 	output, then an `exit <code>` line, go to `log`. With `root`, the job is
 	listed in `<root>/background.jsonl`, where a watcher finds it. Returns
-	the pid."""
+	the pid, of detached.py: a SIGTERM to it ends the job."""
 
 	os.makedirs(os.path.dirname(log), exist_ok=True)
 
@@ -11345,11 +11584,19 @@ def start_detached(line, log, root=None):
 	if os.path.exists(log + '.reported'):
 		os.remove(log + '.reported')
 
-	process = subprocess.Popen('({}) > {} 2>&1; echo "exit $?" >> {}'.format(
-		line, shlex.quote(log), shlex.quote(log)), shell=True, cwd=os.getcwd(),
-		stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-		stderr=subprocess.DEVNULL, env=dict(os.environ, AUTOOPT_DETACHED='1'),
-		start_new_session=True)
+	# The log of an earlier job ends in an `exit` line, which is not this one's.
+	open(log, 'w').close()
+	# A SIGTERM sent before detached.py is ready waits until it is.
+	mask = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+
+	try:
+		process = subprocess.Popen([sys.executable, os.path.join(SCRIPTS,
+			'detached.py'), line, log], cwd=os.getcwd(),
+			stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+			stderr=subprocess.DEVNULL, env=dict(os.environ,
+			AUTOOPT_DETACHED='1'), start_new_session=True)
+	finally:
+		signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 	if root:
 		with open(os.path.join(root, BACKGROUND), 'a') as out:
@@ -11443,7 +11690,8 @@ def bg(args):
 class StepLog:
 	"""Copy what a step-2 command prints, its errors included, into
 	`setup/<name>.log`, ending `exit <code>`: the file the setup notes cite
-	and a successor reads. Detached, the shell already writes that log."""
+	and a successor reads. Detached, detached.py already writes that
+	log."""
 
 	def __init__(self, root, name):
 		self.path = os.path.join(root, 'setup', name + '.log')
@@ -12612,6 +12860,72 @@ def usage_lines(names):
 		for name in names]
 
 
+# The commands that run one of the search's commands while the caller waits.
+STOPPABLE = ('check', 'end', 'final', 'promote', 'profile', 'prove',
+	'validate', 'width')
+
+
+@contextlib.contextmanager
+def clean_stop():
+	"""Turn SIGTERM into Ctrl-C's exception, so a kill of this process alone
+	also ends the benchmark, which is in a session of its own. A second signal
+	does not cut that short: a parent may pass on what the group got too.
+	Inside another such block, the outer one keeps the signals, and this
+	command is being stopped until that ends. Nothing started in the outer one
+	outlives it, however it ends."""
+
+	owner = object()
+	previous = {}
+
+	def interrupt(signum, frame):
+		if STOP.asked:
+			return
+
+		STOP.asked = True
+		error = KeyboardInterrupt()
+
+		if signum == signal.SIGTERM:
+			error = KeyboardInterrupt('terminated by signal {}'.format(signum))
+
+		if STOP.holding:
+			STOP.held = error
+		else:
+			raise error
+
+	STOP.owners.add(owner)
+
+	try:
+		# Python allows signal handlers in the main thread only.
+		if not STOP.handled and (threading.current_thread()
+				is threading.main_thread()):
+			STOP.handled = True
+			previous[signal.SIGTERM] = signal.signal(signal.SIGTERM, interrupt)
+			# Unless Ctrl-C is ignored, as in a shell's background job.
+			if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+				previous[signal.SIGINT] = signal.signal(signal.SIGINT,
+					interrupt)
+		yield
+	except KeyboardInterrupt:
+		STOP.asked = True
+		raise
+	finally:
+		try:
+			if STOP.owners == {owner}:
+				# A signal does not cut this short either.
+				STOP.asked = True
+			if STOP.asked:
+				# Those started together, of which only one was waited for.
+				kill_live()
+		finally:
+			STOP.owners.discard(owner)
+			if not STOP.owners:
+				STOP.asked = False
+			for number, handler in previous.items():
+				signal.signal(number, handler)
+			if previous:
+				STOP.handled = False
+
+
 def main(argv=None):
 	parser = build_parser()
 	args = parser.parse_args(argv)
@@ -12638,8 +12952,10 @@ def main(argv=None):
 		setattr(args, flag, to_id(resolve(args.root), value,
 			'--' + flag.replace('_', '-')))
 
-	return args.func(args)
+	with clean_stop() if args.subcommand in STOPPABLE else \
+			contextlib.nullcontext():
+		return args.func(args)
 
 
 if __name__ == '__main__':
-	sys.exit(main())
+	sys.exit(run_script(main))

@@ -40,6 +40,7 @@ import time
 import argparse
 import statistics
 
+import autoopt
 from probe_run import run_probe
 
 
@@ -182,4 +183,5 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-	sys.exit(main())
+	with autoopt.clean_stop():
+		sys.exit(main())
