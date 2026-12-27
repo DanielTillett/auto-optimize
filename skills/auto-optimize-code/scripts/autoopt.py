@@ -6943,6 +6943,9 @@ def profile_root(root, config, identifier):
 	except subprocess.TimeoutExpired:
 		kill_group(process)
 		return None, 'checks.profile timed out'
+	except BaseException:
+		kill_group(process)
+		raise
 	finally:
 		LIVE.discard(process)
 
@@ -12864,11 +12867,11 @@ def start_detached(line, log, root=None):
 	"""Run the shell line `line` detached in a session of its own: its
 	output, then an `exit <code>` line, go to `log`. With `root`, the job is
 	listed in `<root>/background.jsonl`, where a watcher finds it. Returns
-	the pid."""
+	the pid, of detached.py: a SIGTERM to it ends the job."""
 
 	os.makedirs(os.path.dirname(log), exist_ok=True)
 	# Hold an exclusive flock on `log + '.lock'` and pass that open file
-	# descriptor to the detached shell (`pass_fds=(lock_fd,)`). The kernel
+	# descriptor to the detached job (`pass_fds=(lock_fd,)`). The kernel
 	# keeps the lock held for the child's entire lifetime — even if the
 	# launcher dies or fails during registration — so no second job can reuse
 	# `log` until the first job has finished writing its `exit` line and exited.
@@ -12912,7 +12915,7 @@ def start_detached(line, log, root=None):
 
 		# A wait on an earlier log of the same name starts from the top again.
 		# Truncate the log before spawning so a fast poll never sees a prior
-		# run's `exit N` line before the detached shell redirects stdout.
+		# run's `exit N` line before the detached job opens it.
 		with open(log, 'w'):
 			pass
 		with open(log + '.seen', 'w') as out:
@@ -12921,11 +12924,16 @@ def start_detached(line, log, root=None):
 		if os.path.exists(log + '.reported'):
 			os.remove(log + '.reported')
 
-		process = subprocess.Popen('({}) > {} 2>&1; echo "exit $?" >> {}'.format(
-			line, shlex.quote(log), shlex.quote(log)), shell=True, cwd=os.getcwd(),
-			stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-			stderr=subprocess.DEVNULL, env=dict(os.environ, AUTOOPT_DETACHED='1'),
-			pass_fds=(lock_fd,), start_new_session=True)
+		# One sent before detached.py is ready waits until it is.
+		mask = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+		try:
+			process = subprocess.Popen([sys.executable, os.path.join(SCRIPTS,
+				'detached.py'), line, log, str(lock_fd)], cwd=os.getcwd(),
+				stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+				stderr=subprocess.DEVNULL, env=dict(os.environ, AUTOOPT_DETACHED='1'),
+				pass_fds=(lock_fd,), start_new_session=True)
+		finally:
+			signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 		pstart = macos_process_start(process.pid)
 		write_json(pid_path, {'pid': process.pid, 'process_start': pstart,
@@ -13038,7 +13046,7 @@ def bg(args):
 class StepLog:
 	"""Copy what a step-2 command prints, its errors included, into
 	`setup/<name>.log`, ending `exit <code>`: the file the setup notes cite
-	and a successor reads. Detached, the shell already writes that log."""
+	and a successor reads. Detached, detached.py already writes that log."""
 
 	def __init__(self, root, name):
 		self.path = os.path.join(root, 'setup', name + '.log')
@@ -14436,22 +14444,28 @@ def usage_lines(names):
 		for name in names]
 
 
-# The commands that run the benchmark while the caller waits.
+# The commands that run one of the search's commands while the caller waits.
 STOPPABLE = ('scout', 'ablate', 'recalibrate', 'recheck', 'check', 'end',
-	'final', 'prove')
+	'final', 'prove', 'width', 'validate', 'profile', 'promote')
 
 
 @contextlib.contextmanager
 def clean_stop():
 	"""Turn SIGTERM into Ctrl-C's exception, so a kill of this process alone
-	also ends the benchmark, which is in a session of its own."""
+	also ends the benchmark, which is in a session of its own. A second one
+	does not cut that short: a parent may pass on what the group got too."""
 
 	def terminate(signum, frame):
+		signal.signal(signal.SIGTERM, signal.SIG_IGN)
 		raise KeyboardInterrupt('terminated by signal {}'.format(signum))
 
 	previous = signal.signal(signal.SIGTERM, terminate)
 	try:
 		yield
+	except KeyboardInterrupt:
+		# Those started together, of which only one was waited for.
+		kill_live()
+		raise
 	finally:
 		signal.signal(signal.SIGTERM, previous)
 

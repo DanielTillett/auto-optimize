@@ -36,15 +36,11 @@ import sys
 import json
 import math
 import time
-import signal
 import argparse
 import statistics
 
+import autoopt
 from probe_run import run_probe
-
-
-def _on_sigterm(signum, frame):
-	raise KeyboardInterrupt('terminated by signal {}'.format(signum))
 
 
 def sign_test(wins, losses):
@@ -168,11 +164,8 @@ def price(warm, min_pairs, max_pairs):
 
 
 def main(argv=None):
-	previous_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
-	try:
+	with autoopt.clean_stop():
 		return _run_main(argv)
-	finally:
-		signal.signal(signal.SIGTERM, previous_sigterm)
 
 
 def _run_main(argv=None):

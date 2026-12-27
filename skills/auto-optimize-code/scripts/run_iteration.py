@@ -47,7 +47,6 @@ import fcntl
 import queue
 import shutil
 import shlex
-import signal
 import hashlib
 import argparse
 import platform
@@ -70,10 +69,6 @@ RUN_IDLE_SAMPLE = 0.2
 # Percentage points between an iteration's median idle share and its parent's
 # from which the report says the two were measured under different load.
 LOAD_GAP = 25
-
-
-def _on_sigterm(signum, frame):
-	raise KeyboardInterrupt('terminated by signal {}'.format(signum))
 
 
 @contextlib.contextmanager
@@ -1148,11 +1143,8 @@ def promote_on_keep(root, config, meta, result, no_promote=False, rerun=False):
 
 
 def main(argv=None):
-	previous_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
-	try:
+	with autoopt.clean_stop():
 		return _run_main(argv)
-	finally:
-		signal.signal(signal.SIGTERM, previous_sigterm)
 
 
 def _run_main(argv=None):
