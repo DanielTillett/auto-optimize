@@ -92,6 +92,7 @@ runs again (`check --id`) against newly cached A0 outputs.
 - A `kill` of the runner, `autoopt.py`, `check_seeding.py`, `paired.py` or
   `cold.py`, or of the pid that `--background` and `bg` print, stops the
   benchmark it runs, also under a GPU lease, and so does closing its terminal.
+  Under a lease, a `kill -9` of the waiting command stops the run too.
   The benchmark has a session of its own, and went on running, on the GPU too.
   Ctrl-C now does the same in `prove`, `width`, `profile` and the paired and
   first-call timings (#60). Thanks @DanielTillett!

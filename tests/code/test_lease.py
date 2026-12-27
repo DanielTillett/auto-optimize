@@ -12,6 +12,7 @@ No GPU is used: the allocator is a script that sets CUDA_VISIBLE_DEVICES.
 import os
 import sys
 import json
+import signal
 import time
 import tempfile
 import subprocess
@@ -151,9 +152,13 @@ def main():
 		stopped = os.path.join(base, 'stopped.py')
 		with open(stopped, 'w') as out:
 			out.write(STOPPED.format(here=SCRIPTS))
-		for name, line in (('becomes', 'exec "$@"'), ('waits for',
-				'"$@"; exit 1'), ('ignores the signal and waits for',
-				'trap "" TERM; "$@"')):
+		for name, line, number in (
+				('becomes', 'exec "$@"', signal.SIGTERM),
+				('waits for', '"$@"; exit 1', signal.SIGTERM),
+				('ignores the signal and waits for', 'trap "" TERM; "$@"',
+					signal.SIGTERM),
+				('gives a session to', 'setsid --wait "$@"', signal.SIGTERM),
+				('is killed with -9 beside', '"$@"', signal.SIGKILL)):
 			waiting = os.path.join(base, 'waiting')
 			with open(waiting, 'w') as out:
 				out.write('#!/bin/bash\nexport CUDA_VISIBLE_DEVICES=7\n' + line
@@ -167,8 +172,11 @@ def main():
 			limit = time.time() + 30
 			while not os.path.exists(ready) and time.time() < limit:
 				time.sleep(0.05)
-			running.terminate()
+			running.send_signal(number)
 			running.wait(30)
+			limit = time.time() + 10
+			while not os.path.exists(ready + '.clean') and time.time() < limit:
+				time.sleep(0.05)
 			suite.check('killing the waiting parent lets a run clean up under '
 				'an allocator that {} it'.format(name), os.path.exists(ready +
 				'.clean'))

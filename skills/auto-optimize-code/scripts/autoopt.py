@@ -794,6 +794,21 @@ class LeaseExit(SystemExit):
 	which a caller can tell from a refusal."""
 
 
+def end_with_parent(path):
+	"""In a run under a lease: stop once the parent that waits for it, which
+	holds a lock on `path`, is gone, however it ended."""
+
+	try:
+		with open(path) as held:
+			fcntl.flock(held, fcntl.LOCK_SH)
+	except OSError:
+		# The parent removed it as it left.
+		pass
+
+	# To the main thread, whose wait it must cut short.
+	signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+
+
 def hold_lease(config, argv=None):
 	"""On a GPU search, make sure this process holds a GPU lease before it
 	runs the benchmark. With `CUDA_VISIBLE_DEVICES` set it returns the
@@ -815,6 +830,8 @@ def hold_lease(config, argv=None):
 	if mark:
 		open(mark, 'w').close()
 		LEASE_EXIT.append(mark + '.exit')
+		threading.Thread(target=end_with_parent, args=(mark + '.parent',),
+			daemon=True).start()
 
 	if devices:
 		return devices
@@ -849,6 +866,8 @@ def hold_lease(config, argv=None):
 	# symlink the child's open() would follow.
 	folder = tempfile.mkdtemp(prefix='autoopt-lease-')
 	mark = os.path.join(folder, 'started')
+	held = open(mark + '.parent', 'w')
+	fcntl.flock(held, fcntl.LOCK_EX)
 	end = time.time() + LEASE_WAIT_HOURS * 3600
 
 	try:
@@ -881,6 +900,7 @@ def hold_lease(config, argv=None):
 			time.sleep(LEASE_RETRY_SECONDS)
 	finally:
 		shutil.rmtree(folder, ignore_errors=True)
+		held.close()
 
 
 def load_config(root):
