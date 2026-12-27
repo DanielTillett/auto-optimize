@@ -35,6 +35,11 @@ runs again (`check --id`) against newly cached A0 outputs.
 
 - Killing a command that waits for its GPU lease stops the run it started. That
   run was killed before it could stop its own benchmark.
+- Killing `check`, `end`, `final`, `prove` or `check_seeding.py` stops its
+  benchmark, on CPU searches too, and so does Ctrl-C on `prove`. The benchmark
+  went on running.
+- A command under a GPU lease exits with its own code, whatever its allocator
+  exits with. An allocator that exits 0 hid a failed `final`.
 
 ### Changed
 

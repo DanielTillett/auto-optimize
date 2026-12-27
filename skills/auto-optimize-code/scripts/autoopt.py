@@ -763,18 +763,73 @@ LEASE_WAIT_HOURS = 24
 
 class LeaseExit(SystemExit):
 	"""hold_lease's exit with the code of the run it started under the lease,
-	which a caller can tell from a refusal."""
+	which a caller can tell from a refusal. `recorded` says that the run left
+	the code itself: it was not killed, and did not crash."""
+
+	recorded = False
 
 
-def acknowledge_lease():
-	"""Tell a waiting parent that its allocator started this process, before a
-	refusal (a busy lock, say) that it would otherwise read as no GPU free. The
+def exit_number(code):
+	"""What the shell sees for sys.exit(`code`)."""
+
+	return str(0 if code is None else code if isinstance(code, int) else 1)
+
+
+def lease_command(argv):
+	"""What tells the leased run from another script: its arguments. Not its
+	path, which may be a link that the allocator resolves, or that changes
+	while the run queues."""
+
+	return json.dumps(argv[1:])
+
+
+def run_script(main):
+	"""main(), as a script that may take a GPU lease runs it. Under one it
+	tells the waiting parent at once that its allocator started this process,
+	or a refusal (a busy lock, say) would read as no GPU free. It leaves its
+	exit code beside the mark, since an allocator need not pass that on. The
 	mark stays in the environment: `hold_lease` still checks the devices."""
 
 	mark = os.environ.get('AUTOOPT_LEASE_MARK')
 
-	if mark:
+	if mark and os.environ.get('AUTOOPT_LEASE_FOR') not in (None,
+			lease_command(sys.argv)):
+		# Another script that inherits it, such as one the allocator runs.
+		del os.environ['AUTOOPT_LEASE_MARK']
+		mark = None
+
+	if not mark:
+		return main()
+
+	# Any other exception leaves the file empty.
+	with open(mark + '.exit', 'w') as left:
 		write_lease_mark(mark)
+		try:
+			code = main()
+		except SystemExit as error:
+			left.write(exit_number(error.code))
+			raise
+		left.write(exit_number(code))
+
+	return code
+
+
+def lease_exit(mark, code):
+	"""The exit for a run that ended under an allocator that exited `code`."""
+
+	try:
+		with open(mark + '.exit') as handle:
+			text = handle.read()
+	except OSError:
+		# Not started by run_script.
+		return LeaseExit(code)
+
+	if not text:
+		return LeaseExit(code or 1)
+
+	error = LeaseExit(int(text))
+	error.recorded = True
+	return error
 
 
 def write_lease_mark(mark):
@@ -787,7 +842,8 @@ def write_lease_mark(mark):
 def stop_leased(child, mark):
 	"""End `child`, the allocator, and the run it started, which is another
 	process unless the allocator became it (`exec`). The run goes first and
-	gets time to clean up."""
+	gets time to clean up, and so does another that the allocator starts in
+	its place."""
 
 	def parent(pid):
 		try:
@@ -799,30 +855,47 @@ def stop_leased(child, mark):
 		except (OSError, ValueError):
 			return 0
 
-	try:
-		with open(mark) as handle:
-			run = int(handle.read())
-	except (OSError, ValueError):
-		run = child.pid
+	def started():
+		"""The process that the mark names, and whether it is one of ours: in
+		a container the number may be another's."""
 
-	# Only one of ours: in a container the number may be another's.
-	above = run
-
-	while above > 1 and above != child.pid:
-		above = parent(above)
-
-	pids = [run, child.pid] if above == child.pid else [child.pid]
-
-	for number, wait in ((signal.SIGTERM, 15), (signal.SIGKILL, 5)):
-		for pid in dict.fromkeys(pids[:1] if number == signal.SIGTERM else
-				pids):
-			try:
-				os.kill(pid, number)
-			except OSError:
-				pass
 		try:
-			child.wait(timeout=wait)
-			return
+			with open(mark) as handle:
+				run = above = int(handle.read())
+		except (OSError, ValueError):
+			return None, False
+
+		while above > 1 and above != child.pid:
+			above = parent(above)
+
+		return run, above == child.pid
+
+	def send(pid, number):
+		try:
+			os.kill(pid, number)
+		except OSError:
+			pass
+
+	told = set()
+	end = time.time() + 15
+
+	while child.poll() is None and time.time() < end:
+		run, ours = started()
+		if run not in told:
+			# With no run to tell, the allocator, but not once a run was told:
+			# it is on its way out.
+			if ours or not told:
+				send(run if ours else child.pid, signal.SIGTERM)
+			told.add(run)
+		time.sleep(0.05)
+
+	if child.poll() is None:
+		run, ours = started()
+		send(child.pid, signal.SIGKILL)
+		if ours:
+			send(run, signal.SIGKILL)
+		try:
+			child.wait(timeout=5)
 		except subprocess.TimeoutExpired:
 			pass
 
@@ -875,7 +948,7 @@ def hold_lease(config, argv=None):
 			'CUDA_VISIBLE_DEVICES: it must set it for the command after it'
 			.format(config['gpu_command']))
 
-	argv = [sys.executable] + list(sys.argv if argv is None else argv)
+	argv = list(sys.argv if argv is None else argv)
 	# In a directory only this user can enter: at a predictable name in the
 	# shared temporary directory, another user could plant the mark, or a
 	# symlink the child's open() would follow.
@@ -888,8 +961,9 @@ def hold_lease(config, argv=None):
 			sys.stderr.write('no GPU lease held: starting under `{}`\n'.format(
 				config['gpu_command']))
 			sys.stderr.flush()
-			child = subprocess.Popen(command + argv, env=dict(os.environ,
-				AUTOOPT_LEASE_MARK=mark))
+			child = subprocess.Popen(command + [sys.executable] + argv,
+				env=dict(os.environ, AUTOOPT_LEASE_MARK=mark,
+				AUTOOPT_LEASE_FOR=lease_command(argv)))
 
 			try:
 				code = child.wait()
@@ -906,7 +980,7 @@ def hold_lease(config, argv=None):
 				raise
 
 			if os.path.exists(mark):
-				raise LeaseExit(code)
+				raise lease_exit(mark, code)
 
 			if time.time() >= end:
 				fail('`{}` started nothing for {} h (its last exit code was '
@@ -3803,6 +3877,9 @@ def finish_run(process, config, out):
 	except subprocess.TimeoutExpired:
 		kill_group(process)
 		code = -9
+	except BaseException:
+		kill_group(process)
+		raise
 	finally:
 		LIVE.discard(process)
 		process.log.close()
@@ -14359,8 +14436,27 @@ def usage_lines(names):
 		for name in names]
 
 
+# The commands that run the benchmark while the caller waits.
+STOPPABLE = ('scout', 'ablate', 'recalibrate', 'recheck', 'check', 'end',
+	'final', 'prove')
+
+
+@contextlib.contextmanager
+def clean_stop():
+	"""Turn SIGTERM into Ctrl-C's exception, so a kill of this process alone
+	also ends the benchmark, which is in a session of its own."""
+
+	def terminate(signum, frame):
+		raise KeyboardInterrupt('terminated by signal {}'.format(signum))
+
+	previous = signal.signal(signal.SIGTERM, terminate)
+	try:
+		yield
+	finally:
+		signal.signal(signal.SIGTERM, previous)
+
+
 def main(argv=None):
-	acknowledge_lease()
 	parser = build_parser()
 	args = parser.parse_args(argv)
 
@@ -14386,19 +14482,12 @@ def main(argv=None):
 		setattr(args, flag, to_id(resolve(args.root), value,
 			'--' + flag.replace('_', '-')))
 
-	if args.subcommand in ('scout', 'ablate', 'recalibrate', 'recheck'):
-		def terminate(signum, frame):
-			raise KeyboardInterrupt('terminated by signal {}'.format(signum))
-
-		previous = signal.signal(signal.SIGTERM, terminate)
-		try:
-			return args.func(args)
-		finally:
-			signal.signal(signal.SIGTERM, previous)
-	return args.func(args)
+	with clean_stop() if args.subcommand in STOPPABLE else \
+			contextlib.nullcontext():
+		return args.func(args)
 
 
 if __name__ == '__main__':
 	# Helpers importing autoopt share this process's build environment and records.
 	sys.modules['autoopt'] = sys.modules[__name__]
-	sys.exit(main())
+	sys.exit(run_script(main))

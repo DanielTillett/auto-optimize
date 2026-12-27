@@ -1182,7 +1182,6 @@ def _run_main_body(argv, stack):
 		help='start this call detached, writing <iteration>/probe/runner.log '
 			'(ending `exit <code>`), and return; watch it with autoopt.py wait')
 
-	autoopt.acknowledge_lease()
 	args = parser.parse_args(argv)
 
 	iteration = os.path.abspath(os.path.expanduser(args.iteration))
@@ -1821,4 +1820,4 @@ def _run_main_body(argv, stack):
 
 
 if __name__ == '__main__':
-	sys.exit(main())
+	sys.exit(autoopt.run_script(main))

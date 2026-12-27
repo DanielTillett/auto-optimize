@@ -53,6 +53,41 @@ except KeyboardInterrupt:
         open(sys.argv[2] + '.clean', 'w').close()
 '''
 
+# A run its allocator starts again when it fails: each names its benchmark's
+# process.
+AGAIN = '''import sys, os, time, signal
+sys.path.insert(0, {here!r})
+import autoopt
+autoopt.macos_gpu_guard = lambda config: None
+def main():
+    with autoopt.clean_stop():
+        try:
+            autoopt.hold_lease({{'gpu_command': sys.argv[1]}})
+            autoopt.run_shell('echo $$ >> "' + sys.argv[2] + '"; exec sleep '
+                '60', None)
+        except KeyboardInterrupt:
+            return 1
+sys.exit(autoopt.run_script(main))
+'''
+
+# A script that ends as it is told to under its lease.
+ENDS = '''import sys, os, signal
+sys.path.insert(0, {here!r})
+import autoopt
+autoopt.macos_gpu_guard = lambda config: None
+autoopt.LEASE_RETRY_SECONDS = 0.2
+def main():
+    autoopt.hold_lease({{'gpu_command': sys.argv[1]}})
+    if sys.argv[2] == 'killed':
+        os.kill(os.getpid(), signal.SIGKILL)
+    if sys.argv[2] == 'crash':
+        raise ValueError('crash')
+    if sys.argv[2] == 'refusal':
+        autoopt.fail('no')
+    return int(sys.argv[2])
+sys.exit(autoopt.run_script(main))
+'''
+
 # A benchmark whose seed reaches nothing: check_seeding.py's FAIL.
 SEEDLESS = '''import os, json, argparse
 parser = argparse.ArgumentParser()
@@ -171,6 +206,88 @@ def main():
 			suite.check('killing the waiting parent lets a run clean up under '
 				'an allocator that {} it'.format(name), os.path.exists(ready +
 				'.clean'))
+
+		ends = os.path.join(base, 'ends.py')
+		with open(ends, 'w') as out:
+			out.write(ENDS.format(here=SCRIPTS))
+		for own in (0, 9):
+			with open(waiting, 'w') as out:
+				out.write('#!/bin/bash\nexport CUDA_VISIBLE_DEVICES=7\n"$@"\n'
+					'exit {}\n'.format(own))
+			for how, want in (('0', 0), ('3', 3), ('refusal', 1), ('crash',
+					own or 1), ('killed', own or 1)):
+				done = subprocess.run([sys.executable, ends, waiting, how],
+					capture_output=True, text=True, env={key: value for key,
+					value in os.environ.items() if key not in (
+					'CUDA_VISIBLE_DEVICES', 'AUTOOPT_LEASE_MARK')})
+				suite.check('a leased run\'s end ({}) is not hidden by an '
+					'allocator that exits {}'.format(how, own), done.returncode
+					== want, (done.returncode, done.stderr[-400:]))
+
+		# The same script by another path.
+		link = os.path.join(base, 'link.py')
+		os.symlink(ends, link)
+		with open(waiting, 'w') as out:
+			out.write('#!/bin/bash\necho x >> "{0}.runs"\nexport '
+				'CUDA_VISIBLE_DEVICES=7\n"$1" "{0}" "${{@:3}}"\nexit 0\n'
+				.format(ends))
+		done = subprocess.Popen([sys.executable, link, waiting, '3'],
+			stderr=subprocess.DEVNULL, env={key: value for key, value in
+			os.environ.items() if key not in ('CUDA_VISIBLE_DEVICES',
+			'AUTOOPT_LEASE_MARK')})
+		try:
+			done.wait(20)
+		except subprocess.TimeoutExpired:
+			done.kill()
+			done.wait()
+		with open(ends + '.runs') as handle:
+			runs = len(handle.readlines())
+		suite.check('a leased run started by its link\'s target runs once',
+			(done.returncode, runs) == (3, 1), (done.returncode, runs))
+
+		again = os.path.join(base, 'again.py')
+		with open(again, 'w') as out:
+			out.write(AGAIN.format(here=SCRIPTS))
+		with open(waiting, 'w') as out:
+			out.write('#!/bin/bash\nexport CUDA_VISIBLE_DEVICES=7\n"$@" || '
+				'"$@"\n')
+		ready = os.path.join(base, 'ready again')
+		running = subprocess.Popen([sys.executable, again, waiting, ready],
+			stderr=subprocess.DEVNULL, env={key: value for key, value in
+			os.environ.items() if key not in ('CUDA_VISIBLE_DEVICES',
+			'AUTOOPT_LEASE_MARK')})
+		limit = time.time() + 30
+		while not os.path.exists(ready) and time.time() < limit:
+			time.sleep(0.05)
+		running.terminate()
+		running.wait(40)
+		with open(ready) as handle:
+			runs = [int(line) for line in handle]
+		left = []
+		for pid in runs:
+			try:
+				os.kill(pid, 9)
+				left.append(pid)
+			except OSError:
+				pass
+		suite.check('killing the waiting parent also ends a run its allocator '
+			'starts again', runs and not left, (runs, left))
+
+		# An allocator that runs one of these scripts itself, and has no GPU
+		# free the first time.
+		with open(waiting, 'w') as out:
+			out.write('#!/bin/bash\n"{0}" "{1}/autoopt.py" --help >/dev/null\n'
+				'if [ ! -e "{2}" ]; then touch "{2}"; exit 1; fi\nexport '
+				'CUDA_VISIBLE_DEVICES=7\n"$@"\n"{0}" "{1}/autoopt.py" --help '
+				'>/dev/null\n'.format(sys.executable, SCRIPTS, os.path.join(base,
+				'tried')))
+		done = subprocess.run([sys.executable, ends, waiting, '3'],
+			capture_output=True, text=True, env={key: value for key, value in
+			os.environ.items() if key not in ('CUDA_VISIBLE_DEVICES',
+			'AUTOOPT_LEASE_MARK')})
+		suite.check('a script the allocator runs is not taken for the leased '
+			'run', done.returncode == 3 and 'no GPU free; again' in done.stderr,
+			(done.returncode, done.stderr[-400:]))
 
 		kept = os.environ.pop('CUDA_VISIBLE_DEVICES', None)
 

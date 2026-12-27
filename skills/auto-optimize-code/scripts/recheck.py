@@ -15,7 +15,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 import autoopt
@@ -30,9 +29,6 @@ EXITS = {HOLDS: 0, SLOWER: 1, DIFFERS: 1, ORIGINAL: 1, UNKNOWN: 2}
 GIT_CONTEXT = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
 	'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE',
 	'GIT_PREFIX')
-# Where a run started again under a GPU lease leaves its exit code: an
-# allocator need not pass it on.
-RESULT_ENV = 'AUTOOPT_RECHECK_RESULT'
 # The last line of a compare, as references/step2-baseline.md asks for it.
 SUMMARY = re.compile(r'(\d+)(?:\s*(?:/|of)\s*(\d+))?\s+(?:inputs?|outputs?|'
 	r'cases?|checks?)\s+(?:are\s+)?(?:(identical|alike|the same|match)|'
@@ -667,7 +663,6 @@ def run(args):
 	supported(root, config)
 	# Before any lock or export: it may run this command again.
 	autoopt.hold_lease(config)
-	os.environ.pop(RESULT_ENV, None)
 
 	with autoopt._end_lock(root), autoopt._lifecycle_lock(root,
 			exclusive=True):
@@ -706,42 +701,18 @@ def run(args):
 	return EXITS[record['verdict']]
 
 
-def attempt(args):
+def recheck(args):
+	for name in GIT_CONTEXT:
+		os.environ.pop(name, None)
+
 	try:
 		return run(args)
-	except autoopt.LeaseExit:
-		raise
+	except autoopt.LeaseExit as error:
+		# Killed or crashed under the lease, it settled nothing.
+		return error.code if error.recorded else EXITS[UNKNOWN]
 	except SystemExit as error:
 		# A refusal settles nothing, and 1 says that the gain is lost.
 		return EXITS[UNKNOWN] if error.code == 1 else error.code
 	except Exception as error:
 		sys.stderr.write('error: {}: {}\n'.format(type(error).__name__, error))
 		return EXITS[UNKNOWN]
-
-
-def recheck(args):
-	for name in GIT_CONTEXT:
-		os.environ.pop(name, None)
-
-	asked = os.environ.pop(RESULT_ENV, None)
-
-	if asked:
-		code = attempt(args)
-		with open(asked, 'w') as out:
-			out.write(str(code))
-		return code
-
-	with tempfile.TemporaryDirectory(prefix='autoopt-recheck-') as folder:
-		result = os.path.join(folder, 'exit')
-		os.environ[RESULT_ENV] = result
-
-		try:
-			return attempt(args)
-		except autoopt.LeaseExit:
-			try:
-				with open(result) as handle:
-					return int(handle.read())
-			except (OSError, ValueError):
-				return EXITS[UNKNOWN]
-		finally:
-			os.environ.pop(RESULT_ENV, None)
