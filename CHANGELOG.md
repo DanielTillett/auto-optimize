@@ -1,184 +1,146 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.0]
 
-Corrections to how a search reuses earlier results, contributed by @rpinho. A
-search in progress carries over, with two things done again once: an iteration
-is promoted only after a full unit-test run under this version, and the compare
-runs again (`check --id`) against newly cached A0 outputs.
+The skill can be installed for Codex, Antigravity and Gemini CLI, a killed
+command stops its benchmark, and many fixes keep a search from reusing results
+that are out of date. It is a major version because commands and options were
+removed (below).
+
+A search in progress carries over, with two things done again once: an
+iteration is promoted only after a full unit-test run under this version, and
+the compare runs again (`check --id`) against newly cached A0 outputs. If the
+search accepted a harness change under 1.0.0, A0 and the root are measured
+again first.
 
 ### Removed
 
 - The checker library: `autoopt.py checkers`, `prove --id`, and the
-  `--checker` and `--checker-row` options of `finish`. Each iteration spent
-  time registering and proving a checker that the task's compare made
-  unnecessary. A check later iterations need goes in `tools/`, and the ones a
-  search already registered stay under `tools/checkers/`, run by hand. Thanks
-  @rpinho for the fixes to its proofs (#36) and its rebuilds (#40)!
+  `--checker` and `--checker-row` options of `finish`. The task's compare made
+  it unnecessary. A check later iterations need goes in `tools/`; those already
+  registered stay under `tools/checkers/`, run by hand. Thanks @rpinho for the
+  fixes to its proofs (#36) and its rebuilds (#40)!
 - Staged runs: `init --staged` and `--confirm-runs`, and the runner's
-  `--confirm-runs` and `--stage`. An iteration runs `runs_per_iteration` seeds.
-  A search made with two counts runs the deeper one, `confirm_runs`, which its
-  baseline ran. Thanks @rpinho for the fix to resuming an interrupted
-  confirmation (#27)! The screening depth from #44 goes with them.
-
-- `brief --gpus`. A brief names the recorded `gpu_command`, without which
-  setup already refused to finish a GPU search, and `brief` refuses a GPU
-  search that has none. On a machine with no allocator, record `env
+  `--confirm-runs` and `--stage`. An iteration runs `runs_per_iteration` seeds,
+  and a search made with two counts runs the deeper one. Thanks @rpinho for the
+  fix to resuming an interrupted confirmation (#27)!
+- `brief --gpus`. A brief names the recorded `gpu_command`, and `brief` refuses
+  a GPU search that has none. On a machine with no allocator, record `env
   CUDA_VISIBLE_DEVICES=<index>`.
 
 ### Changed
 
-- The interview asks only what has no safe default (the objective, the run it
-  is measured on, the gates, the thread count, the GPU command, new unit tests
-  and the budget) and shows every other setting as one list to accept or edit.
-- More refusals name the section to read or the fix, and
-  `references/symptoms.md` no longer lists those.
-- The runner's `keep: … not promoted` line gives the whole reason `promote`
-  refused, on one line. It gave the last line of it, which for a failed
-  preflight was one item of the list.
+- The interview asks only what has no safe default and shows every other
+  setting as one list to accept or edit.
+- `autoopt.py busy` goes on beside other jobs when at least twice the cores the
+  search's runs use are idle. It stopped to ask about any process above 110% of
+  one core.
+- More refusals name the section to read or the fix, and the runner's `keep: …
+  not promoted` line gives the whole reason `promote` refused.
+- Briefs and the miner's prompt leave out settings only the scripts read.
 - `references/step2-baseline.md` is split: the task's checks are in
   `references/step2-checks.md`, and concurrency, busy machines and GPU leases in
   `references/machine.md`.
-- Briefs and the miner's prompt leave out changes to `checks.*`, `after.*` and
-  `loop_handback`, which only the scripts read. They filled the rules section
-  of every brief.
-- `autoopt.py busy` goes on beside other jobs when at least twice the cores the
-  search's runs use are idle. It stopped to ask about any process above 110% of
-  one core, on a machine with 256 of them.
 
-### Other agents
+### Other agents and the installer
 
 - `--agents`, on every `auto-optimize` command, installs into and looks in
   `~/.agents/skills/` or a project's `.agents/skills/`, which Codex,
-  Antigravity and Gemini CLI read. `references/hosts.md` names each agent's
-  tools and says how the main session runs the rounds where a subagent cannot
-  spawn its own, and `subagent_model` takes `inherit`, the session's own model.
-  Nothing changes in Claude Code (#14, #46). Thanks @wfondrie and
-  @DanielTillett!
+  Antigravity and Gemini CLI read. `references/hosts.md` covers what differs in
+  each agent, and `subagent_model` takes `inherit`, the session's own model
+  (#14, #46). Thanks @wfondrie and @DanielTillett!
 - `auto-optimize install` and `uninstall` need `--force` for a folder whose
   `.install.json` the installer did not write for that skill. Any file of that
   name let them replace or remove the folder (#56). Thanks @DanielTillett!
 
 ### Promotion and shipping
 
-- `promote` refuses an iteration whose branch has moved past the commit that
-  was measured. Code committed after the measurement could become the root
-  without ever being timed (#29). Thanks @rpinho!
-- `promote` requires a compare that passed for this commit on the current
-  inputs, a full unit-test pass under the current test settings, and stored
-  runs that meet the current numeric gates; shipping checks the gates as well.
-  A pass earned before `config --set` changed the compare, the tests or a
-  threshold was still accepted (#20, #22, #24). Thanks @rpinho!
-- `end --id` refuses an iteration that failed. It was recorded as the winner
-  and the other checkouts pruned before shipping refused it (#30). Thanks
-  @rpinho!
-- `ship.py apply` writes the executable bit where the change moved it and
-  leaves every other permission alone. A change of mode alone was reported as
-  applied already, and a changed script that was private (`0700`) came back
-  readable by everyone (`0755`) (#32). Thanks @rpinho!
-- The optimization PR's tables take the paired timing from `final.json` when
-  it is the shipped winner's, so a winner promoted after `end` has its timing
-  in the PR instead of none (#31). Thanks @rpinho!
-- `end` refuses a winner that shipping would refuse, before it writes or
-  deletes anything, and shipping also requires a compare that passed on the
-  current inputs. A search that has already ended may need one
-  `autoopt.py check --id <winner>` before it ships (#44).
-- `promote` checks the gates before the tests and the compare, so one plain
-  re-run answers all three after a gate changes, and promoting the current root
-  again changes nothing whatever the settings (#44).
+- `promote` refuses an iteration whose branch has moved past the measured
+  commit, which could make untimed code the root (#29). Thanks @rpinho!
+- `promote` requires a compare, a full unit-test pass and gates that hold under
+  the current settings, and shipping checks the compare and the gates as well.
+  A pass earned before `config --set` changed them was still accepted (#20,
+  #22, #24, #44). Thanks @rpinho!
+- `end` refuses a winner that failed or that shipping would refuse, before it
+  writes or deletes anything. A search that has already ended may need one
+  `autoopt.py check --id <winner>` before it ships (#30, #44). Thanks @rpinho!
+- `promote` checks the gates before the tests and the compare, so one re-run
+  answers all three after a gate changes, and promoting the current root again
+  changes nothing (#44).
+- `ship.py apply` changes only the executable bit of a file's permissions. A
+  change of mode alone was skipped, and a private script (`0700`) came back
+  readable by everyone (#32). Thanks @rpinho!
+- The optimization PR includes the paired timing of a winner promoted after
+  `end` (#31). Thanks @rpinho!
 
 ### Running iterations
 
 - A `kill` of the runner, `autoopt.py`, `check_seeding.py`, `paired.py` or
   `cold.py`, or of the pid that `--background` and `bg` print, stops the
-  benchmark it runs, also under a GPU lease, and so does closing its terminal.
-  Under a lease, a `kill -9` of the waiting command stops the run too.
-  The benchmark has a session of its own, and went on running, on the GPU too.
-  Ctrl-C now does the same in `prove`, `width`, `profile` and the paired and
-  first-call timings (#60). Thanks @DanielTillett!
-- A command started again under `gpu_command` exits with its own code. It took
-  the allocator's, so one that exits 0 hid a failed `final` (#60). Thanks
-  @DanielTillett!
+  benchmark it runs, and so does closing its terminal. The benchmark went on
+  running, on the GPU too. Under a GPU lease, a `kill -9` of the waiting command
+  also stops the run. Ctrl-C does the same in `prove`, `width`, `profile` and
+  the paired and first-call timings (#60). Thanks @DanielTillett!
+- A command started again under `gpu_command` exits with its own code. An
+  allocator that exits 0 hid a failed `final` (#60), and `check_seeding.py`
+  reported a WARNING or FAIL as a refusal (#16). Thanks @DanielTillett and
+  @rpinho!
+- These take the GPU lease, which each could run without: `check --id` (#57),
+  runs that `--runs` adds and a first-call check added since (#56), A0's compare
+  outputs, and a compare or the unit tests on saved runs. `--runs` below 1 is refused. Thanks @DanielTillett!
 - A stored run is reused only when it finished successfully. A benchmark that
-  wrote `metrics.json` and then failed was counted as a good run on the next
-  attempt, and could set a false frontier (#19). Thanks @rpinho!
+  wrote `metrics.json` and then failed could set a false frontier (#19). Thanks
+  @rpinho!
+- A stored run is measured again when a harness file has changed since. Until
+  then its result is off the frontier, and `run_iteration.py`, `brief`, `new`,
+  `promote` and `end` refuse to compare with it (#26, #50). Thanks @rpinho and
+  @Paradoxicaly!
+- A0's compare outputs are cached again when A0's commit or an accepted harness
+  file changes (#25, #42). Thanks @rpinho!
 - A run fails when its objective or a gate is a boolean, NaN or Infinity, or
   when `gates` or `observers` is not an object; a gate's `threshold` and `tol`
   must be finite. `false` was read as 0, and an infinite tolerance passed every
-  value. The dashboard's JSON writes a non-finite number as null (#10, #38).
-  Thanks @rpinho!
-- A0's compare outputs are cached again when A0's commit or an accepted
-  harness file changes, and iterations are compared against the new ones
-  (#25, #42). Thanks @rpinho!
-- The first-call check is measured again when its command changes, and stops
-  at `timeout_seconds`; a probe that hung held up the search (#23, #35).
-  Thanks @rpinho!
-- External validation is recorded against the round its iteration closed, also
-  when another iteration is promoted meanwhile, and a validator that crashes
-  is no longer recorded with an earlier run's result (#21, #28). Thanks
-  @rpinho!
+  value (#10, #38). Thanks @rpinho!
+- The first-call check is measured again when its command changes or it failed,
+  and stops at `timeout_seconds`; a probe that hung held up the search (#23,
+  #35, #44). Thanks @rpinho!
+- External validation is recorded against the round its iteration closed, and a
+  validator that crashes is no longer recorded with an earlier result (#21,
+  #28). Thanks @rpinho!
 - `ended.md` carries the winner's external validation, and `stages.py next`
-  asks before ending on one that failed, even under `after.stop=auto`. A search
-  could end without mentioning it. The compare's edge cases now name NaN,
-  shifted values, line endings and separators inside fields (#11). Thanks
-  @rpinho!
+  asks before ending on one that failed, even under `after.stop=auto`. The
+  compare's edge cases now name NaN, shifted values, line endings and
+  separators inside fields (#11). Thanks @rpinho!
 - The worst value reported for a `<` or `>` gate is the one closest to failing.
   It was the one furthest from it; whether the gate passed was right (#15).
   Thanks @rpinho!
-- A first-call check that failed is measured again on the next run, so raising
-  `timeout_seconds` takes effect (#44).
-- `check --id` takes the GPU lease: it runs the iteration's code, and ran it
-  without one (#57). Thanks @DanielTillett!
-- Caching A0's compare outputs takes the GPU lease, in the runner and in
-  `check --reference`, and so do a compare or the unit tests on saved runs.
-  Each ran without one.
-- A compare that writes under `checks/` is refused with the reason. Each write
-  made every stored compare out of date (#44).
-- `status --resume` lists an iteration that was briefed but never started, with
-  the command that prints its prompt. A session that stopped between the two
-  left a brief that held the only slot, and the next session was not told of
-  it (#14). Thanks @wfondrie!
-- A stored run is measured again when a harness file has changed since. After
-  `harness --accept` a resumed iteration kept the score of the old input. A
-  result from before the change is off the frontier, and `run_iteration.py`,
-  `brief`, `new`, `promote` and `end` refuse to compare with it, until it is
-  measured again. A search in progress carries over, unless it accepted a
-  harness change under an earlier version: then A0 and the root are measured
-  again first (#26, #50). Thanks @rpinho and @Paradoxicaly!
-- A run that `--runs` adds past `runs_per_iteration` takes the GPU lease. With
-  the configured runs already saved, it ran without one, as did a first-call
-  check added since. `--runs` below 1 is refused (#56). Thanks
-  @DanielTillett!
+- A compare that writes under `checks/` is refused with the reason (#44).
+- `status --resume` lists an iteration that was briefed but never started. It
+  held the only slot, and the next session was not told of it (#14). Thanks
+  @wfondrie!
 
 ### Proofs and setup
 
-- The setup prompt lists the code of a plain search. `init --copy` leaves the
-  files uncommitted until A0 runs, and only committed files were listed, so the
-  setup subagent was told `(no source files found)`.
-- The idea miner follows the user's *Portability* and *Off limits* answers. It
-  was told to drop ideas specific to one OS even when the user allowed them,
-  and to allow compiler hints even when the user ruled them out.
-- A setting changed with `config --set` is recorded in `spec.md` without naming
-  who changed it. Every change was put down to the orchestrator, including the
-  setup subagent's and the main session's.
-- `config --set` and the `keep` block refuse `nan` and `inf`. A
-  `keep.min_gain_pct` of `nan` was taken and set no minimum, and a
-  `keep.band_k` of `nan` kept nothing (#56). Thanks @DanielTillett!
-- `init` refuses `nan` and `inf` for `--floor` and in `--after`.
 - `prove` stops when A0 itself fails a gate or the compare, and clears the
   output of the proof before it. A proof could finish on a broken baseline, or
   pass on files an earlier one left (#34, #37, #39, #41). Thanks @rpinho!
-- Profile trees are built again when `checks.build` changes, from
-  a clean export (#40). Thanks @rpinho!
-- `check_seeding.py` started again under `gpu_command` exits with its own
-  verdict and keeps its log whole. A WARNING or FAIL came back as exit 3, a
-  refusal (#16). Thanks @rpinho!
+- Profile trees are built again, from a clean export, when `checks.build`
+  changes (#40). Thanks @rpinho!
+- `config --set`, the `keep` block, and `init`'s `--floor` and `--after` refuse
+  `nan` and `inf`. A `keep.band_k` of `nan` kept nothing (#56). Thanks
+  @DanielTillett!
+- The setup prompt lists the code of a plain search. The setup subagent was
+  told `(no source files found)`.
+- The idea miner follows the user's *Portability* and *Off limits* answers,
+  which its own instructions contradicted.
+- `spec.md` no longer puts every `config --set` change down to the
+  orchestrator.
 
 ### Timing
 
 - `paired.py` decides better or worse by which side won more pairs. When most
-  pairs tied, the median difference was 0 and a version that won every other
-  pair was called worse (#13). Thanks @rpinho!
+  pairs tied, a version that won every other pair was called worse (#13).
+  Thanks @rpinho!
 - Probe timings such as `1.e+02` are read whole, not as their exponent, and a
   non-finite timing is an error (#17, #18). Thanks @rpinho!
 

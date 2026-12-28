@@ -76,7 +76,7 @@ the same requests, and `auto-optimize list` shows them.
 | Claude Code | `uvx auto-optimize install` | `uvx auto-optimize install --project` |
 | Codex, Antigravity, Gemini CLI | `uvx auto-optimize install --agents` | `uvx auto-optimize install --agents --project` |
 
-`--agents` needs a release after 1.0.0. To install from GitHub instead, write
+`--agents` needs version 2.0.0 or later. To install from GitHub instead, write
 `uvx --from git+https://github.com/jmschrei/auto-optimize auto-optimize` in
 place of `uvx auto-optimize`.
 
