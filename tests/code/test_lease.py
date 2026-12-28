@@ -12,6 +12,8 @@ No GPU is used: the allocator is a script that sets CUDA_VISIBLE_DEVICES.
 import os
 import sys
 import json
+import signal
+import time
 import tempfile
 import subprocess
 
@@ -28,6 +30,37 @@ sys.path.insert(0, {here!r})
 import autoopt
 autoopt.LEASE_RETRY_SECONDS = 0.2
 print('devices', autoopt.hold_lease(json.loads(sys.argv[1])))
+'''
+
+# A run stopped by a signal to the waiting parent alone: it needs a moment to
+# clean up.
+STOPPED = '''import sys, os, time
+sys.path.insert(0, {here!r})
+import autoopt
+def main():
+    autoopt.hold_lease({{'gpu_command': sys.argv[1]}})
+    try:
+        open(sys.argv[2], 'w').close()
+        time.sleep(60)
+    except KeyboardInterrupt:
+        time.sleep(0.5)
+        open(sys.argv[2] + '.clean', 'w').close()
+sys.exit(autoopt.run_script(main))
+'''
+
+# A script that ends as it is told to under its lease.
+ENDS = '''import sys
+sys.path.insert(0, {here!r})
+import autoopt
+autoopt.LEASE_RETRY_SECONDS = 0.2
+def main():
+    autoopt.hold_lease({{'gpu_command': sys.argv[1]}})
+    if sys.argv[2] == 'crash':
+        raise ValueError('crash')
+    if sys.argv[2] == 'refusal':
+        autoopt.fail('no')
+    return int(sys.argv[2])
+sys.exit(autoopt.run_script(main))
 '''
 
 # A benchmark whose seed reaches nothing: check_seeding.py's FAIL.
@@ -114,6 +147,56 @@ def main():
 		suite.check('an allocator with no GPU free is tried again until it '
 			'leases, and the script then runs once', code == 0 and
 			out.count('devices 5') == 1 and 'no GPU free; again' in out, out)
+
+		# The allocator either becomes the run or stays and waits for it.
+		stopped = os.path.join(base, 'stopped.py')
+		with open(stopped, 'w') as out:
+			out.write(STOPPED.format(here=SCRIPTS))
+		for name, line, number in (
+				('becomes', 'exec "$@"', signal.SIGTERM),
+				('waits for', '"$@"; exit 1', signal.SIGTERM),
+				('ignores the signal and waits for', 'trap "" TERM; "$@"',
+					signal.SIGTERM),
+				('gives a session to', 'setsid --wait "$@"', signal.SIGTERM),
+				('is killed with -9 beside', '"$@"', signal.SIGKILL)):
+			waiting = os.path.join(base, 'waiting')
+			with open(waiting, 'w') as out:
+				out.write('#!/bin/bash\nexport CUDA_VISIBLE_DEVICES=7\n' + line
+					+ '\n')
+			os.chmod(waiting, 0o755)
+			ready = os.path.join(base, 'ready ' + name)
+			running = subprocess.Popen([sys.executable, stopped, waiting, ready],
+				stderr=subprocess.DEVNULL, env={key: value for key, value in
+				os.environ.items() if key not in ('CUDA_VISIBLE_DEVICES',
+				'AUTOOPT_LEASE_MARK')})
+			limit = time.time() + 30
+			while not os.path.exists(ready) and time.time() < limit:
+				time.sleep(0.05)
+			running.send_signal(number)
+			running.wait(30)
+			limit = time.time() + 10
+			while not os.path.exists(ready + '.clean') and time.time() < limit:
+				time.sleep(0.05)
+			suite.check('killing the waiting parent lets a run clean up under '
+				'an allocator that {} it'.format(name), os.path.exists(ready +
+				'.clean'))
+
+		ends = os.path.join(base, 'ends.py')
+		with open(ends, 'w') as out:
+			out.write(ENDS.format(here=SCRIPTS))
+		for own in (0, 9):
+			with open(waiting, 'w') as out:
+				out.write('#!/bin/bash\nexport CUDA_VISIBLE_DEVICES=7\n"$@"\n'
+					'exit {}\n'.format(own))
+			for how, want in (('0', 0), ('3', 3), ('refusal', 1), ('crash',
+					1)):
+				done = subprocess.run([sys.executable, ends, waiting, how],
+					capture_output=True, text=True, env={key: value for key,
+					value in os.environ.items() if key not in (
+					'CUDA_VISIBLE_DEVICES', 'AUTOOPT_LEASE_MARK')})
+				suite.check('a leased run\'s end ({}) is not hidden by an '
+					'allocator that exits {}'.format(how, own), done.returncode
+					== want, (done.returncode, done.stderr[-400:]))
 
 		kept = os.environ.pop('CUDA_VISIBLE_DEVICES', None)
 

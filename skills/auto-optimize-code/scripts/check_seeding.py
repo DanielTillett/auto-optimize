@@ -334,4 +334,4 @@ def logged():
 
 
 if __name__ == '__main__':
-	sys.exit(logged())
+	sys.exit(autoopt.run_script(logged))

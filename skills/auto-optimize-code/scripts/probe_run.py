@@ -9,8 +9,9 @@ import re
 import sys
 import math
 import shlex
-import signal
 import subprocess
+
+import autoopt
 
 NUMBER = re.compile(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?')
 
@@ -37,22 +38,18 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 
 	command = template.format(src=shlex.quote(directory),
 		side=shlex.quote(side))
-	process = subprocess.Popen(command, shell=True, env=env, text=True,
-		stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+	process = autoopt.start_session(command, env=env, text=True,
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 	try:
 		out, err = process.communicate(timeout=timeout or None)
 	except subprocess.TimeoutExpired:
-		# The shell's children too: a hung tool outlives a killed shell.
-		try:
-			os.killpg(process.pid, signal.SIGKILL)
-		except ProcessLookupError:
-			pass
-
-		process.communicate()
 		print('side {} timed out after {:.0f} s and was killed: {}'.format(side,
 			timeout, command), file=sys.stderr)
 		sys.exit(4)
+	finally:
+		# The shell's children too: a hung tool outlives a killed shell.
+		autoopt.end_session(process)
 
 	if process.returncode != 0:
 		sys.exit('side {} failed (exit {}): {}\n{}'.format(side,

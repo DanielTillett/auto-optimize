@@ -89,6 +89,16 @@ runs again (`check --id`) against newly cached A0 outputs.
 
 ### Running iterations
 
+- A `kill` of the runner, `autoopt.py`, `check_seeding.py`, `paired.py` or
+  `cold.py`, or of the pid that `--background` and `bg` print, stops the
+  benchmark it runs, also under a GPU lease, and so does closing its terminal.
+  Under a lease, a `kill -9` of the waiting command stops the run too.
+  The benchmark has a session of its own, and went on running, on the GPU too.
+  Ctrl-C now does the same in `prove`, `width`, `profile` and the paired and
+  first-call timings (#60). Thanks @DanielTillett!
+- A command started again under `gpu_command` exits with its own code. It took
+  the allocator's, so one that exits 0 hid a failed `final` (#60). Thanks
+  @DanielTillett!
 - A stored run is reused only when it finished successfully. A benchmark that
   wrote `metrics.json` and then failed was counted as a good run on the next
   attempt, and could set a false frontier (#19). Thanks @rpinho!

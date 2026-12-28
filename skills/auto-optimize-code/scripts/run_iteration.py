@@ -796,9 +796,9 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 	if meta['id'] in autoopt.lineage(root, head):
 		return ['keep: passes; already on the root\'s path']
 
-	done = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
-		'promote', root, '--id', str(meta['id'])], capture_output=True,
-		text=True)
+	done = autoopt.run_helper([sys.executable, os.path.join(HERE,
+		'autoopt.py'), 'promote', root, '--id', str(meta['id'])],
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 	if done.returncode != 0:
 		# The reason on one line, without the section `fail(see=)` adds.
@@ -829,10 +829,10 @@ def promote_on_keep(root, config, meta, result, no_promote=False):
 	validation = config.get('external_validation') or {}
 
 	if validation.get('command') and validation.get('approved'):
-		ran = subprocess.run([sys.executable, os.path.join(HERE, 'autoopt.py'),
-			'validate', root, '--round', str(keep['round_closed']),
-			'--id', str(meta['id'])],
-			capture_output=True, text=True)
+		ran = autoopt.run_helper([sys.executable, os.path.join(HERE,
+			'autoopt.py'), 'validate', root, '--round', str(keep[
+			'round_closed']), '--id', str(meta['id'])],
+			stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 		record = autoopt.load_validation(root, keep['round_closed']) or {}
 		keep['validation'] = {'round': keep['round_closed'],
 			'ok': record.get('ok'), 'exit': ran.returncode}
@@ -1339,4 +1339,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-	sys.exit(main())
+	sys.exit(autoopt.run_script(main))

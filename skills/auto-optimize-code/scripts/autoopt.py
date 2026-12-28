@@ -133,6 +133,10 @@ def cache_dir(iteration, commit):
 # caller can stop them: each is in a session of its own, out of reach of
 # the Ctrl-C that reaches the caller.
 LIVE = set()
+# Set once this command is ending: a thread starts nothing more.
+STOPPING = threading.Event()
+# In a run that `hold_lease` started: the file that takes its exit code.
+LEASE_EXIT = []
 
 
 def kill_group(process):
@@ -147,8 +151,108 @@ def kill_group(process):
 
 
 def kill_live():
+	STOPPING.set()
+
 	for process in list(LIVE):
 		kill_group(process)
+
+
+def start_session(line, **options):
+	"""Start a shell command in a session of its own, in `LIVE` until
+	`end_session`."""
+
+	process = subprocess.Popen(line, shell=True, start_new_session=True,
+		**options)
+	LIVE.add(process)
+
+	if STOPPING.is_set():
+		end_session(process)
+		raise KeyboardInterrupt('this command is being stopped')
+
+	return process
+
+
+def end_session(process):
+	"""Forget a command that ended, or kill one whose wait was cut short."""
+
+	if process.returncode is None:
+		kill_group(process)
+
+	LIVE.discard(process)
+
+
+def stop_group(process, seconds=15):
+	"""End a process that may be running one of these scripts, and its group:
+	a SIGTERM lets the script stop its benchmark, which is in another session
+	(`run_script`). What is left after `seconds` is killed."""
+
+	end = time.time() + seconds
+
+	try:
+		os.killpg(process.pid, signal.SIGTERM)
+
+		while time.time() < end:
+			process.poll()
+			os.killpg(process.pid, 0)
+			time.sleep(0.05)
+	except OSError:
+		# The group is empty.
+		pass
+
+	kill_group(process)
+
+
+def run_helper(command, **options):
+	"""`subprocess.run` for a command that may run one of these scripts. An
+	interruption stops it with `stop_group`; `subprocess.run` would kill it and
+	leave its benchmark running."""
+
+	process = subprocess.Popen(command, start_new_session=True, **options)
+
+	try:
+		out, err = process.communicate()
+	except BaseException:
+		stop_group(process)
+		raise
+
+	return subprocess.CompletedProcess(command, process.returncode, out, err)
+
+
+def run_script(main):
+	"""`main()`, as each script that runs a benchmark calls it. A SIGTERM or a
+	closed terminal raises as Ctrl-C does, and no benchmark outlives the
+	script. A run under a GPU lease leaves its exit code for `hold_lease`."""
+
+	numbers = [signal.SIGTERM]
+
+	# Unless `nohup` ignores it.
+	if signal.getsignal(signal.SIGHUP) is signal.SIG_DFL:
+		numbers.append(signal.SIGHUP)
+
+	def stop(number, frame):
+		# An allocator may pass on a signal that the group got too.
+		for each in numbers:
+			signal.signal(each, signal.SIG_IGN)
+		raise KeyboardInterrupt('stopped by signal {}'.format(number))
+
+	for number in numbers:
+		signal.signal(number, stop)
+
+	code = 1
+
+	try:
+		code = main()
+		return code
+	except SystemExit as error:
+		code = error.code
+		raise
+	finally:
+		kill_live()
+
+		for path in LEASE_EXIT:
+			with open(path, 'w') as out:
+				out.write(str(code if isinstance(code, int) else
+					int(code is not None)))
 
 
 # The variables a build reads its compiler and flags from. A run never
@@ -387,11 +491,9 @@ def run_shell(line, cwd, stdout=None, env=None, timeout=None, sample=None):
 		need_proc('counting the threads a run has running (config.json '
 			'"workers")', WORKERS_ESCAPE)
 
-	process = subprocess.Popen(line, shell=True, cwd=cwd, stdout=stdout,
+	process = start_session(line, cwd=cwd, stdout=stdout,
 		stderr=subprocess.STDOUT if stdout is not None else None,
-		env=clean_env(env),
-		start_new_session=True)
-	LIVE.add(process)
+		env=clean_env(env))
 	stop = threading.Event()
 
 	if sample is not None:
@@ -403,12 +505,9 @@ def run_shell(line, cwd, stdout=None, env=None, timeout=None, sample=None):
 	except subprocess.TimeoutExpired:
 		kill_group(process)
 		return -9, True
-	except BaseException:
-		kill_group(process)
-		raise
 	finally:
 		stop.set()
-		LIVE.discard(process)
+		end_session(process)
 
 
 # The placeholders each command takes. A path is substituted shell-quoted,
@@ -695,6 +794,21 @@ class LeaseExit(SystemExit):
 	which a caller can tell from a refusal."""
 
 
+def end_with_parent(path):
+	"""In a run under a lease: stop once the parent that waits for it, which
+	holds a lock on `path`, is gone, however it ended."""
+
+	try:
+		with open(path) as held:
+			fcntl.flock(held, fcntl.LOCK_SH)
+	except OSError:
+		# The parent removed it as it left.
+		pass
+
+	# To the main thread, whose wait it must cut short.
+	signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+
+
 def hold_lease(config, argv=None):
 	"""On a GPU search, make sure this process holds a GPU lease before it
 	runs the benchmark. With `CUDA_VISIBLE_DEVICES` set it returns the
@@ -715,6 +829,9 @@ def hold_lease(config, argv=None):
 
 	if mark:
 		open(mark, 'w').close()
+		LEASE_EXIT.append(mark + '.exit')
+		threading.Thread(target=end_with_parent, args=(mark + '.parent',),
+			daemon=True).start()
 
 	if devices:
 		return devices
@@ -749,6 +866,8 @@ def hold_lease(config, argv=None):
 	# symlink the child's open() would follow.
 	folder = tempfile.mkdtemp(prefix='autoopt-lease-')
 	mark = os.path.join(folder, 'started')
+	held = open(mark + '.parent', 'w')
+	fcntl.flock(held, fcntl.LOCK_EX)
 	end = time.time() + LEASE_WAIT_HOURS * 3600
 
 	try:
@@ -756,8 +875,13 @@ def hold_lease(config, argv=None):
 			sys.stderr.write('no GPU lease held: starting under `{}`\n'.format(
 				config['gpu_command']))
 			sys.stderr.flush()
-			code = subprocess.run(command + argv, env=dict(os.environ,
+			code = run_helper(command + argv, env=dict(os.environ,
 				AUTOOPT_LEASE_MARK=mark)).returncode
+
+			# The run's own code: an allocator need not pass it on.
+			if os.path.exists(mark + '.exit'):
+				with open(mark + '.exit') as handle:
+					raise LeaseExit(int(handle.read()))
 
 			if os.path.exists(mark):
 				raise LeaseExit(code)
@@ -776,6 +900,7 @@ def hold_lease(config, argv=None):
 			time.sleep(LEASE_RETRY_SECONDS)
 	finally:
 		shutil.rmtree(folder, ignore_errors=True)
+		held.close()
 
 
 def load_config(root):
@@ -3542,10 +3667,9 @@ def start_run(config, cwd, src, iteration, out, seed, reference):
 	log = open(os.path.join(out, 'log.txt'), 'w')
 	log.write('$ {}\n\n'.format(line))
 	log.flush()
-	process = subprocess.Popen(line, shell=True, cwd=cwd, stdout=log,
-		stderr=subprocess.STDOUT, env=env, start_new_session=True)
+	process = start_session(line, cwd=cwd, stdout=log,
+		stderr=subprocess.STDOUT, env=env)
 	process.log = log
-	LIVE.add(process)
 	return process
 
 
@@ -3558,7 +3682,7 @@ def finish_run(process, config, out):
 		kill_group(process)
 		code = -9
 	finally:
-		LIVE.discard(process)
+		end_session(process)
 		process.log.close()
 
 	import run_iteration  # here: it imports this module
@@ -4156,7 +4280,8 @@ def run_paired(config, a, b, log, threads=None):
 	for name in THREAD_VARIABLES if threads else ():
 		command += ['--env', '{}={}'.format(name, threads)]
 
-	done = subprocess.run(command, capture_output=True, text=True)
+	done = run_helper(command, stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, text=True)
 
 	if done.returncode != 0:
 		return {'verdict': {3: 'over cap', 4: 'timed out'}.get(done.returncode,
@@ -4180,7 +4305,8 @@ def run_cold(config, src, folder, reps=2):
 		'--json']
 	if config.get('timeout_seconds'):
 		command += ['--run-timeout', str(config['timeout_seconds'])]
-	done = subprocess.run(command, capture_output=True, text=True)
+	done = run_helper(command, stdout=subprocess.PIPE,
+		stderr=subprocess.PIPE, text=True)
 
 	if done.returncode != 0:
 		return {'verdict': 'error',
@@ -6077,10 +6203,8 @@ def profile_root(root, config, identifier):
 
 	line = fill(command, src=tree, out=folder)
 	start = time.time()
-	process = subprocess.Popen(line, shell=True, cwd=iteration_dir(root,
-		identifier), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-		text=True, start_new_session=True)
-	LIVE.add(process)
+	process = start_session(line, cwd=iteration_dir(root, identifier),
+		stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 	try:
 		out, err = process.communicate(timeout=config.get('timeout_seconds')
@@ -6089,7 +6213,7 @@ def profile_root(root, config, identifier):
 		kill_group(process)
 		return None, 'checks.profile timed out'
 	finally:
-		LIVE.discard(process)
+		end_session(process)
 
 	seconds = time.time() - start
 
@@ -11375,7 +11499,7 @@ def start_detached(line, log, root=None):
 	"""Run the shell line `line` detached in a session of its own: its
 	output, then an `exit <code>` line, go to `log`. With `root`, the job is
 	listed in `<root>/background.jsonl`, where a watcher finds it. Returns
-	the pid."""
+	the pid; a SIGTERM to it ends the job."""
 
 	os.makedirs(os.path.dirname(log), exist_ok=True)
 
@@ -11386,8 +11510,10 @@ def start_detached(line, log, root=None):
 	if os.path.exists(log + '.reported'):
 		os.remove(log + '.reported')
 
-	process = subprocess.Popen('({}) > {} 2>&1; echo "exit $?" >> {}'.format(
-		line, shlex.quote(log), shlex.quote(log)), shell=True, cwd=os.getcwd(),
+	# The log of an earlier job ends in an `exit` line, which is not this one's.
+	open(log, 'w').close()
+	process = subprocess.Popen([sys.executable, os.path.join(SCRIPTS,
+		'detached.py'), line, log], cwd=os.getcwd(),
 		stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
 		stderr=subprocess.DEVNULL, env=dict(os.environ, AUTOOPT_DETACHED='1'),
 		start_new_session=True)
@@ -11459,7 +11585,8 @@ def detach(script, argv, log, root=None):
 	# argparse accepts `--back` for `--background`; the child must not see it.
 	argv = [arg for arg in argv if not (len(arg) > 2 and '--background'
 		.startswith(arg))]
-	pid = start_detached(' '.join(shlex.quote(part) for part in [
+	# `exec`: with a shell between, the log would end before the clean-up.
+	pid = start_detached('exec ' + ' '.join(shlex.quote(part) for part in [
 		sys.executable, script] + argv), log, root)
 	print('started in the background (pid {}), writing {}. Watch it, again '
 		'until it prints `wait: finished`:\n\n  python3 {} wait {} --pid {}'
@@ -11484,7 +11611,8 @@ def bg(args):
 class StepLog:
 	"""Copy what a step-2 command prints, its errors included, into
 	`setup/<name>.log`, ending `exit <code>`: the file the setup notes cite
-	and a successor reads. Detached, the shell already writes that log."""
+	and a successor reads. Detached, `detached.py` already writes that
+	log."""
 
 	def __init__(self, root, name):
 		self.path = os.path.join(root, 'setup', name + '.log')
@@ -12683,4 +12811,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-	sys.exit(main())
+	sys.exit(run_script(main))
