@@ -29,7 +29,7 @@ Quote the iteration's median, never the single run in `best_run`.
 | Heading | Holds |
 |---|---|
 | *What was optimized* | written by `archive` |
-| *Result* | `archive` writes the two medians; add the baseline's and the winner's median with the spread across seeds on both, and the change in the objective's units; `final.json`'s verdict beside them, labeled "paired", when the search has a timing probe |
+| *Result* | `archive` writes the two medians; add the baseline's and the winner's median with the spread across seeds on both, and the change in the objective's units; `final.json`'s verdict beside them, labeled "paired", when the search has a timing probe; the external validation's line from `ended.md`, when there is one |
 | *The path* | written by `archive` from `path --markdown` |
 | *What produced the gains* | the gain by category, and one line per iteration on the path; the category breakdown goes in `$WORK/finish/speedup-breakdown/` |
 | *What was tried and failed* | the closed ideas worth knowing, from `ideas.md` and the ledger's `[closed]` entries |

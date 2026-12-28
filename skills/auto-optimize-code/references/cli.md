@@ -152,8 +152,8 @@ python3 $AO/run_iteration.py $WORK/autooptimize/iterations/3
 
 It refuses while `spec.md` has a TODO line (`--dry-run` excepted), and never on a busy machine: before A0's runs on a CPU benchmark it names each process outside the search above `busy_percent` (110% of one core by default) over two seconds in its report (`busy at start:`) and `result.json` (`busy_at_start`). Exit code 2
 means `status == "error"`; 0 means the iteration produced a verdict, including
-`gate-failed`. Each run is in its own process group, so Ctrl-C or a timeout
-kills the whole benchmark, not only its shell. A seed already measured on the
+`gate-failed`. Each run is in its own process group, so Ctrl-C, a `kill` or a
+timeout kills the whole benchmark, not only its shell. A seed already measured on the
 current commit is skipped, so an interrupted iteration resumes where it
 stopped; one measured on an older commit runs again. Run on a settled
 iteration after a gate changed, it re-judges the stored runs under the new

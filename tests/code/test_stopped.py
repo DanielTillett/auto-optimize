@@ -507,6 +507,10 @@ def main():
 		suite.check('so does Ctrl-C on `prove`', began and not left,
 			'started {}, left {}\n{}'.format(began, left, text[-1500:]))
 
+		began, left, text = stopped(base, commands[4][3], signal.SIGHUP)
+		suite.check('and closing its terminal', began and not left,
+			'started {}, left {}\n{}'.format(began, left, text[-1500:]))
+
 		changed('first_call', commands[0][2])
 		began, left, text = stopped(base, [AUTOOPT, 'check', search, '--id',
 			'1'])

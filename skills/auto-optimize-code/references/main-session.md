@@ -17,7 +17,8 @@ the answer before continuing.
   `spec.md` or via `config --set` before applying them.
 - To stop, use `loop --stop` if a phase is open. Let the active iteration
   settle, close the phase with `loop --done`, and follow the stop criterion
-  and recorded `after.stop` choice. Run `end --reason <reason> --background`
+  and recorded `after.stop` choice. When `stages.py next` says that an external
+  validation failed, ask the user before ending, even under `auto`. Run `end --reason <reason> --background`
   and wait for `end.log` to finish. Show `ended.md`, including the paired verdict.
 - Follow steps 5 and 6 for shipping and cleanup. Show the complete document
   batch and use the digest the user approved for posting. A partial post

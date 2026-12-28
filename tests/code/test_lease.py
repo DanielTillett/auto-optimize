@@ -11,6 +11,7 @@ No GPU is used: the allocator is a script that sets CUDA_VISIBLE_DEVICES.
 import os
 import sys
 import json
+import signal
 import time
 import tempfile
 import subprocess
@@ -184,10 +185,15 @@ def main():
 		with open(stopped, 'w') as out:
 			out.write(STOPPED.format(here=SCRIPTS))
 		cases = [('becomes', 'exec "$@"', {}), ('waits for', '"$@"; exit 1',
-			{})]
+			{}), ('ignores the signal and waits for', 'trap "" TERM; "$@"', {}),
+			('is killed with -9 beside', '"$@"', {}), ('is killed with -9 as it '
+			'becomes', 'exec "$@"', {})]
 		if sys.platform != 'darwin':
 			cases.append(('waits, with no ps, for', '"$@"; exit 1', {'PATH':
 				os.path.join(base, 'none')}))
+			cases += [('gives a session to', 'setsid --wait "$@"', {}), ('is '
+				'killed with -9, having given a session to', 'setsid --wait "$@"',
+				{})]
 		for name, line, extra in cases:
 			waiting = os.path.join(base, 'waiting')
 			with open(waiting, 'w') as out:
@@ -202,8 +208,13 @@ def main():
 			limit = time.time() + 30
 			while not os.path.exists(ready) and time.time() < limit:
 				time.sleep(0.05)
-			running.terminate()
+			running.send_signal(signal.SIGKILL if '-9' in name else
+				signal.SIGTERM)
 			running.wait(30)
+			limit = time.time() + 10
+			while ('-9' in name and not os.path.exists(ready + '.clean')
+					and time.time() < limit):
+				time.sleep(0.05)
 			suite.check('killing the waiting parent lets a run clean up under '
 				'an allocator that {} it'.format(name), os.path.exists(ready +
 				'.clean'))

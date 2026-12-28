@@ -956,6 +956,21 @@ def stop_leased(child, mark):
 			pass
 
 
+def end_with_parent(path):
+	"""In a run under a lease: stop once the parent that waits for it, which
+	holds a lock on `path`, is gone, however it ended."""
+
+	try:
+		with open(path) as held:
+			fcntl.flock(held, fcntl.LOCK_SH)
+	except FileNotFoundError:
+		# The parent removed it as it left.
+		pass
+
+	# To the main thread, whose wait it must cut short.
+	signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+
+
 def hold_lease(config, argv=None):
 	"""On a GPU search, make sure this process holds a GPU lease before it
 	runs the benchmark. With `CUDA_VISIBLE_DEVICES` set it returns the
@@ -977,6 +992,8 @@ def hold_lease(config, argv=None):
 
 	if mark:
 		write_lease_mark(mark)
+		threading.Thread(target=end_with_parent, args=(mark + '.parent',),
+			daemon=True).start()
 
 	if devices:
 		return devices
@@ -1010,6 +1027,8 @@ def hold_lease(config, argv=None):
 	# symlink the child's open() would follow.
 	folder = tempfile.mkdtemp(prefix='autoopt-lease-')
 	mark = os.path.join(folder, 'started')
+	held = open(mark + '.parent', 'w')
+	fcntl.flock(held, fcntl.LOCK_EX)
 	end = time.time() + LEASE_WAIT_HOURS * 3600
 
 	try:
@@ -1056,6 +1075,7 @@ def hold_lease(config, argv=None):
 			time.sleep(LEASE_RETRY_SECONDS)
 	finally:
 		shutil.rmtree(folder, ignore_errors=True)
+		held.close()
 
 
 def repeat_targets(config):
@@ -5334,6 +5354,11 @@ def ended_markdown(root, config, ended):
 		lines.append('- No paired timing: the search has no timing probe '
 			'(`checks.time`), so the medians are the result.')
 
+	validated = last_validation(root, winner['id'])
+
+	if validated:
+		lines.append('- {}.'.format(validation_line(root, validated)))
+
 	lines += ['- Every number here was measured inside the search, on its own '
 		'input and machine.', '', '## Winning iterations, by category', '']
 	by_category = {}
@@ -5380,7 +5405,7 @@ def refresh_notes(root):
 		pass
 
 
-def write_ended(root, config, ended):
+def write_ended_summary(root, config, ended):
 	# Render and atomically replace ended.md BEFORE committing ended.json so an
 	# interruption while generating the summary never leaves phase='complete'
 	# with an empty or half-written ended.md.
@@ -5399,6 +5424,9 @@ def write_ended(root, config, ended):
 				pass
 		raise
 
+
+def write_ended(root, config, ended):
+	write_ended_summary(root, config, ended)
 	write_json(ended_path(root), ended)
 	refresh_notes(root)
 
@@ -8496,6 +8524,38 @@ def load_validation(root, round_number):
 	return read_json(path)
 
 
+def last_validation(root, identifier):
+	"""The newest round's validation record of an iteration, or of its
+	nearest ancestor that has one, whose changes it carries; else None."""
+
+	folder = os.path.join(root, 'validations')
+	rounds = sorted(int(name[len('round-'):-len('.json')]) for name in
+		(os.listdir(folder) if os.path.isdir(folder) else [])
+		if re.fullmatch(r'round-\d+\.json', name))
+
+	newest = {}
+
+	for number in rounds:
+		record = load_validation(root, number)
+		newest[record.get('iteration')] = record
+
+	line = known_lineage(root, identifier) if newest else []
+
+	return next((newest[one] for one in reversed(line) if one in newest),
+		None)
+
+
+def validation_line(root, record):
+	"""One validation record on one line, for `ended.md` and `stages.py`."""
+
+	measures = ', '.join('{} {}'.format(name, fmt(value)) for name, value in
+		(record.get('measures') or {}).items())
+
+	return 'External validation of {}, round {}: {}{}'.format(label(root,
+		record['iteration']), record['round'], 'ok' if record.get('ok') else
+		'NEEDS ATTENTION', ' ({})'.format(measures) if measures else '')
+
+
 def validate(args):
 	"""Run the external validation once, against one iteration.
 
@@ -8678,6 +8738,10 @@ def validate(args):
 
 		write_json(os.path.join(out, 'record.json') if args.out
 			else validation_path(root, round_number), record)
+		ended = load_ended(root)
+
+		if ended and not args.out:
+			write_ended_summary(root, config, ended)
 
 		print()
 		print(validation_block(config, record))
@@ -14513,8 +14577,9 @@ STOPPABLE = ('scout', 'ablate', 'recalibrate', 'recheck', 'check', 'end',
 
 @contextlib.contextmanager
 def clean_stop():
-	"""Turn SIGTERM into Ctrl-C's exception, so a kill of this process alone
-	also ends the benchmark, which is in a session of its own. A second signal
+	"""Turn SIGTERM, and the SIGHUP of a closed terminal, into Ctrl-C's
+	exception, so a kill of this process alone also ends the benchmark, which
+	is in a session of its own. A second signal
 	does not cut that short: a parent may pass on what the group got too.
 	Inside another such block, the outer one keeps the signals, and this
 	command is being stopped until that ends. Nothing started in the outer one
@@ -14530,7 +14595,7 @@ def clean_stop():
 		STOP.asked = True
 		error = KeyboardInterrupt()
 
-		if signum == signal.SIGTERM:
+		if signum != signal.SIGINT:
 			error = KeyboardInterrupt('terminated by signal {}'.format(signum))
 
 		if STOP.holding:
@@ -14546,6 +14611,10 @@ def clean_stop():
 				is threading.main_thread()):
 			STOP.handled = True
 			previous[signal.SIGTERM] = signal.signal(signal.SIGTERM, interrupt)
+			# Unless `nohup` ignores it.
+			if signal.getsignal(signal.SIGHUP) is signal.SIG_DFL:
+				previous[signal.SIGHUP] = signal.signal(signal.SIGHUP,
+					interrupt)
 			# Unless Ctrl-C is ignored, as in a shell's background job.
 			if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
 				previous[signal.SIGINT] = signal.signal(signal.SIGINT,
