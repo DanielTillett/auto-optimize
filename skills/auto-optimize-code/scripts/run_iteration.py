@@ -226,7 +226,7 @@ def execute(command, iteration, seed, run_dir, timeout, device=None,
 		log.write('$ {}\n\n'.format(line))
 		log.flush()
 
-		environment = (dict(os.environ, CUDA_VISIBLE_DEVICES=str(device))
+		environment = (autoopt.child_env(CUDA_VISIBLE_DEVICES=str(device))
 			if device is not None else None)
 
 		found = {} if sample else None

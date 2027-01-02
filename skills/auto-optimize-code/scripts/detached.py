@@ -18,6 +18,8 @@ import subprocess
 import sys
 import time
 
+from autoopt import command_args
+
 # What is left this long after a SIGTERM is killed.
 CLEAN_UP_SECONDS = 60
 
@@ -66,7 +68,7 @@ def main(line, log, lock):
 		signal.signal(signal.SIGTERM, stop)
 		signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGTERM])
 		with open(log, 'ab') as out:
-			job = subprocess.Popen(line, shell=True, stdout=out,
+			job = subprocess.Popen(command_args(line), stdout=out,
 				stderr=subprocess.STDOUT, pass_fds=(int(lock),))
 		code = job.wait()
 		signal.signal(signal.SIGTERM, signal.SIG_IGN)

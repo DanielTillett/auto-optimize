@@ -149,7 +149,7 @@ def median_diff_ci(diffs, alpha=0.05):
 	return ordered[k], ordered[n - 1 - k], coverage
 
 
-def run_once(args, side, directory, timeout=None):
+def run_once(args, side, directory, timeout=autoopt.DEFAULT_COMMAND_TIMEOUT):
 	return run_probe(args.cmd, directory, side, os.path.join(directory,
 		'.paired-cache'), args.env, args.regex, timeout)
 

@@ -557,7 +557,7 @@ def entries(ctx):
 			ctx.problems.add('{} still holds a placeholder name'.format(where))
 
 		if not match or not rest.strip():
-			ctx.problems.add('{} needs a first line `iterations: A4, A11` and '
+			ctx.problems.add('{} needs a first line iterations: A4, A11 and '
 				'then what the change does'.format(where))
 			continue
 

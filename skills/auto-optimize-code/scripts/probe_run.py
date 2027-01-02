@@ -32,7 +32,7 @@ def _kill_group(process):
 
 
 def run_probe(template, directory, side, cache, extra=(), pattern=None,
-		timeout=None):
+		timeout=autoopt.DEFAULT_COMMAND_TIMEOUT):
 	"""The seconds one run of `template` printed, or exit with why it did not.
 
 	`{src}` is `directory` and `{side}` the side's name, both shell-quoted.
@@ -43,6 +43,8 @@ def run_probe(template, directory, side, cache, extra=(), pattern=None,
 	`timeout` seconds is killed with everything it started, and exits 4.
 	"""
 
+	if timeout is None:
+		timeout = autoopt.DEFAULT_COMMAND_TIMEOUT
 	env = autoopt.clean_env(os.environ)
 	env.update(NUMBA_CACHE_DIR=cache,
 		TRITON_CACHE_DIR=os.path.join(cache, 'triton'),

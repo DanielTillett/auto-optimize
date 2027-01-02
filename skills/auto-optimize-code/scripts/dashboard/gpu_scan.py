@@ -431,14 +431,14 @@ SHARED_WAIT = 1.5
 
 def shared_dir():
 	"""This user's directory for what every publisher on the host shares:
-	/dev/shm where there is one, since locks on a network filesystem stall.
+	the host temporary directory, with an ownership check below.
 
 	The name is predictable, so another user of the host can make it first
 	and plant symlinks that redirect these writes. A directory of that name
 	this user does not own, or that others may write to, is passed over for
 	one under ~/.cache."""
 
-	base = '/dev/shm' if os.access('/dev/shm', os.W_OK) else tempfile.gettempdir()
+	base = tempfile.gettempdir()
 	name = 'dashboard-monitor-{}'.format(os.getuid())
 
 	return own_dir([os.path.join(base, name),
@@ -491,7 +491,7 @@ def shared_sample(key, seconds, compute):
 	# Keyed by the executable too: a test's stub on PATH must not hand its
 	# made-up GPUs to the real publishers, nor read theirs.
 	directory = shared_dir()
-	key += '-' + hashlib.sha1(str(shutil.which('nvidia-smi')).encode()).hexdigest()[:8]
+	key += '-' + hashlib.sha256(str(shutil.which('nvidia-smi')).encode()).hexdigest()[:8]
 	path = os.path.join(directory, key + '.json')
 	sample = _read_sample(path)
 

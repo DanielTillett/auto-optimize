@@ -36,6 +36,7 @@ import math
 import re
 import time
 import fcntl
+import stat
 import shlex
 import shutil
 import signal
@@ -214,6 +215,15 @@ def stop_held():
 		check_stopping()
 
 
+def command_args(line):
+	"""Only trusted templates use the shell. Keep argv commands literal."""
+	if isinstance(line, (list, tuple)):
+		return list(line)
+	if not isinstance(line, str) or not line.strip() or '\0' in line:
+		raise ValueError('expected a nonempty command')
+	return ['/bin/sh', '-c', line]
+
+
 def start_session(line, **options):
 	"""Start a shell command in a session of its own, in `LIVE` until the
 	caller discards it. A thread may start one as the main thread stops them
@@ -221,7 +231,9 @@ def start_session(line, **options):
 
 	try:
 		with stop_held():
-			process = subprocess.Popen(line, shell=True,
+			if options.get("env") is None:
+				options["env"] = child_env()
+			process = subprocess.Popen(command_args(line),
 				start_new_session=True, **options)
 			LIVE.add(process)
 	except KeyboardInterrupt:
@@ -388,12 +400,25 @@ def check_after(after):
 	return after
 
 
+def child_env(source=None, **overrides):
+	"""Keep task settings but drop common inherited credentials from child jobs."""
+	if source is None:
+		source = os.environ
+	private = ('_TOKEN', '_PASSWORD', '_SECRET', '_API_KEY', '_PRIVATE_KEY',
+		'_ACCESS_KEY', '_ACCESS_KEY_ID', '_SECRET_ACCESS_KEY')
+	env = {key: value for key, value in source.items()
+		if not key.upper().endswith(private) and key.upper() not in
+		('TOKEN', 'PASSWORD', 'SECRET', 'API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
+		'BASH_ENV', 'ENV')}
+	env.update(overrides)
+	return env
+
+
 def clean_env(env=None):
 	"""A copy of `env` (default: this process's) without the build variables,
 	with the search's `build_env` set."""
 
-	cleaned = {key: value for key, value in (os.environ if env is None
-		else env).items() if key not in BUILD_VARS}
+	cleaned = {key: value for key, value in child_env(env).items() if key not in BUILD_VARS}
 	cleaned.update(BUILD_ENV)
 
 	return cleaned
@@ -474,7 +499,11 @@ def sample_busy(pid, stop, found, every=0.1):
 		found['samples'] = found.get('samples', 0) + 1
 
 
-def run_shell(line, cwd, stdout=None, env=None, timeout=None, sample=None):
+DEFAULT_COMMAND_TIMEOUT = 24 * 60 * 60
+
+
+def run_shell(line, cwd, stdout=None, env=None, timeout=DEFAULT_COMMAND_TIMEOUT,
+		sample=None):
 	"""Run a shell command; return `(exit code, timed out)`. With a dict as
 	`sample`, the most threads its process tree had running at once is
 	recorded in it (`sample_busy`).
@@ -509,7 +538,7 @@ def run_shell(line, cwd, stdout=None, env=None, timeout=None, sample=None):
 		sampler.start()
 
 	try:
-		code = process.wait(timeout=timeout or None)
+		code = process.wait(timeout=DEFAULT_COMMAND_TIMEOUT if timeout is None else timeout or None)
 		stop.set()
 		if sampler is not None:
 			sampler.join()
@@ -594,7 +623,7 @@ def check_placeholders(name, template, kind):
 			for key in PLACEHOLDERS[kind]})
 	except KeyError as error:
 		fail('{} has {{{}}}, which is not a placeholder; it takes {}. A '
-			'shell variable is written $VAR, not ${{VAR}}, and a literal '
+			'shell variable needs no braces, and a literal '
 			'brace is doubled: {{{{ }}}}. Got {!r}'.format(name,
 				error.args[0], ', '.join('{' + key + '}'
 					for key in PLACEHOLDERS[kind]), template))
@@ -654,7 +683,19 @@ def read_json(path):
 	with its name rather than a traceback. A missing one raises OSError for
 	the caller to decide about."""
 
-	with open(path) as infile:
+	def open_config(name, flags):
+		fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+		info = os.fstat(fd)
+		if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+			os.close(fd)
+			fail('search commands require a regular config owned by this user '
+				'and writable only by this user: {}'.format(name))
+		return fd
+
+	# Searches can run commands from config.json. Check the open descriptor,
+	# including for resume and preflight, before parsing those commands.
+	opener = open_config if os.path.basename(path) == 'config.json' else None
+	with open(path, opener=opener) as infile:
 		try:
 			return json.load(infile)
 		except ValueError as error:
@@ -839,6 +880,31 @@ def lease_command(argv):
 	return json.dumps(argv[1:])
 
 
+@contextlib.contextmanager
+def lease_output(mark, *, exit_code=False):
+	"""Open only the allocator's two private files, never an arbitrary path."""
+	directory, name = os.path.split(mark)
+	if name != 'started' or not os.path.isabs(directory):
+		raise ValueError('invalid GPU lease marker')
+	parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+	try:
+		info = os.fstat(parent)
+		if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+			raise PermissionError('GPU lease directory must be private')
+		flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+		fd = os.open('started.exit' if exit_code else 'started', flags,
+			0o600, dir_fd=parent)
+		with os.fdopen(fd, 'w') as stream:
+			info = os.fstat(fd)
+			if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or \
+					info.st_nlink != 1 or info.st_mode & 0o077:
+				raise PermissionError('unsafe GPU lease marker')
+			os.ftruncate(fd, 0)
+			yield stream
+	finally:
+		os.close(parent)
+
+
 def run_script(main):
 	"""main(), as a script that may take a GPU lease runs it. Under one it
 	tells the waiting parent at once that its allocator started this process,
@@ -858,7 +924,7 @@ def run_script(main):
 		return main()
 
 	# Any other exception leaves the file empty.
-	with open(mark + '.exit', 'w') as left:
+	with lease_output(mark, exit_code=True) as left:
 		write_lease_mark(mark)
 		try:
 			code = main()
@@ -891,7 +957,7 @@ def lease_exit(mark, code):
 def write_lease_mark(mark):
 	"""The mark names this process, for the parent to stop."""
 
-	with open(mark, 'w') as out:
+	with lease_output(mark) as out:
 		out.write(str(os.getpid()))
 
 
@@ -1041,7 +1107,7 @@ def hold_lease(config, argv=None):
 			try:
 				with stop_held():
 					child = subprocess.Popen(command + [sys.executable] + argv,
-						env=dict(os.environ, AUTOOPT_LEASE_MARK=mark,
+						env=child_env(AUTOOPT_LEASE_MARK=mark,
 						AUTOOPT_LEASE_FOR=lease_command(argv)))
 				code = child.wait()
 			except BaseException as error:
@@ -2789,14 +2855,14 @@ def new(args):
 			if getattr(args, flag, None) is not None] + (['control']
 				if args.control else [])
 		if given:
-			fail('--brief takes its arguments from the brief; drop {}'.format(
-				', '.join('--' + flag.replace('_', '-') for flag in given)))
+			flags = ', '.join('--' + flag.replace('_', '-') for flag in given)
+			fail('--brief already supplies these options. Please drop ' + flags)
 		number = to_id(root, args.brief, '--brief')
 		try:
 			record = read_json(os.path.join(root, 'briefs', '{}.json'.format(
 				number)))
 		except OSError:
-			fail('no briefs/{}.json: `brief` writes it with the brief'.format(
+			fail('no briefs/{}.json: run brief to create it'.format(
 				number))
 		args.id = to_id(root, record['id'], '--brief')
 		args.parent = to_id(root, record['parent'], '--parent')
@@ -3617,7 +3683,7 @@ def setup_prompt(root, config, state, continuing=None):
 			'benchmark'.format(iteration_dir(root, 0))),
 		'- Kind of search: {}'.format(spec_field(spec, 'Kind of search')
 			or '(not written)'),
-		'- The command `init` recorded, which the benchmark answers: '
+		'- The command recorded during setup, which the benchmark answers: '
 			'`{}`'.format(config['command']),
 		'- Unit tests: {}'.format('`{}`'.format(tests) if tests else 'none'),
 		'- Objective: `{}`{}, {}.'.format(objective['name'], ' ({})'.format(
@@ -4129,8 +4195,8 @@ def prove_gates(root, config, args):
 			line = scratch_command(line, ref)
 			with open(os.path.join(folder, 'time-{}.log'.format(name)),
 					'w') as out:
-				code, _ = run_shell(line, iteration_dir(root, 0), out, dict(
-					os.environ, AUTOOPT_REF=ref), config.get(
+				code, _ = run_shell(line, iteration_dir(root, 0), out, child_env(
+					AUTOOPT_REF=ref), config.get(
 						'timeout_seconds'))
 			timed = '; time exit {}'.format(code)
 		if linked:
@@ -4205,8 +4271,8 @@ def width_measure(root, args):
 
 	if config.get('gpu', True):
 		fail('a GPU benchmark takes one run per GPU: write "one run per GPU" on '
-			'*Width measured* (`autoopt.py spec $WORK --set "Width measured" '
-			'"one run per GPU"`)')
+			'*Width measured* (autoopt.py spec $WORK --set "Width measured" '
+			'"one run per GPU")')
 
 	plan = config.get('gpus_per_agent') or 1
 	counts = sorted({int(n) for n in args.counts.split(',')}) if args.counts \
@@ -4294,7 +4360,7 @@ def width_measure(root, args):
 	print('runs in {}'.format(folder))
 
 	if supported is None or supported < plan:
-		print("narrower than the plan: a question for the user (`setup --ask`, "
+		print("narrower than the plan: a question for the user (setup --ask, "
 			"references/step2-baseline.md, *Decisions that are the user's*)")
 
 	if args.write:
@@ -4312,13 +4378,13 @@ THREAD_VARIABLES = ('OMP_NUM_THREADS', 'NUMBA_NUM_THREADS', 'MKL_NUM_THREADS',
 	'OPENBLAS_NUM_THREADS')
 
 # Set when the compare check is to cache the outputs of the tree it is given
-# into {reference} instead of comparing against them. Only `run_compare` with
-# `write` sets it, and only on A0's code.
+# into {reference} instead of comparing against them. Only run_compare with
+# write sets it, and only on A0's code.
 REFERENCE_ENV = 'AUTOOPT_WRITE_REFERENCE'
 
 
 def export_tree(root, commit, target):
-	"""`commit`'s tracked files in `target`, written once and then reused:
+	"""The tracked files of commit in target, written once and then reused:
 	what {src} names for a check. A tree, not a worktree, so nothing points
 	back into repo.git."""
 
@@ -4428,7 +4494,7 @@ def run_compare(config, src, reference, log, cwd, write=False):
 	`src`'s outputs there instead."""
 
 	command = fill(config['checks']['compare'], src=src, reference=reference)
-	env = dict(os.environ)
+	env = child_env()
 	env.pop(REFERENCE_ENV, None)
 
 	if write:
@@ -7368,12 +7434,18 @@ def artifact_problem(root, identifier):
 	if not known or not result.get('commit') or not parent:
 		return None
 
+	commits = (parent, result['commit'])
+	if not all(isinstance(ref, str) and re.fullmatch(
+			r'[0-9a-f]{40}(?:[0-9a-f]{24})?', ref) for ref in commits):
+		return 'could not verify test artifacts: invalid commit ID'
+
 	config = read_json(os.path.join(root, 'config.json'))
-	done = subprocess.run(['git', '-C', checkout_dir(root, identifier, config),
-		'diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', parent,
-		result['commit']], capture_output=True, text=True)
-	added = sorted(set(name for name in done.stdout.split('\0') if name) &
-		known)
+	try:
+		names = git('-C', checkout_dir(root, identifier, config), 'diff',
+			'--name-only', '--no-renames', '--diff-filter=A', '-z', *commits, '--')
+	except RuntimeError as error:
+		return 'could not verify test artifacts: {}'.format(error)
+	added = sorted(known.intersection(names.split('\0')))
 
 	if not added:
 		return None
@@ -9567,14 +9639,16 @@ WAIT_TAIL = 65536
 # finish: an iteration's last step in one call
 ###
 
-def export_code(checkout, treeish, target):
+def export_code(checkout, treeish, target, *, exist_ok=False):
 	"""Write the files of `treeish` (a commit, a branch or a tree) in the
-	repository of `checkout` into `target`, which must not exist: tracked
+	repository of `checkout` into `target`, new unless explicitly reused: tracked
 	files only, no `.git` pointer."""
 
 	import tarfile
 
-	os.makedirs(target)
+	if os.path.islink(target):
+		fail('refusing archive destination symlink {}'.format(target))
+	os.makedirs(target, exist_ok=exist_ok)
 	archive = subprocess.Popen(['git', '-C', checkout, 'archive', treeish],
 		stdout=subprocess.PIPE)
 	with tarfile.open(fileobj=archive.stdout, mode='r|') as tar:
@@ -9618,7 +9692,7 @@ def current_tree(checkout):
 			shutil.copy2(index, private)
 		else:
 			os.remove(private)
-		env = dict(os.environ, GIT_INDEX_FILE=private)
+		env = child_env(GIT_INDEX_FILE=private)
 		for command in (['add', '-A'], ['write-tree']):
 			done = subprocess.run(['git', '-C', checkout] + command, env=env,
 				capture_output=True, text=True)
@@ -10782,7 +10856,7 @@ def reset(args):
 			# Already gone, or never created because the fork failed.
 			pass
 
-	# `worktree remove` leaves the registration behind when the directory was
+	# Git retains a stale worktree registration when the directory was
 	# deleted by hand, and the next `new` then
 	# refuses the id it wants to reuse.
 	try:
@@ -11211,7 +11285,7 @@ def strip_tree(repository, tree, patterns, base_tree):
 		specs = ['--'] + glob_specs(patterns)
 
 		with tempfile.TemporaryDirectory() as scratch:
-			env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
+			env = child_env(GIT_INDEX_FILE=os.path.join(scratch, 'index'))
 			git('-C', repository, 'read-tree', base_tree, env=env)
 			kept = git('-C', repository, 'ls-files', '-s', '-z', *specs, env=env)
 			git('-C', repository, 'read-tree', tree, env=env)
@@ -11266,7 +11340,7 @@ def squash_commit(repository, tree, parent, message, identity):
 	`message` (text), made as `identity` (`commit_identity`)."""
 
 	return git('-C', repository, 'commit-tree', tree, '-p', parent,
-		input=message, env=dict(os.environ, **identity)).strip()
+		input=message, env=child_env(**identity)).strip()
 
 
 def binary_patch(repository, before, after):
@@ -11290,7 +11364,7 @@ def apply_tree(repository, parent_tree, before, after):
 	Raises RuntimeError when the change does not apply."""
 
 	with tempfile.TemporaryDirectory() as scratch:
-		env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
+		env = child_env(GIT_INDEX_FILE=os.path.join(scratch, 'index'))
 		git('-C', repository, 'read-tree', parent_tree, env=env)
 		patch = binary_patch(repository, before, after)
 		done = subprocess.run(['git', '-C', repository, 'apply', '--cached',
@@ -12119,18 +12193,14 @@ def archive(args):
 	if os.path.exists(os.path.join(dest, 'idea.patch')) and not args.force:
 		fail('{} already holds an archive; --force replaces it'.format(dest))
 
-	os.makedirs(os.path.join(dest, 'code'), exist_ok=True)
+	os.makedirs(dest, exist_ok=True)
 
 	with open(os.path.join(dest, 'idea.patch'), 'w') as out:
 		out.write(git('-C', repo, 'diff', 'autoopt/0..autoopt/{}'.format(
 			identifier)))
 
-	tarred = subprocess.run('git -C {} archive autoopt/{} | tar -x -C {}'
-		.format(shlex.quote(repo), identifier, shlex.quote(os.path.join(dest,
-		'code'))), shell=True, capture_output=True, text=True)
-
-	if tarred.returncode:
-		fail('could not archive the code: {}'.format(tarred.stderr.strip()))
+	export_code(repo, 'autoopt/{}'.format(identifier),
+		os.path.join(dest, 'code'), exist_ok=True)
 
 	for name in ('README.md', 'result.json'):
 		if os.path.exists(os.path.join(folder, name)):
@@ -13056,7 +13126,7 @@ def start_detached(line, log, root=None):
 			process = subprocess.Popen([sys.executable, os.path.join(SCRIPTS,
 				'detached.py'), line, log, str(lock_fd)], cwd=os.getcwd(),
 				stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-				stderr=subprocess.DEVNULL, env=dict(os.environ, AUTOOPT_DETACHED='1'),
+				stderr=subprocess.DEVNULL, env=child_env(AUTOOPT_DETACHED='1'),
 				pass_fds=(lock_fd,), start_new_session=True)
 		finally:
 			signal.pthread_sigmask(signal.SIG_SETMASK, mask)

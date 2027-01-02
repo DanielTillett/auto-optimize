@@ -88,25 +88,25 @@ user makes to it changes the `init` flags or the `spec.md` line before they
 are written; a later one is `config --set` for a setting and a dated rule in
 `spec.md` for anything else.
 
-> Kind: `<algorithm implementation>`, `<repository | plain>` mode. Objective:
-> `<name>`, `<maximized|minimized>` (`<unit>`), measured on `<the command or
-> call and its input>`; target `<value, or none>`; floor `<value, or none>`.
-> Gates: `<name> <op> <threshold>` against `<reference>`, … Keep rule: "<…>".
-> Observers: `<…>`. Thread counts timed, tracking inputs: `<…>`. Plan:
-> `<runs>` runs per iteration; one iteration at a time on `<gpus>` GPU(s)
-> through `<gpu command>`, or with no GPU and `<n>` runs at once. Unit tests:
-> `<the command, or none>`, and new ones `<no | yes, scope>`. External
-> validation: `<proposal, or none>`. Off limits: `<…>`; interface,
-> dependencies and build `<unchanged | what may change>`. Portability:
-> `<every common OS | this OS only, named>`. Machine: `<cores and memory the
-> search may use>`; environment `<…>`, installs `<no | yes>`; compiler and
-> flags `<the project's own | named>`. Known bugs and license terms: `<…, or
-> none>`. Directory: `<path>`. Running it: setup's questions `<ask |
-> recommended>`, subagent model `<…>`, watched in `<…>`, budget `<…, or
-> none>`, user `<answering | away>`. After the search: stop `<auto|ask>`,
-> disk `<…>`, paired timing capped at `<hours>`; in repository mode also
-> oldest toolchain `<command, or none>`, test driver `<…>`, trailer `<…>`.
-> Defaults taken without asking: `<…>`, or none.
+> Kind: `[algorithm implementation]`, `[repository | plain]` mode. Objective:
+> `[name]`, `[maximized|minimized]` (`[unit]`), measured on `[the command or
+> call and its input]`; target `[value, or none]`; floor `[value, or none]`.
+> Gates: `[name] [operator] [threshold]` against `[reference]`, … Keep rule: "[…]".
+> Observers: `[…]`. Thread counts timed, tracking inputs: `[…]`. Plan:
+> `[runs]` runs per iteration; one iteration at a time on `[gpus]` GPU(s)
+> through `[gpu command]`, or with no GPU and `[n]` runs at once. Unit tests:
+> `[the command, or none]`, and new ones `[no | yes, scope]`. External
+> validation: `[proposal, or none]`. Off limits: `[…]`; interface,
+> dependencies and build `[unchanged | what may change]`. Portability:
+> `[every common OS | this OS only, named]`. Machine: `[cores and memory the
+> search may use]`; environment `[…]`, installs `[no | yes]`; compiler and
+> flags `[the project's own | named]`. Known bugs and license terms: `[…, or
+> none]`. Directory: `[path]`. Running it: setup's questions `[ask |
+> recommended]`, subagent model `[…]`, watched in `[…]`, budget `[…, or
+> none]`, user `[answering | away]`. After the search: stop `[auto|ask]`,
+> disk `[…]`, paired timing capped at `[hours]`; in repository mode also
+> oldest toolchain `[command, or none]`, test driver `[…]`, trailer `[…]`.
+> Defaults taken without asking: `[…]`, or none.
 
 ## The objective is one number
 

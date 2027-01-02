@@ -655,10 +655,11 @@ def opening(ctx):
 			'`pkg`.")')
 
 	if len(modules) == 1:
-		where = 'one module, `{}`'.format(next(iter(modules)))
+		where = 'one module, ' + code(next(iter(modules)))
 	else:
-		where = '{} modules{}'.format(count(len(modules)), ' under `{}/`'.format(
-			common) if common else '')
+		where = '{} modules'.format(count(len(modules)))
+		if common:
+			where += ' under ' + code(common + '/')
 
 	holds = 'It holds {} in {}{}.'.format(plural(tables['tests'], 'test'), where,
 		', with ' + support.strip().rstrip('.') if support else '')
@@ -684,17 +685,19 @@ def opening(ctx):
 				if path not in manifests and path != driven]
 			edit = tables.get('driver_edit')
 
+			test_dir = code(common + '/')
 			if driver and not driven:
-				ctx.problems.add('prose: `driver {}` names a file files.tsv does not '
-					'show changed outside `{}/`: fix the path or delete the field'
-					.format(driver, common))
+				ctx.problems.add('prose: {} names a file files.tsv does not '
+					'show changed outside {}: fix the path or delete the field'
+					.format(code('driver ' + driver), test_dir))
 
 			if driven and edit not in ('yes', True):
-				ctx.problems.add('files.tsv: the branch changes the test driver `{}`, '
-					'and config.json\'s after.tests_driver_edit is {}: it is allowed '
-					'only once the user says yes, recorded with `autoopt.py config '
-					'--set after.tests_driver_edit=yes --reason \'<their words>\'`'
-					.format(driven, 'absent' if edit is None else repr(edit)))
+				command = ("autoopt.py config --set after.tests_driver_edit=yes "
+					"--reason '<their words>'")
+				ctx.problems.add('files.tsv: the branch changes the test driver {}, '
+					"and config.json's after.tests_driver_edit is {}: it is allowed "
+					'only once the user says yes, recorded with {}'.format(code(driven),
+					'absent' if edit is None else repr(edit), code(command)))
 
 			allowed = [path for path in others if path in ctx.allow_source]
 			others = [path for path in others if path not in allowed]
@@ -704,19 +707,19 @@ def opening(ctx):
 
 			if stale:
 				ctx.problems.add('--allow-source names {}, which files.tsv does not '
-					'show changed outside `{}/`: fix the path or drop the flag'
-					.format(', '.join(stale), common))
+					'show changed outside {}: fix the path or drop the flag'
+					.format(', '.join(stale), test_dir))
 
 			if undeclared:
-				ctx.problems.add('prose: --allow-source names {}, and `declares` does '
-					'not mention {}: `declares` must name every file the user approved, '
+				ctx.problems.add('prose: --allow-source names {}, and {field} does '
+					'not mention {}: {field} must name every file the user approved, '
 					'in backticks'.format(', '.join(undeclared), 'it' if len(undeclared)
-					== 1 else 'them'))
+					== 1 else 'them', field=code('declares')))
 
 			if others or (manifests and not declares) or (allowed and not declares):
-				ctx.problems.add('files.tsv: the branch changes {} outside `{}/`, '
+				ctx.problems.add('files.tsv: the branch changes {} outside {}, '
 					'so the opening cannot say it changes no source, build or '
-					'workflow file: {}{}'.format(plural(len(outside), 'file'), common,
+					'workflow file: {}{}'.format(plural(len(outside), 'file'), test_dir,
 					', '.join(outside[:10]),
 					'; a dependency manifest ({}) is allowed only with the '
 					'`declares` field, the repository\'s test driver only with '

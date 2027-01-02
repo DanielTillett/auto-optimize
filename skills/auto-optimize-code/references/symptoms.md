@@ -18,7 +18,7 @@
 | A question for the user while iterations are in flight; the search stops while the user is away | `references/step3-rounds.md`, *Questions while the search runs* |
 | `parent … is gate-failed` | `references/step3-rounds.md`, *Ids, parents and briefs* |
 | `brief` refuses: `is taken` | `references/writing-briefs.md` |
-| `finish` or `readme` refuses: `placeholder`, `lacks`, `no …notes.md`, `(corrects: …)" matches` | `references/subagent.md`, *Before you stop* |
+| `finish` or `readme` refuses: `placeholder`, `lacks`, `no …notes.md`, `(corrects: …) matches` | `references/subagent.md`, *Before you stop* |
 | `status` shows `STALLED`, `no README:` or `summary overdue`; `summary` says `no settled iteration … carries round N` | `references/step3-rounds.md`, *A subagent that goes quiet*; *The round summary* |
 | `promote` refuses: `is gate-failed`, `does not descend from the root`, `no full unit-test pass for the current test settings`; `no passing record for the current numeric gate`, `something was committed after the measurement` (`end` too) | `references/promotion.md`, *Promotion follows the keep rule* |
 | The frontier moved tenfold and the keep rule's margin cannot be met, or the timed call fell below 10 ms | `references/step3-rounds.md`, *When the objective moves by an order of magnitude* |
@@ -59,7 +59,7 @@
 | `has uncommitted changes that were never measured` naming a file the build writes (`configure.log`, a stamp) | `after.build_outputs`: `references/step0-interview.md`, *The questions* |
 | `ship.py` refuses (`apply`, `branch`, `rehearse`, `post`) | `references/step5-ship.md`, *Refusals* |
 | `end --reopen`: `the search cannot be reopened` | `references/step4-final.md`, *Reopening* |
-| `stages.py next` prints `` `end` failed and the search has not ended `` | `references/step4-final.md` |
+| `stages.py next` reports that `end` failed and the search has not ended | `references/step4-final.md` |
 | `the search ended on …: only an iteration made after the end`; `refusing to fork an iteration` after `end` | `references/step4-final.md`, *An iteration made after the end* |
 | A search is running and this session knows nothing about it | `references/resume.md` |
 | `has no git checkout: it was pruned, or made by hand`; the search directory has grown to tens of GB | `references/step6-finish.md`, *3. Reclaim the disk* |

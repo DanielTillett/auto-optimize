@@ -3,6 +3,15 @@
 Every script flag is in `references/cli.md`; how to read a search without
 changing it, in `references/reading-a-search.md`.
 
+## Runtime files
+
+The search creates spec.md, config.json, ideas.md, iteration notes.md, the
+shared autooptimize/knowledge.md ledger and the dashboard.ipynb notebook.
+Run `python3 $AO/stages.py status $WORK` to inspect progress. The stage
+summary is `$WORK/NOTES.md`. The final record and human-readable summary
+are ended.json and ended.md. The after.ship setting controls delivery.
+A reopen-lock.json record prevents reopening a shipped result.
+
 ## The search directory
 
 `$WORK` is the directory `init` was given; `autooptimize/` is one folder of it.

@@ -668,7 +668,7 @@ def check_shared_sample(work):
 				'nvidia-smi', not open(log).read() and all(n == len(
 				gpu_scan.nvml().gpus()) for n, _ in read), (read, open(log).read()))
 	finally:
-		key = hashlib.sha1(os.path.join(bin_dir, 'nvidia-smi').encode()
+		key = hashlib.sha256(os.path.join(bin_dir, 'nvidia-smi').encode()
 			).hexdigest()[:8]
 		for name in os.listdir(gpu_scan.shared_dir()):
 			if key in name:

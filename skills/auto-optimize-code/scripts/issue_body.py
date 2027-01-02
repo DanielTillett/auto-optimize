@@ -86,6 +86,8 @@ import hashlib
 import argparse
 import datetime
 import tempfile
+
+import autoopt
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1077,7 +1079,9 @@ def run_script(path, cwd, env, timeout, prefix, log):
 	start = time.monotonic()
 
 	with open(log, 'wb') as out:
-		process = subprocess.Popen(prefix + ['bash', path], cwd=cwd, env=env,
+		bash = '/opt/homebrew/bin/bash' if sys.platform == 'darwin' and os.access(
+			'/opt/homebrew/bin/bash', os.X_OK) else '/bin/bash'
+		process = subprocess.Popen(prefix + [bash, path], cwd=cwd, env=env,
 			stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
 			start_new_session=True)
 		try:
@@ -1130,8 +1134,10 @@ def verify_one(args, bug, fields, bins, logs):
 	for name, path in bins:
 		os.symlink(path, os.path.join(folders['bin'], name))
 
-	env = dict(os.environ, PATH=folders['bin'] + os.pathsep + (args.path
-		or os.environ.get('PATH', '')), HOME=folders['home'],
+	# Never resolve a verification tool from the reproduction's working tree.
+	search = args.path.split(os.pathsep) if args.path else os.get_exec_path()
+	paths = [folders['bin']] + [path for path in search if os.path.isabs(path)]
+	env = autoopt.child_env(PATH=os.pathsep.join(paths), HOME=folders['home'],
 		TMPDIR=folders['tmp'])
 	env.pop('BASH_ENV', None)
 	env.pop('ENV', None)
@@ -1697,7 +1703,7 @@ def dupes_command(args):
 				issue['url'], tsv_cell(', '.join(shared))]))
 
 	write(os.path.join(args.dir, 'dupes.tsv'), '\n'.join(lines) + '\n')
-	print('wrote {}; read each candidate, then fill `related` in bugs.tsv for '
+	print('wrote {}; read each candidate, then fill related in bugs.tsv for '
 		'the ones that are the same bug or close to it'.format(os.path.join(
 		args.dir, 'dupes.tsv')))
 	return 0

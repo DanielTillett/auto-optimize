@@ -254,7 +254,7 @@ def export(folder, tree, target):
 
 	for step in (['read-tree', tree], ['checkout-index', '-a', '-f']):
 		done = subprocess.run(command + step, cwd=target, capture_output=True,
-			text=True, env=dict(os.environ, GIT_INDEX_FILE=target + '.index'))
+			text=True, env=autoopt.child_env(GIT_INDEX_FILE=target + '.index'))
 		if done.returncode != 0:
 			fail('exporting {} failed: {}'.format(tree[:12],
 				done.stderr.strip()))
@@ -637,7 +637,7 @@ def report(record):
 			'now, not checked against those the winner was measured with')
 
 	if record.get('ship_branch') and not record['asked_ref']:
-		lines.append('  the winner went out on the branch {}: `--ref` checks '
+		lines.append('  the winner went out on the branch {}: --ref checks '
 			'it, or another it was merged into'.format(record['ship_branch']))
 
 	if record.get('shipped') not in (None, record['winner_id']):

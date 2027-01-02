@@ -243,8 +243,8 @@ and exits 1: read the exit code, not only the first lines.
 
 **A change to the tests branch after the search** (a test removed because
 CI fails it, say) is committed on the branch, which may hold any number of
-commits over its base, and pushed with `git push --force-with-lease` if it
-rewrites history, once the user agrees: a force push rewrites a branch the
+commits over its base, and pushed only with the user’s agreement. If history changes, require
+the Git lease check and stop if the remote tip changed. This rewrites a branch the
 PR already shows. It is not in the measured optimization branch. Say so in
 the optimization PR, and run the optimized code's tests against the updated
 branch before the user merges either. Run `tests_pr_tables.py collection`

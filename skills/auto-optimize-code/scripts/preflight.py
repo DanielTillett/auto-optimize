@@ -171,7 +171,7 @@ def toolchain_problems(root, config, tree):
 			'archive', tree], capture_output=True, check=True)
 		subprocess.run(['tar', '-x', '-C', directory], input=archive.stdout,
 			check=True)
-		done = subprocess.run(autoopt.fill(command, src=directory), shell=True,
+		done = subprocess.run(autoopt.command_args(autoopt.fill(command, src=directory)),
 			cwd=directory, capture_output=True, text=True, errors='replace',
 			env=autoopt.clean_env(), stdin=subprocess.DEVNULL)
 	finally:

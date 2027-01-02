@@ -22,6 +22,8 @@ Standard library only.
 """
 
 import os
+import stat
+import tempfile
 import sys
 import json
 import hashlib
@@ -260,8 +262,8 @@ def apply(args):
 
 	if args.yes and after_of(config).get('ship') != 'apply':
 		fail('after.ship is {}: the original files are written only on the '
-			'user\'s choice. Ask with `ship.py plan` and record it (`autoopt.py '
-			'config <work> --set after.ship=apply --reason "<their words>"`)'
+			'user\'s choice. Ask with ship.py plan and record it (autoopt.py '
+			'config <work> --set after.ship=apply --reason "<their words>")'
 			.format(after_of(config).get('ship')))
 
 	to = os.path.abspath(os.path.expanduser(args.to)) if args.to else None
@@ -378,9 +380,9 @@ def apply(args):
 				continue
 
 			os.makedirs(os.path.dirname(target) or '.', exist_ok=True)
-			tmp = '{}.{}.ship-tmp'.format(target, os.getpid())
+			fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target) or '.', suffix='.ship-tmp')
 			try:
-				with open(tmp, 'wb') as out:
+				with os.fdopen(fd, 'wb') as out:
 					out.write(data)
 
 				if expected_bytes is not None and os.path.exists(target):
@@ -391,7 +393,7 @@ def apply(args):
 							if mode == '100755' else permissions & ~0o111
 					os.chmod(tmp, permissions)
 				elif mode == '100755':
-					os.chmod(tmp, 0o755)
+					os.chmod(tmp, stat.S_IRWXU)
 
 				check_target_unchanged(target)
 				if expected_bytes is None:
@@ -528,8 +530,8 @@ def branch(args):
 	if args.yes and after_of(config).get('ship') != 'branch':
 		fail('after.ship is {}: a branch is made in the original repository '
 			'only on the user\'s choice. Ask with `ship.py plan` and record it '
-			'(`autoopt.py config <work> --set after.ship=branch --reason "<their '
-			'words>"`)'.format(after_of(config).get('ship')))
+			'(autoopt.py config <work> --set after.ship=branch --reason "<their '
+			'words>")'.format(after_of(config).get('ship')))
 
 	mismatch = autoopt.winner_mismatch(root, identifier)
 	if mismatch:
@@ -628,7 +630,7 @@ def branch(args):
 				autoopt.branch_of(root, step_id)).strip()
 			if step_res.get('commit') != step_commit or step_tip != step_commit:
 				fail('the measured commit of {} changed before creating the '
-					'branch; run `ship.py branch` again'.format(
+					'branch; run ship.py branch again'.format(
 						autoopt.label(root, step_id)))
 
 		exists = subprocess.run(['git', '-C', path, 'rev-parse', '--verify',
@@ -1134,7 +1136,7 @@ def brief(args):
 	if 'bugs' in documents:
 		lines += ['', '**The bug report** ({}): turn each folder of {} into a '
 			'row of bugs.tsv and its prose fields in {}; check `issue_body.py '
-			'dupes`; run `issue_body.py verify` on the original\'s build until '
+			'dupes`; run issue_body.py verify on the original\'s build until '
 			'every bug passes or is marked manual; render it with a title.'
 			.format(REFERENCES['bugs'], os.path.join(autoopt.work_path(work,
 			'tests'), 'work', 'bugs'), folder(work, 'bugs'))]
@@ -1147,9 +1149,9 @@ def brief(args):
 			os.path.join(autoopt.work_path(work, 'tests'), 'work'))]
 
 	if 'optimization' in documents:
-		lines += ['', '**The optimization PR** ({}): `python3 $AO/opt_pr_tables.py '
-			'$WORK`, then, when there is no prose.md yet, `opt_pr_body.py {} '
-			'--template` into prose.md; fill it from the kept changes\' diffs '
+		lines += ['', '**The optimization PR** ({}): python3 $AO/opt_pr_tables.py '
+			'$WORK, then, when there is no prose.md yet, opt_pr_body.py {} '
+			'--template into prose.md; fill it from the kept changes\' diffs '
 			'and READMEs, write each messages/<id>.txt the tables left as a '
 			'skeleton, and render it with a title.'.format(REFERENCES[
 			'optimization'], folder(work, 'optimization'))]
@@ -1158,8 +1160,8 @@ def brief(args):
 		'token where it needs one; no document names the tool, the lab, or the '
 		'search\'s own words (winner, baseline, iteration labels, local '
 		'paths), or says how it was written (no "Generated with" line); the '
-		'diffs decide what a change does. Then run `python3 '
-		'$AO/ship.py rehearse $WORK` and fix every problem it lists until it '
+		'diffs decide what a change does. Then run python3 '
+		'$AO/ship.py rehearse $WORK and fix every problem it lists until it '
 		'exits 0. Report each title, the rehearsal\'s digest, and anything you '
 		'could not settle.']
 
@@ -1206,7 +1208,7 @@ def status(args):
 			record.get('ok') else ', with problems', '' if current == record[
 			'digest'] else '; the inputs changed since (rehearse again)'))
 	else:
-		print('rehearsal: none yet (`ship.py rehearse`)')
+		print('rehearsal: none yet (ship.py rehearse)')
 
 	return 0
 
@@ -1232,7 +1234,7 @@ def render(args):
 
 def rehearse(args):
 	"""Render every chosen document, run each one's preview (nothing is
-	posted), and record a digest of their inputs for `post`."""
+	posted), and record a digest of their inputs for post."""
 
 	work, root, config = search(args.work)
 	autoopt.require_ended(root, 'ship')
@@ -1288,7 +1290,7 @@ def rehearse(args):
 	digest = inputs_digest(work, live_docs, live_after, names)
 	if live_docs != documents or digest != digest_before:
 		fail('the documents\' inputs changed during rehearsal; run '
-			'`ship.py rehearse` again so every preview matches the digest')
+			'ship.py rehearse again so every preview matches the digest')
 	publish.write_json(rehearsal_path(work), {'digest': digest, 'documents':
 		documents, 'branches': names, 'ok': not problems, 'problems': problems,
 		'at': autoopt.now()})
@@ -1301,7 +1303,7 @@ def rehearse(args):
 		return 1
 
 	print('\nShow the user every document above together. Once they ask for '
-		'posting, `python3 {} post {} all --approved --digest {}{}` posts them '
+		'posting, python3 {} post {} all --approved --digest {}{} posts them '
 		'in this order, filling each number into the next.'.format(
 		os.path.join(HERE, 'ship.py'), work, digest, ''.join(
 		' --branch {}={}'.format(document, name) for document, name in
@@ -1320,12 +1322,12 @@ def post(args):
 
 	if not args.approved or not args.digest:
 		fail('posting needs --approved and the --digest of the rehearsal the '
-			'user reviewed (`ship.py rehearse`)')
+			'user reviewed (ship.py rehearse)')
 
 	try:
 		record = autoopt.read_json(rehearsal_path(work))
 	except OSError:
-		fail('no rehearsal: run `ship.py rehearse` and show the user every '
+		fail('no rehearsal: run ship.py rehearse and show the user every '
 			'document first')
 
 	if record.get('digest') != args.digest:
@@ -1352,10 +1354,10 @@ def post(args):
 	if record.get('documents') != documents:
 		fail('the chosen documents changed since the rehearsal: rehearse again')
 
-	# Serialise the entire posting lifecycle under `_end_lock` + exclusive
-	# `_lifecycle_lock` so concurrent `ship.py post` invocations cannot create
-	# duplicate GitHub issues/PRs, `end --reopen` cannot interleave, and no
-	# `run_iteration.py` runner can mutate the winner before or during posting.
+	# Serialise the entire posting lifecycle under _end_lock + exclusive
+	# _lifecycle_lock so concurrent ship.py post invocations cannot create
+	# duplicate GitHub issues/PRs, end --reopen cannot interleave, and no
+	# run_iteration.py runner can mutate the winner before or during posting.
 	# Retain the reopen hold on any uncertain posting failure because partial
 	# external mutations may already exist.
 	with autoopt._end_lock(root), autoopt._lifecycle_lock(root, exclusive=True):

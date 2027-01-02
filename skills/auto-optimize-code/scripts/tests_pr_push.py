@@ -300,7 +300,7 @@ def main(argv=None):
 		for line in changed.splitlines() if '\t' in line)
 
 	if listed is None:
-		problems.append('no files.tsv in {}: `tests_pr_tables.py files` writes '
+		problems.append('no files.tsv in {}: tests_pr_tables.py files writes '
 			'it, and the opening\'s claim about changed files is checked '
 			'against it'.format(args.dir))
 	elif commits is not None and listed != actual:
